@@ -195,6 +195,10 @@ namespace Tracefinder.Combat
         // Standard ma pierwszeństwo. Attacker jest wyłączony, bo stoi na początku linii.
         public CoverLevel CoverBetween(GridPos from, Combatant target, Combatant attacker = null)
         {
+            // Ściana przerywa linię efektu: nie ma zasłony, bo nie ma czego zasłaniać.
+            if (!Grid.HasLineOfSight(from, target.Position))
+                return CoverLevel.None;
+
             CoverLevel level = CoverLevel.None;
             foreach (GridPos cell in Grid.CellsBetween(from, target.Position))
             {
@@ -888,15 +892,17 @@ namespace Tracefinder.Combat
                     null);
             }
 
+            // Manewr jest atakiem tą bronią, więc idzie tą samą drogą co AttackBonus potwora:
+            // dostaje premię Furii i karę po Disarm, ale nie MAP (tę dokłada ManeuverBonus).
             StrikeOption best = attacker.Strikes
                 .Where(s => s.Weapon.Kind == WeaponKind.Melee)
-                .OrderByDescending(s => s.Monster?.AttackBonus ?? 0)
+                .OrderByDescending(s => attacker.AttackBonus(s, false))
                 .FirstOrDefault();
             if (best == null)
                 return new ManeuverSetup(0, 0, false, 0, "Ta jednostka nie ma ataku wręcz.");
 
             return new ManeuverSetup(
-                best.Monster?.AttackBonus ?? 0,
+                attacker.AttackBonus(best, false),
                 0,
                 best.Weapon.HasTrait<AgileTrait>(),
                 AttackRules.MeleeReachFeet(best.Weapon),
@@ -956,7 +962,7 @@ namespace Tracefinder.Combat
             StrikeOption strike = monster.Strikes.FirstOrDefault(s =>
                 s.Weapon.Kind == WeaponKind.Melee && s.Weapon.Group != WeaponGroup.Brawling);
             if (strike == null)
-                return ("Nie da się wytrącić broni naturalnej.", null, null);
+                return ("Nie da się wytrącić tej broni.", null, null);
             return (null, strike.Weapon, null);
         }
 
@@ -1276,7 +1282,9 @@ namespace Tracefinder.Combat
             int dc = caster.Core.ComputeSpellDc(caster.ClassStats);
             int amount = SpellSlots.RollEffect(spell, rank);
             List<Combatant> targets = spell.BurstFeet > 0
-                ? _order.Where(c => !c.IsOut && BattleGrid.DistanceFeet(c.Position, target.Position) <= spell.BurstFeet).ToList()
+                ? _order.Where(c => !c.IsOut
+                    && BattleGrid.DistanceFeet(c.Position, target.Position) <= spell.BurstFeet
+                    && Grid.HasLineOfSight(target.Position, c.Position)).ToList()
                 : new List<Combatant> { target };
 
             List<string> parts = new();

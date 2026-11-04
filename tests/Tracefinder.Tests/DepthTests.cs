@@ -120,6 +120,34 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void ReactiveStrikeRespectsPillarCover()
+        {
+            Dice.SetSeed(5);
+            Equipment.Weapon polearm = new()
+            {
+                Name = "Glaive", Category = WeaponCategory.Martial, Group = WeaponGroup.Polearm,
+                Kind = WeaponKind.Melee, DamageDice = Dice.DiceSize.D8, DamageType = WeaponDamageType.Slashing,
+                DiceNumber = 1, Handedness = WeaponHandedness.TwoHanded, TraitList = [Trait.Reach]
+            };
+            CharacterCore core = Core(ClassList.Fighter);
+            core.EquippedWeapon = new CarriedWeapon(polearm);
+            core.Inventory.Clear();
+            core.Inventory.Add(core.EquippedWeapon);
+            PlayerCombatant fighter = new(core, ClassList.Fighter, new GridPos(0, 0));
+            MonsterCombatant mover = Dummy(2, 0);
+            Encounter e = new(BattleGrid.Parse(".o..."), new Combatant[] { fighter, mover });
+            e.Start();
+            for (int i = 0; i < 50 && e.Current != mover; i++)
+                e.EndTurn();
+            Assert.Same(mover, e.Current);
+
+            Assert.True(e.Stride(new GridPos(4, 0)).Success);
+
+            string reaction = e.Log.Last(l => l.StartsWith("Reactive Strike!"));
+            Assert.Contains("Cel ma zasłonę (+2).", reaction);
+        }
+
+        [Fact]
         public void StepDoesNotProvokeReactiveStrike()
         {
             Dice.SetSeed(2);
@@ -284,6 +312,65 @@ namespace Tracefinder.Tests
             Assert.NotEqual(new GridPos(6, 5), hero.Position);
             Assert.Equal(5, BattleGrid.DistanceFeet(hero.Position, guard.Position));
             Assert.Contains(e.Log, l => l.Contains("pada w trakcie ruchu"));
+        }
+
+        [Fact]
+        public void CombatEndsWhenLastFoeFallsToReactiveStrikeDuringStride()
+        {
+            Dice.SetSeed(7);
+            PlayerCombatant hero = new(Core(ClassList.Fighter), ClassList.Fighter, new GridPos(2, 1));
+            MonsterCombatant mover = Dummy(0, 0, hp: 1);
+            Encounter e = Fight(mover, hero);
+
+            ActionResult stride = e.Stride(new GridPos(4, 0));
+
+            Assert.True(stride.Success);
+            Assert.True(mover.IsOut);
+            Assert.Equal(EncounterState.Finished, e.State);
+            Assert.Equal(Side.Party, e.Winner);
+            Assert.Null(e.Current);
+            Assert.Contains(e.Log, l => l.Contains("pada w trakcie ruchu"));
+
+            Assert.False(e.Stride(new GridPos(5, 0)).Success);
+            e.EndTurn();
+            Assert.Equal(EncounterState.Finished, e.State);
+        }
+
+        [Fact]
+        public void CombatEndingDuringReactionRestoresAndReloadsDisarmedWeapon()
+        {
+            Dice.SetSeed(9);
+            Equipment.Weapon crossbow = new()
+            {
+                Name = "Crossbow", Category = WeaponCategory.Martial, Group = WeaponGroup.Crossbow,
+                Kind = WeaponKind.Ranged, DamageDice = Dice.DiceSize.D6, DamageType = WeaponDamageType.Piercing,
+                DiceNumber = 1, Handedness = WeaponHandedness.OneHanded, RangeIncrement = 120, ActionsToReload = 1
+            };
+            CharacterCore core = Core(ClassList.Wizard);
+            CarriedWeapon carried = new(crossbow);
+            core.EquippedWeapon = carried;
+            core.Inventory.Clear();
+            core.Inventory.Add(carried);
+            core.Potions[ShopCatalog.Potions[0].Name] = 1;
+            PlayerCombatant player = new(core, ClassList.Wizard, new GridPos(0, 0));
+            player.DisarmedWeapon = crossbow;
+            player.DisarmedWeaponDropped = true;
+            player.DisarmedCarriedWeapon = carried;
+            core.EquippedWeapon = null;
+            carried.Fire();
+            Assert.False(carried.IsLoaded);
+
+            MonsterCombatant foe = Dummy(1, 0, reactive: true);
+            Encounter e = Fight(player, foe);
+            core.Health.TakeDamage(core.Health.MaxHp - 1);
+
+            Assert.True(e.DrinkPotion(ShopCatalog.Potions[0]).Success);
+
+            Assert.Equal(EncounterState.Finished, e.State);
+            Assert.Equal(Side.Enemies, e.Winner);
+            Assert.Same(carried, core.EquippedWeapon);
+            Assert.True(carried.IsLoaded);
+            Assert.Null(player.DisarmedWeapon);
         }
 
         [Fact]

@@ -4,6 +4,7 @@ using Tracefinder.Character;
 using Tracefinder.Combat;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
+using Tracefinder.World;
 using Xunit;
 
 namespace Tracefinder.Tests
@@ -518,6 +519,41 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void MonsterWithOnlyABowRefusesDisarmWithGenericMessage()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant hero = ManeuverHero(new GridPos(0, 0));
+            Statblock statblock = new()
+            {
+                Name = "Łucznik", Level = 1, MaxHp = 100, ArmorClass = 10, Perception = 0,
+                Fortitude = 0, Reflex = 0, Will = 0,
+                Strikes = [new MonsterStrike("Łuk", 5, WeaponList.Shortbow, 0)]
+            };
+            MonsterCombatant archer = new(statblock, new GridPos(1, 0));
+            Encounter e = Started(new BattleGrid(3, 1), hero, archer);
+
+            ActionResult refused = e.Disarm(archer);
+
+            Assert.False(refused.Success);
+            Assert.Equal("Nie da się wytrącić tej broni.", refused.Message);
+            Assert.Equal(3, hero.Actions.MainActions);
+        }
+
+        [Fact]
+        public void OrcWithAxeCanBeDisarmed()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant hero = ManeuverHero(new GridPos(0, 0));
+            MonsterCombatant orc = new(MonsterFactory.Create(MonsterFactory.Orc, 1), new GridPos(1, 0));
+            Encounter e = Started(new BattleGrid(3, 1), hero, orc);
+
+            ActionResult result = e.Disarm(orc);
+
+            Assert.True(result.Success);
+            Assert.DoesNotContain("Nie da się wytrącić", result.Message);
+        }
+
+        [Fact]
         public void MonsterManeuverUsesHighestMeleeAttackBonus()
         {
             Dice.SetSeed(1);
@@ -536,6 +572,40 @@ namespace Tracefinder.Tests
             Encounter e = Started(new BattleGrid(3, 1), attacker, target);
 
             Assert.Contains("+ 9 =", e.Trip(target).Message);
+        }
+
+        [Fact]
+        public void EnragedBossManeuverUsesEnragedAttackBonus()
+        {
+            Dice.SetSeed(1);
+            Statblock statblock = new()
+            {
+                Name = "Boss", Level = 1, MaxHp = 100, ArmorClass = 10, Perception = 0,
+                Fortitude = 0, Reflex = 0, Will = 0, EnragedAttackBonus = 2,
+                Strikes = [new MonsterStrike("Topór", 7, WeaponList.Longsword, 0)]
+            };
+            MonsterCombatant calm = new(statblock, new GridPos(0, 0));
+            MonsterCombatant enraged = new(statblock, new GridPos(0, 0));
+            enraged.Health.TakeDamage(60);
+            Assert.True(enraged.IsEnraged);
+
+            PlayerCombatant calmTarget = ManeuverHero(new GridPos(1, 0));
+            PlayerCombatant enragedTarget = ManeuverHero(new GridPos(1, 0));
+
+            Assert.Contains("+ 7 =", Started(new BattleGrid(3, 1), calm, calmTarget).Trip(calmTarget).Message);
+            Assert.Contains("+ 9 =", Started(new BattleGrid(3, 1), enraged, enragedTarget).Trip(enragedTarget).Message);
+        }
+
+        [Fact]
+        public void DisarmedMonsterManeuverTakesDisarmPenalty()
+        {
+            Dice.SetSeed(1);
+            MonsterCombatant attacker = AttackerDummy(0, 0, 7);
+            attacker.DisarmedWeapon = attacker.Strikes[0].Weapon;
+            PlayerCombatant target = ManeuverHero(new GridPos(1, 0));
+            Encounter e = Started(new BattleGrid(3, 1), attacker, target);
+
+            Assert.Contains("+ 5 =", e.Trip(target).Message);
         }
 
         [Fact]

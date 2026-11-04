@@ -170,6 +170,26 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void WallStopsCoverEvenWhenPillarIsBehindIt()
+        {
+            PlayerCombatant hero = Hero(new GridPos(0, 0));
+            MonsterCombatant target = Dummy(5, 0, "Cel");
+            Encounter e = new(BattleGrid.Parse("..#o..."), new Combatant[] { hero, target });
+
+            Assert.Equal(CoverLevel.None, e.CoverBetween(hero.Position, target, hero));
+        }
+
+        [Fact]
+        public void PillarWithoutWallStillGivesStandardCover()
+        {
+            PlayerCombatant hero = Hero(new GridPos(0, 0));
+            MonsterCombatant target = Dummy(5, 0, "Cel");
+            Encounter e = new(BattleGrid.Parse("..o...."), new Combatant[] { hero, target });
+
+            Assert.Equal(CoverLevel.Standard, e.CoverBetween(hero.Position, target, hero));
+        }
+
+        [Fact]
         public void AdjacentTargetHasNoCover()
         {
             Dice.SetSeed(25);
@@ -529,6 +549,68 @@ namespace Tracefinder.Tests
             Assert.Equal(CoverLevel.Standard, e.CoverBetween(wizard.Position, target, wizard));
             Assert.True(e.CastSpell(SpellList.ElectricArc, target).Success);
             Assert.DoesNotContain(e.Log, line => line.Contains("zasłona"));
+        }
+
+        [Fact]
+        public void WallBlocksPlayerFireballBurst()
+        {
+            Dice.SetSeed(41);
+            PlayerCombatant wizard = Wizard(new GridPos(0, 0));
+            BattleGrid grid = new(7, 3);
+            grid[new GridPos(5, 1)] = TerrainType.Wall;
+            MonsterCombatant origin = Dummy(5, 0, "Punkt");
+            MonsterCombatant behindWall = Dummy(5, 2, "Za ścianą");
+            MonsterCombatant open = Dummy(4, 1, "Obok");
+            Encounter e = new(grid, new Combatant[] { wizard, origin, behindWall, open });
+            e.Start();
+            for (int i = 0; i < 50 && e.Current != wizard; i++)
+                e.EndTurn();
+            Assert.Same(wizard, e.Current);
+
+            Assert.True(e.CastSpell(SpellList.Fireball, origin).Success);
+
+            Assert.Equal(behindWall.Health.MaxHp, behindWall.Health.CurrentHp);
+            Assert.True(open.Health.CurrentHp < open.Health.MaxHp);
+            string fireball = e.Log.Last(line => line.Contains("Fireball"));
+            Assert.DoesNotContain("Za ścianą", fireball);
+        }
+
+        [Fact]
+        public void SpellAttackGetsCoverFromPillar()
+        {
+            Dice.SetSeed(43);
+            PlayerCombatant wizard = Wizard(new GridPos(0, 0));
+            BattleGrid grid = new(7, 1);
+            grid[new GridPos(2, 0)] = TerrainType.Pillar;
+            MonsterCombatant target = Dummy(4, 0, "Cel");
+            Encounter e = new(grid, new Combatant[] { wizard, target });
+            e.Start();
+            for (int i = 0; i < 50 && e.Current != wizard; i++)
+                e.EndTurn();
+            Assert.Same(wizard, e.Current);
+
+            Assert.True(e.CastSpell(SpellList.TelekineticProjectile, target).Success);
+
+            Assert.Contains(e.Log, line => line.Contains("Telekinetic Projectile") && line.Contains("Cel ma zasłonę (+2)."));
+        }
+
+        [Fact]
+        public void SelfCenteredFireballStillHitsCaster()
+        {
+            Dice.SetSeed(47);
+            PlayerCombatant wizard = Wizard(new GridPos(2, 1));
+            MonsterCombatant foe = Dummy(3, 1, "Cel");
+            Encounter e = new(new BattleGrid(5, 3), new Combatant[] { wizard, foe });
+            e.Start();
+            for (int i = 0; i < 50 && e.Current != wizard; i++)
+                e.EndTurn();
+            Assert.Same(wizard, e.Current);
+            int before = wizard.Health.CurrentHp;
+
+            Assert.True(e.CastSpell(SpellList.Fireball, wizard).Success);
+
+            Assert.True(wizard.Health.CurrentHp < before);
+            Assert.True(foe.Health.CurrentHp < foe.Health.MaxHp);
         }
 
         // Prosta symulacja: każdy idzie do najbliższego wroga i atakuje
