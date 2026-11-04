@@ -14,6 +14,14 @@ namespace Tracefinder.Combat
         Finished
     }
 
+    // Greater cover i Take Cover są poza zakresem; Lesser daje tylko +1 do AC
+    public enum CoverLevel
+    {
+        None,
+        Lesser,
+        Standard
+    }
+
     public record ActionResult(bool Success, string Message);
 
     public class Encounter
@@ -154,6 +162,37 @@ namespace Tracefinder.Combat
         public Combatant UnitAt(GridPos pos)
         {
             return _order.FirstOrDefault(c => c.Position == pos && !c.IsOut);
+        }
+
+        // Zasłona liczona po tej samej linii co widzenie: filar daje standardową, przytomna jednostka mniejszą.
+        // Standard ma pierwszeństwo. Attacker jest wyłączony, bo stoi na początku linii.
+        public CoverLevel CoverBetween(GridPos from, Combatant target, Combatant attacker = null)
+        {
+            CoverLevel level = CoverLevel.None;
+            foreach (GridPos cell in Grid.CellsBetween(from, target.Position))
+            {
+                if (Grid[cell] == TerrainType.Pillar)
+                    return CoverLevel.Standard;
+
+                Combatant blocker = UnitAt(cell);
+                if (blocker != null && blocker != attacker && blocker != target)
+                    level = CoverLevel.Lesser;
+            }
+            return level;
+        }
+
+        // Premia do AC i do rzutu Reflex przeciw efektom obszarowym
+        public static int CoverBonus(CoverLevel level)
+        {
+            switch (level)
+            {
+                case CoverLevel.Standard:
+                    return 2;
+                case CoverLevel.Lesser:
+                    return 1;
+                default:
+                    return 0;
+            }
         }
 
         public Dictionary<GridPos, int> StrideTargets()
@@ -341,10 +380,13 @@ namespace Tracefinder.Combat
         {
             Equipment.Weapon weapon = strike.Weapon;
             bool offGuard = IsOffGuardAgainst(attacker, target, strike, thrown);
-            int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0);
+            int coverBonus = CoverBonus(CoverBetween(attacker.Position, target, attacker));
+            int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0) + coverBonus;
 
             Check.Result roll = Check.Roll(bonus, armorClass);
             string extras = offGuard ? " Cel jest off-guard." : "";
+            if (coverBonus > 0)
+                extras += $" Cel ma zasłonę (+{coverBonus}).";
 
             if (useHeroPoint && roll.Degree <= DegreeOfSuccess.Failure && attacker.Health.HeroPoints > 0)
             {
@@ -681,7 +723,8 @@ namespace Tracefinder.Combat
         {
             int bonus = caster.Core.ComputeSpellAttack(caster.ClassStats) + AttackRules.MultipleAttackPenalty(caster.Actions.AttacksThisTurn, false);
             caster.Actions.RegisterAttack();
-            Check.Result roll = Check.Roll(bonus, EffectiveArmorClass(target));
+            int coverBonus = CoverBonus(CoverBetween(caster.Position, target, caster));
+            Check.Result roll = Check.Roll(bonus, EffectiveArmorClass(target) + coverBonus);
             int amount = 0;
             if (roll.Degree >= DegreeOfSuccess.Success)
             {
@@ -691,7 +734,10 @@ namespace Tracefinder.Combat
                 target.Health.TakeDamage(amount, roll.Degree == DegreeOfSuccess.CriticalSuccess);
             }
             string text = $"{caster.Name} rzuca {spell.Name} na {target.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
-            return amount > 0 ? $"{text}, obrażenia: {amount} ({spell.DamageName})." : text + ".";
+            text = amount > 0 ? $"{text}, obrażenia: {amount} ({spell.DamageName})." : text + ".";
+            if (coverBonus > 0)
+                text += $" Cel ma zasłonę (+{coverBonus}).";
+            return text;
         }
 
         private string CastSave(PlayerCombatant caster, Spell spell, int rank, Combatant target)
@@ -704,17 +750,24 @@ namespace Tracefinder.Combat
 
             List<string> parts = new();
             foreach (Combatant unit in targets)
-                parts.Add(ApplySave(unit, spell.Save, dc, amount));
+            {
+                // Przy efekcie obszarowym linia biegnie od punktu początkowego, a tylko standardowa zasłona daje +2
+                int coverBonus = spell.BurstFeet > 0 && spell.Save == SaveType.Reflex && CoverBetween(target.Position, unit, caster) == CoverLevel.Standard
+                    ? CoverBonus(CoverLevel.Standard)
+                    : 0;
+                parts.Add(ApplySave(unit, spell.Save, dc, amount, coverBonus));
+            }
             return $"{caster.Name} rzuca {spell.Name} (DC {dc}, ranga {rank}): {string.Join("; ", parts)}.";
         }
 
-        private static string ApplySave(Combatant unit, SaveType save, int dc, int amount)
+        private static string ApplySave(Combatant unit, SaveType save, int dc, int amount, int coverBonus = 0)
         {
-            Check.Result roll = Check.Roll(unit.SaveBonus(save), dc);
+            Check.Result roll = Check.Roll(unit.SaveBonus(save) + coverBonus, dc);
             int taken = Healing.HalvedOrScaled(amount, roll.Degree);
             if (taken > 0)
                 unit.Health.TakeDamage(taken, roll.Degree == DegreeOfSuccess.CriticalFailure);
-            return $"{unit.Name} {DegreeName(roll.Degree)}, obrażenia: {taken}";
+            string cover = coverBonus > 0 ? $" (zasłona +{coverBonus})" : "";
+            return $"{unit.Name} {DegreeName(roll.Degree)}{cover}, obrażenia: {taken}";
         }
 
         private string CastHeal(PlayerCombatant caster, Spell spell, int rank, Combatant target)
