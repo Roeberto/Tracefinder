@@ -1,118 +1,483 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Tracefinder.Combat;
+using Tracefinder.World;
 
 namespace Tracefinder.UI
 {
+    // Mapa bitewna w stylu stołu wirtualnego: malowane podłoże z shadera, a na nim rekwizyty, ściany i żetony
     public partial class BattleGridView : Control
     {
-        private static readonly Color Floor = new(0.24f, 0.25f, 0.26f);
-        private static readonly Color Difficult = new(0.36f, 0.31f, 0.19f);
-        private static readonly Color Water = new(0.14f, 0.28f, 0.44f);
-        private static readonly Color Wall = new(0.07f, 0.07f, 0.08f);
-        private static readonly Color Pillar = new(0.5f, 0.5f, 0.52f);
-        private static readonly Color GridLine = new(0.11f, 0.12f, 0.13f);
-        private static readonly Color PartyColor = new(0.28f, 0.6f, 0.86f);
-        private static readonly Color EnemyColor = new(0.78f, 0.2f, 0.22f);
-        private static readonly Color Highlight = new(0.95f, 0.8f, 0.3f, 0.32f);
+        private const float TokenScale = 1.45f;
+        private const float BossScale = 1.9f;
+        private static readonly Color Highlight = new(0.98f, 0.82f, 0.36f, 0.3f);
+        private static readonly Color HighlightEdge = new(1f, 0.86f, 0.42f, 0.9f);
+        private static readonly Color WallDark = new(0.03f, 0.03f, 0.03f);
+        private static readonly Color WallLine = new(0.93f, 0.9f, 0.76f);
+        private static readonly Color ActiveRing = new(1f, 0.62f, 0.14f);
+        private static readonly Color PartyBar = new(0.32f, 0.82f, 0.36f);
+        private static readonly Color EnemyBar = new(0.86f, 0.24f, 0.22f);
+
+        private record Decor(Texture2D Texture, Vector2 Center, float Size, float Angle, bool Above);
+
+        private readonly List<Decor> _decor = new();
+        private readonly List<Vector3> _lights = new();
+        private ColorRect _ground;
+        private ShaderMaterial _material;
+        private Image _maskImage;
+        private ImageTexture _maskTexture;
+        private GridPos _visionFrom = new(-1, -1);
+        private bool[,] _seen;
+        private GridPos? _hover;
+        private Encounter _encounter;
+        private FastNoiseLite _patches;
 
         public event Action<GridPos> CellClicked;
-        public Encounter Encounter { get; set; }
+        public Location Location { get; set; }
         public HashSet<GridPos> Highlighted { get; } = new();
 
-        private float CellSize => Encounter == null
-            ? 0
-            : Mathf.Min(Size.X / Encounter.Grid.Width, Size.Y / Encounter.Grid.Height);
+        public Encounter Encounter
+        {
+            get => _encounter;
+            set
+            {
+                _encounter = value;
+                Build();
+            }
+        }
 
-        private Vector2 Origin => (Size - new Vector2(Encounter.Grid.Width, Encounter.Grid.Height) * CellSize) / 2;
+        private float CellSize => _encounter == null
+            ? 0
+            : Mathf.Min(Size.X / _encounter.Grid.Width, Size.Y / _encounter.Grid.Height);
+
+        private Vector2 Origin => (Size - new Vector2(_encounter.Grid.Width, _encounter.Grid.Height) * CellSize) / 2;
 
         public override void _Ready()
         {
-            Resized += QueueRedraw;
+            Resized += OnResized;
         }
 
-        public override void _Draw()
+        private void OnResized()
         {
-            if (Encounter == null)
-                return;
+            if (_ground != null)
+            {
+                _ground.Position = Origin;
+                _ground.Size = new Vector2(_encounter.Grid.Width, _encounter.Grid.Height) * CellSize;
+            }
+            QueueRedraw();
+        }
 
-            float cell = CellSize;
-            Vector2 origin = Origin;
-            BattleGrid grid = Encounter.Grid;
+        // ---------- budowa mapy ----------
+
+        private void Build()
+        {
+            BattleGrid grid = _encounter.Grid;
+            Location ??= new Location(grid, Biome.Plains, 1, new List<GridPos>(), new List<GridPos>());
+            RandomNumberGenerator random = new() { Seed = (ulong)(uint)Location.Seed };
+            _seen = new bool[grid.Width, grid.Height];
+
+            bool interior = Location.Style != MapStyle.Outdoor;
+            Image ids = MapArt.NewIdImage(grid.Width, grid.Height);
+            _maskImage = Image.CreateEmpty(grid.Width, grid.Height, false, Image.Format.Rgba8);
+            _patches = MapArt.NewPatchNoise(Location.Seed);
+            foreach (GridPos pos in grid.AllCells())
+            {
+                MapArt.SetId(ids, pos.X, pos.Y, MaterialFor(pos));
+                _maskImage.SetPixel(pos.X, pos.Y, new Color(grid[pos] == TerrainType.Wall ? 1 : 0, 1, 0));
+            }
+            _maskTexture = ImageTexture.CreateFromImage(_maskImage);
+
+            BuildDecor(random);
+
+            _material = MapArt.NewGroundMaterial();
+            _material.SetShaderParameter("id_map", ImageTexture.CreateFromImage(ids));
+            _material.SetShaderParameter("mask_map", _maskTexture);
+            _material.SetShaderParameter("grid_size", new Vector2(grid.Width, grid.Height));
+            _material.SetShaderParameter("warp", interior ? 0.0f : 0.85f);
+            _material.SetShaderParameter("grid_alpha", 0.22f);
+            _material.SetShaderParameter("wall_shadow", interior ? 0.72f : 0.5f);
+            _material.SetShaderParameter("hidden_light", interior ? 0.4f : 0.62f);
+            _material.SetShaderParameter("ambient", AmbientFor());
+            _material.SetShaderParameter("light_count", Mathf.Min(_lights.Count, 12));
+            _material.SetShaderParameter("lights", _lights.Take(12).ToArray());
+
+            _ground?.QueueFree();
+            _ground = new ColorRect
+            {
+                ShowBehindParent = true,
+                MouseFilter = MouseFilterEnum.Ignore,
+                Material = _material,
+                Position = Origin,
+                Size = new Vector2(grid.Width, grid.Height) * CellSize
+            };
+            AddChild(_ground);
+        }
+
+        private Vector3 AmbientFor()
+        {
+            switch (Location.Style)
+            {
+                case MapStyle.Hall:
+                    return new Vector3(0.62f, 0.56f, 0.5f);
+                case MapStyle.Keep:
+                    return new Vector3(0.42f, 0.42f, 0.5f);
+                default:
+                    return new Vector3(0.92f, 0.92f, 0.88f);
+            }
+        }
+
+        private bool InRoom(GridPos pos)
+        {
+            return Location.Rooms != null && Location.Rooms.Any(r => pos.X >= r.X && pos.Y >= r.Y && pos.X < r.X + r.Width && pos.Y < r.Y + r.Height);
+        }
+
+        private int MaterialFor(GridPos pos)
+        {
+            TerrainType terrain = _encounter.Grid[pos];
+            if (terrain == TerrainType.Water)
+                return MapArt.MatWater;
+
+            if (Location.Style == MapStyle.Hall)
+                return terrain == TerrainType.Wall ? MapArt.MatWall : MapArt.MatWood;
+            if (Location.Style == MapStyle.Keep)
+                return terrain == TerrainType.Wall ? MapArt.MatWall : InRoom(pos) ? MapArt.MatStone : MapArt.MatKeep;
+
+            if (terrain == TerrainType.Wall)
+                return Location.Biome == Biome.Settlement ? MapArt.MatWall : MapArt.MatRock;
+            if (InRoom(pos))
+                return MapArt.MatWood;
+            if (terrain == TerrainType.Difficult)
+                return Location.Biome == Biome.Mountains ? MapArt.MatDirt : MapArt.MatMud;
+
+            float patch = _patches.GetNoise2D(pos.X, pos.Y);
+            switch (Location.Biome)
+            {
+                case Biome.Mountains:
+                    return patch > 0.3f ? MapArt.MatDirt : MapArt.MatRock;
+                case Biome.Settlement:
+                    return patch > -0.1f ? MapArt.MatDirt : MapArt.MatGrass;
+                default:
+                    return patch > 0.3f ? MapArt.MatDirt : MapArt.MatGrass;
+            }
+        }
+
+        private void AddDecor(string name, float x, float y, float size, float angle = 0, bool above = false)
+        {
+            Texture2D texture = MapArt.Prop(name);
+            if (texture != null)
+                _decor.Add(new Decor(texture, new Vector2(x, y), size, angle, above));
+        }
+
+        private void BuildDecor(RandomNumberGenerator random)
+        {
+            _decor.Clear();
+            _lights.Clear();
+            BattleGrid grid = _encounter.Grid;
+            float RandomAngle() => random.RandfRange(0, Mathf.Tau);
+
+            // Dywany najpierw, żeby meble stały na nich, a nie pod nimi
+            if (Location.Rooms != null)
+            {
+                foreach (MapRoom room in Location.Rooms)
+                    RoomDecor(room, random);
+            }
+            if (Location.Style != MapStyle.Outdoor)
+                HallDecor();
 
             foreach (GridPos pos in grid.AllCells())
             {
-                Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
-                TerrainType terrain = grid[pos];
-                DrawRect(rect, ColorFor(terrain));
-                if (terrain == TerrainType.Pillar)
-                    DrawCircle(rect.GetCenter(), cell * 0.32f, Pillar);
-                if (Highlighted.Contains(pos))
-                    DrawRect(rect, Highlight);
-                DrawRect(rect, GridLine, false, 1);
+                float cx = pos.X + 0.5f;
+                float cy = pos.Y + 0.5f;
+                switch (grid[pos])
+                {
+                    case TerrainType.Pillar:
+                        PillarDecor(cx, cy, random);
+                        break;
+                    case TerrainType.Difficult:
+                        DifficultDecor(cx, cy, random);
+                        break;
+                    case TerrainType.Water:
+                        if (random.Randf() < 0.08f)
+                            AddDecor("prop_reeds", cx, cy, 1.1f, RandomAngle());
+                        break;
+                    case TerrainType.Floor:
+                        if (Location.Style == MapStyle.Outdoor && !InRoom(pos) && random.Randf() < 0.05f)
+                            AddDecor(Location.Biome == Biome.Mountains ? "prop_rubble" : "prop_reeds", cx, cy, 0.9f, RandomAngle());
+                        break;
+                }
             }
-
-            Font font = ThemeDB.FallbackFont;
-            foreach (Combatant unit in Encounter.Combatants)
-                DrawUnit(unit, cell, origin, font);
         }
 
-        private void DrawUnit(Combatant unit, float cell, Vector2 origin, Font font)
+        private void PillarDecor(float x, float y, RandomNumberGenerator random)
         {
-            Rect2 rect = new(origin + new Vector2(unit.Position.X, unit.Position.Y) * cell, new Vector2(cell, cell));
-            Vector2 center = rect.GetCenter();
-            float radius = cell * 0.38f;
-
-            if (unit.IsOut)
+            GridPos cell = new(Mathf.FloorToInt(x), Mathf.FloorToInt(y));
+            if (Location.Hearths != null && Location.Hearths.Contains(cell))
             {
-                DrawCircle(center, radius * 0.7f, new Color(0.3f, 0.3f, 0.32f));
+                AddDecor("prop_hearth", x, y, 1.5f);
+                _lights.Add(new Vector3(x, y, 7f));
+                return;
+            }
+            if (InRoom(cell))
+            {
+                string[] furniture = { "prop_barrel", "prop_crate", "prop_bed" };
+                AddDecor(furniture[random.RandiRange(0, 2)], x, y, 1f, random.RandfRange(-0.2f, 0.2f));
                 return;
             }
 
-            if (unit == Encounter.Current)
-                DrawArc(center, radius + 3, 0, Mathf.Tau, 32, new Color(1, 1, 1), 3);
+            switch (Location.Style)
+            {
+                case MapStyle.Hall:
+                    AddDecor(random.Randf() < 0.7f ? "prop_table" : "prop_barrel", x, y, 1.15f, random.Randf() < 0.5f ? 0 : Mathf.Pi / 2);
+                    return;
+                case MapStyle.Keep:
+                    AddDecor("prop_column", x, y, 1.1f);
+                    return;
+            }
 
-            DrawCircle(center, radius, unit.Side == Tracefinder.Combat.Side.Party ? PartyColor : EnemyColor);
-
-            int fontSize = Mathf.Max((int)(cell * 0.42f), 8);
-            string letter = unit.Name.Length > 0 ? unit.Name.Substring(0, 1) : "?";
-            DrawString(font, new Vector2(rect.Position.X, center.Y + fontSize * 0.35f), letter, HorizontalAlignment.Center, cell, fontSize, new Color(1, 1, 1));
-
-            float fraction = (float)unit.Health.CurrentHp / Mathf.Max(unit.Health.MaxHp, 1);
-            Rect2 barBack = new(rect.Position + new Vector2(cell * 0.1f, cell * 0.86f), new Vector2(cell * 0.8f, cell * 0.08f));
-            DrawRect(barBack, new Color(0, 0, 0));
-            DrawRect(new Rect2(barBack.Position, new Vector2(barBack.Size.X * fraction, barBack.Size.Y)), new Color(0.35f, 0.8f, 0.4f));
+            switch (Location.Biome)
+            {
+                case Biome.Forest:
+                    AddDecor($"prop_tree{random.RandiRange(0, 3)}", x, y, random.RandfRange(1.5f, 2.1f), random.RandfRange(0, Mathf.Tau), true);
+                    return;
+                case Biome.Mountains:
+                    AddDecor($"prop_rock{random.RandiRange(0, 2)}", x, y, 1.3f, random.RandfRange(0, Mathf.Tau));
+                    return;
+                case Biome.Settlement:
+                    AddDecor(random.Randf() < 0.5f ? "prop_barrel" : "prop_crate", x, y, 0.95f, random.RandfRange(-0.4f, 0.4f));
+                    return;
+                default:
+                    AddDecor(random.Randf() < 0.5f ? "prop_tree1" : "prop_rock1", x, y, 1.3f, random.RandfRange(0, Mathf.Tau));
+                    return;
+            }
         }
 
-        private static Color ColorFor(TerrainType terrain)
+        private void DifficultDecor(float x, float y, RandomNumberGenerator random)
         {
-            switch (terrain)
+            string name;
+            switch (Location.Style)
             {
-                case TerrainType.Difficult:
-                    return Difficult;
-                case TerrainType.Water:
-                    return Water;
-                case TerrainType.Wall:
-                    return Wall;
+                case MapStyle.Hall:
+                    name = "prop_debris";
+                    break;
+                case MapStyle.Keep:
+                    name = "prop_rubble";
+                    break;
                 default:
-                    return Floor;
+                    name = Location.Biome == Biome.Mountains ? "prop_rubble" : Location.Biome == Biome.Forest ? "prop_bush" : "prop_reeds";
+                    break;
             }
+            if (random.Randf() < 0.6f)
+                AddDecor(name, x, y, 1.05f, random.RandfRange(0, Mathf.Tau));
+        }
+
+        private void RoomDecor(MapRoom room, RandomNumberGenerator random)
+        {
+            if (room.Width < 2 || room.Height < 2)
+                return;
+
+            float cx = room.X + room.Width / 2f;
+            float cy = room.Y + room.Height / 2f;
+            if (random.Randf() < 0.6f)
+                AddDecor(random.Randf() < 0.5f ? "prop_rug0" : "prop_rug1", cx, cy, Mathf.Min(room.Width, 3));
+            _lights.Add(new Vector3(cx, cy, 3.6f));
+        }
+
+        private void HallDecor()
+        {
+            BattleGrid grid = _encounter.Grid;
+            float midY = grid.Height / 2f;
+            AddDecor(Location.Style == MapStyle.Hall ? "prop_rug0" : "prop_rug1", grid.Width / 2f, midY, 5.5f);
+            _lights.Add(new Vector3(2.5f, midY, 5f));
+            _lights.Add(new Vector3(grid.Width - 2.5f, midY, 5f));
+        }
+
+        // ---------- widzenie ----------
+
+        private void UpdateVision()
+        {
+            Combatant viewer = _encounter.Combatants.FirstOrDefault(c => c.Side == Tracefinder.Combat.Side.Party && !c.IsOut);
+            if (viewer == null || viewer.Position == _visionFrom)
+                return;
+
+            _visionFrom = viewer.Position;
+            BattleGrid grid = _encounter.Grid;
+            foreach (GridPos pos in grid.AllCells())
+            {
+                bool seen = pos == viewer.Position || grid.HasLineOfSight(viewer.Position, pos);
+                _seen[pos.X, pos.Y] = seen;
+                bool wall = grid[pos] == TerrainType.Wall;
+                _maskImage.SetPixel(pos.X, pos.Y, new Color(wall ? 1 : 0, seen || wall ? 1 : 0, 0));
+            }
+            _maskTexture.Update(_maskImage);
+        }
+
+        // ---------- rysowanie ----------
+
+        public override void _Draw()
+        {
+            if (_encounter == null)
+                return;
+
+            UpdateVision();
+            float cell = CellSize;
+            Vector2 origin = Origin;
+
+            foreach (Decor decor in _decor.Where(d => !d.Above))
+                DrawDecor(decor, cell, origin);
+
+            DrawWalls(cell, origin);
+
+            foreach (GridPos pos in Highlighted)
+            {
+                Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
+                DrawRect(rect, Highlight);
+                DrawRect(rect, HighlightEdge, false, 1);
+            }
+
+            foreach (Combatant unit in _encounter.Combatants.OrderBy(c => c.IsOut ? 0 : 1))
+                DrawUnit(unit, cell, origin);
+
+            foreach (Decor decor in _decor.Where(d => d.Above))
+                DrawDecor(decor, cell, origin);
+
+            if (_hover.HasValue)
+                DrawHover(cell, origin);
+        }
+
+        private void DrawDecor(Decor decor, float cell, Vector2 origin)
+        {
+            float size = decor.Size * cell;
+            DrawSetTransform(origin + decor.Center * cell, decor.Angle, Vector2.One);
+            DrawTextureRect(decor.Texture, new Rect2(-size / 2, -size / 2, size, size), false);
+            DrawSetTransform(Vector2.Zero, 0, Vector2.One);
+        }
+
+        // Linia ściany jak na stole wirtualnym: gruba czarna z jasnym środkiem, wzdłuż granic pól
+        private void DrawWalls(float cell, Vector2 origin)
+        {
+            BattleGrid grid = _encounter.Grid;
+            List<(Vector2 A, Vector2 B)> edges = new();
+            foreach (GridPos pos in grid.AllCells())
+            {
+                if (grid[pos] != TerrainType.Wall)
+                    continue;
+                Vector2 tl = origin + new Vector2(pos.X, pos.Y) * cell;
+                Vector2 tr = tl + new Vector2(cell, 0);
+                Vector2 bl = tl + new Vector2(0, cell);
+                Vector2 br = tl + new Vector2(cell, cell);
+                if (IsOpen(pos.X, pos.Y - 1)) edges.Add((tl, tr));
+                if (IsOpen(pos.X, pos.Y + 1)) edges.Add((bl, br));
+                if (IsOpen(pos.X - 1, pos.Y)) edges.Add((tl, bl));
+                if (IsOpen(pos.X + 1, pos.Y)) edges.Add((tr, br));
+            }
+
+            bool drawn = Location.Style != MapStyle.Outdoor || Location.Biome == Biome.Settlement;
+            if (!drawn)
+                return;
+            foreach ((Vector2 a, Vector2 b) in edges)
+                DrawLine(a, b, WallDark, 5);
+            foreach ((Vector2 a, Vector2 b) in edges)
+                DrawLine(a, b, WallLine, 1.6f);
+        }
+
+        private bool IsOpen(int x, int y)
+        {
+            GridPos pos = new(x, y);
+            return _encounter.Grid.InBounds(pos) && _encounter.Grid[pos] != TerrainType.Wall;
+        }
+
+        private void DrawUnit(Combatant unit, float cell, Vector2 origin)
+        {
+            Vector2 center = origin + new Vector2(unit.Position.X + 0.5f, unit.Position.Y + 0.5f) * cell;
+            bool boss = unit.HasReactiveStrike && unit.Side == Tracefinder.Combat.Side.Enemies;
+            float size = cell * (boss ? BossScale : TokenScale);
+            Texture2D token = MapArt.Token(unit.Token);
+
+            // Obwódka strony, żeby ciemny żeton nie ginął na ciemnej podłodze
+            if (!unit.IsOut)
+            {
+                Color side = unit.Side == Tracefinder.Combat.Side.Party ? PartyBar : EnemyBar;
+                DrawArc(center, cell * 0.46f, 0, Mathf.Tau, 40, new Color(side, 0.85f), 1.5f, true);
+            }
+
+            if (unit == _encounter.Current && !unit.IsOut)
+            {
+                DrawArc(center, cell * 0.52f, 0, Mathf.Tau, 48, new Color(0, 0, 0, 0.6f), 5, true);
+                DrawArc(center, cell * 0.52f, 0, Mathf.Tau, 48, ActiveRing, 2.5f, true);
+            }
+
+            bool visible = _seen[unit.Position.X, unit.Position.Y];
+            Color tint = unit.IsOut ? new Color(0.42f, 0.36f, 0.36f, 0.75f) : visible ? new Color(1, 1, 1) : new Color(0.62f, 0.62f, 0.68f);
+            DrawSetTransform(center, Facing(unit), Vector2.One);
+            DrawTextureRect(token, new Rect2(-size / 2, -size / 2, size, size), false, tint);
+            DrawSetTransform(Vector2.Zero, 0, Vector2.One);
+
+            if (unit.IsOut)
+                return;
+
+            float fraction = (float)unit.Health.CurrentHp / Mathf.Max(unit.Health.MaxHp, 1);
+            Rect2 bar = new(center + new Vector2(-cell * 0.42f, cell * 0.38f), new Vector2(cell * 0.84f, Mathf.Max(cell * 0.09f, 4)));
+            DrawRect(bar.Grow(1), new Color(0, 0, 0, 0.85f));
+            DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * fraction, bar.Size.Y)), unit.Side == Tracefinder.Combat.Side.Party ? PartyBar : EnemyBar);
+        }
+
+        // Żeton patrzy na najbliższego przeciwnika, a na obrazku przód jest u góry
+        private float Facing(Combatant unit)
+        {
+            Combatant foe = _encounter.Combatants
+                .Where(c => c.Side != unit.Side && !c.IsOut)
+                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
+                .FirstOrDefault();
+            if (foe == null)
+                return 0;
+            Vector2 direction = new(foe.Position.X - unit.Position.X, foe.Position.Y - unit.Position.Y);
+            return direction.Angle() + Mathf.Pi / 2;
+        }
+
+        private void DrawHover(float cell, Vector2 origin)
+        {
+            GridPos pos = _hover.Value;
+            Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
+            DrawRect(rect, new Color(1, 1, 1, 0.5f), false, 1);
+
+            Combatant unit = _encounter.UnitAt(pos);
+            if (unit == null)
+                return;
+
+            Font font = GetThemeDefaultFont();
+            const int fontSize = 14;
+            string text = $"{unit.Name}  {unit.Health.CurrentHp}/{unit.Health.MaxHp}";
+            Vector2 textSize = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
+            Vector2 place = rect.Position + new Vector2((cell - textSize.X) / 2, -8);
+            DrawRect(new Rect2(place + new Vector2(-6, -textSize.Y), textSize + new Vector2(12, 6)), new Color(0.07f, 0.07f, 0.08f, 0.92f));
+            DrawString(font, place, text, HorizontalAlignment.Left, -1, fontSize, new Color(0.96f, 0.94f, 0.88f));
         }
 
         public override void _GuiInput(InputEvent @event)
         {
-            if (Encounter == null || @event is not InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left } click)
-                return;
-
             float cell = CellSize;
-            if (cell <= 0)
+            if (_encounter == null || cell <= 0 || @event is not InputEventMouse mouse)
                 return;
 
-            Vector2 local = (click.Position - Origin) / cell;
+            Vector2 local = (mouse.Position - Origin) / cell;
             GridPos pos = new(Mathf.FloorToInt(local.X), Mathf.FloorToInt(local.Y));
-            if (Encounter.Grid.InBounds(pos))
+            bool inside = _encounter.Grid.InBounds(pos);
+
+            if (@event is InputEventMouseMotion)
+            {
+                GridPos? hover = inside ? pos : null;
+                if (hover != _hover)
+                {
+                    _hover = hover;
+                    QueueRedraw();
+                }
+            }
+            else if (inside && @event is InputEventMouseButton { Pressed: true, ButtonIndex: MouseButton.Left })
+            {
                 CellClicked?.Invoke(pos);
+            }
         }
     }
 }

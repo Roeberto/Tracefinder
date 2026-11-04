@@ -37,6 +37,7 @@ namespace Tracefinder.Combat
         public abstract int DamageBonus(StrikeOption strike, bool thrown);
         public abstract int SaveBonus(SaveType save);
 
+        public virtual string Token => "bandit";
         public virtual int InitiativeBonus => Perception;
         public virtual bool IsUndead => false;
         public virtual bool HasReactiveStrike => false;
@@ -75,6 +76,7 @@ namespace Tracefinder.Combat
         public override int ArmorClass => _core.ComputeMaxAc(_classStats);
         public override int Perception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
+        public override string Token => _classStats.Name.ToLowerInvariant();
         public override bool HasReactiveStrike => _classStats.Name == ClassList.Fighter.Name;
         public override bool HasShieldBlock => _classStats.Name == ClassList.Fighter.Name;
         public override bool HasShield => _core.ShieldUsable;
@@ -153,6 +155,7 @@ namespace Tracefinder.Combat
         public override int ArmorClass => _statblock.ArmorClass;
         public override int Perception => _statblock.Perception;
         public override IReadOnlyList<StrikeOption> Strikes => _strikes;
+        public override string Token => _statblock.Token;
         public override bool IsUndead => _statblock.IsUndead;
         public override bool HasReactiveStrike => _statblock.HasReactiveStrike;
 

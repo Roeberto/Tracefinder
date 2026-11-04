@@ -19,6 +19,7 @@ namespace Tracefinder.Character
         public int SpeedFeet { get; init; } = 25;
         public bool IsUndead { get; init; }
         public bool HasReactiveStrike { get; init; }
+        public string Token { get; init; } = "bandit"; // nazwa obrazka żetonu
         public IReadOnlyList<MonsterStrike> Strikes { get; init; } = [];
     }
 
@@ -94,6 +95,7 @@ namespace Tracefinder.Character
         public static readonly Statblock GoblinWarrior = new()
         {
             Name = "Goblin Warrior",
+            Token = "goblin",
             Level = -1,
             MaxHp = 6,
             ArmorClass = 16,
@@ -111,6 +113,7 @@ namespace Tracefinder.Character
         public static readonly Statblock KoboldWarrior = new()
         {
             Name = "Kobold Warrior",
+            Token = "kobold",
             Level = -1,
             MaxHp = 7,
             ArmorClass = 16,
@@ -128,6 +131,7 @@ namespace Tracefinder.Character
         public static readonly Statblock SkeletonGuard = new()
         {
             Name = "Skeleton Guard",
+            Token = "skeleton",
             IsUndead = true,
             Level = -1,
             MaxHp = 4,

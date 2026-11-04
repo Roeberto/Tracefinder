@@ -1,116 +1,157 @@
+using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Tracefinder.World;
 
 namespace Tracefinder.UI
 {
-    // Świat rysowany kafelkami z arkusza. Rysuje się raz, a na nowo tylko po zmianie stanu miejsc.
+    // Świat malowany tym samym shaderem co mapy walki: podłoże, a na nim drzewa, skały i miejsca
     public partial class ExplorationMap : Node2D
     {
         public const float CellSize = 64f;
-        private const int TilePitch = 17;
-        private const int TileSize = 16;
+        private const int IconCells = 3;
+        private const int FontSize = 18;
 
-        private static readonly Vector2I Grass = new(10, 26);
-        private static readonly Vector2I WaterTile = new(16, 26);
-        private static readonly Vector2I Stone = new(4, 26);
-        private static readonly Vector2I Dirt = new(1, 26);
-        private static readonly Vector2I Sand = new(7, 26);
-        private static readonly Vector2I[] Trees = { new(15, 9), new(18, 9), new(14, 9), new(15, 9) };
-        private static readonly Color ForestShade = new(0.55f, 0.72f, 0.55f);
-        private static readonly Color MountainShade = new(0.68f, 0.68f, 0.72f);
-        private static readonly Vector2I[] Rocks = { new(54, 21), new(55, 21), new(56, 21), new(54, 20) };
-        private static readonly Vector2I Campfire = new(14, 8);
-        private static readonly Vector2I BurntCamp = new(13, 8);
-        private static readonly Vector2I TentLeftTop = new(48, 10);
-        private static readonly Vector2I StatueTop = new(50, 10);
+        private record Decor(Texture2D Texture, Vector2 Center, float Size, float Angle);
 
-        private Texture2D _sheet;
+        private readonly List<Decor> _decor = new();
+        private Campaign _campaign;
 
-        public Campaign Campaign { get; set; }
-
-        public override void _Ready()
+        public Campaign Campaign
         {
-            _sheet = GD.Load<Texture2D>("res://assets/Floor/roguelikeSheet_transparent.png");
-            TextureFilter = TextureFilterEnum.Nearest;
+            get => _campaign;
+            set
+            {
+                _campaign = value;
+                Build();
+            }
         }
 
-        private void Tile(Vector2I atlas, Rect2 target, Color? shade = null)
+        private void Build()
         {
-            Rect2 region = new(atlas.X * TilePitch, atlas.Y * TilePitch, TileSize, TileSize);
-            DrawTextureRectRegion(_sheet, target, region, shade ?? new Color(1, 1, 1));
-        }
+            WorldMap map = _campaign.Map;
+            Image ids = MapArt.NewIdImage(map.Width, map.Height);
+            Image mask = Image.CreateEmpty(map.Width, map.Height, false, Image.Format.Rgba8);
+            mask.Fill(new Color(0, 1, 0));
+            RandomNumberGenerator random = new() { Seed = (ulong)(uint)map.Seed };
+            FastNoiseLite patches = MapArt.NewPatchNoise(map.Seed);
+            _decor.Clear();
 
-        public override void _Draw()
-        {
-            if (Campaign == null)
-                return;
-
-            WorldMap map = Campaign.Map;
             for (int y = 0; y < map.Height; y++)
             {
                 for (int x = 0; x < map.Width; x++)
                 {
-                    Rect2 cell = new(x * CellSize, y * CellSize, CellSize, CellSize);
-                    Biome biome = map[x, y];
-                    Tile(GroundFor(biome), cell, biome == Biome.Forest ? ForestShade : biome == Biome.Mountains ? MountainShade : null);
-                    int variant = (x * 7 + y * 13) % 4;
-                    if (biome == Biome.Forest)
-                        Tile(Trees[variant], cell);
-                    else if (biome == Biome.Mountains && (x + y) % 2 == 0)
-                        Tile(Rocks[variant], cell);
+                    MapArt.SetId(ids, x, y, _campaign.SiteAt(x, y) != null ? MapArt.MatDirt : MaterialFor(map[x, y], patches.GetNoise2D(x, y)));
+                    if (_campaign.SiteAt(x, y) == null)
+                        AddTerrainDecor(map[x, y], x, y, random);
                 }
             }
 
-            foreach (Site site in Campaign.Sites)
-                DrawSite(site);
+            ShaderMaterial material = MapArt.NewGroundMaterial();
+            material.SetShaderParameter("id_map", ImageTexture.CreateFromImage(ids));
+            material.SetShaderParameter("mask_map", ImageTexture.CreateFromImage(mask));
+            material.SetShaderParameter("grid_size", new Vector2(map.Width, map.Height));
+            material.SetShaderParameter("tex_cells", 3.0f);
+            material.SetShaderParameter("warp", 0.9f);
+            material.SetShaderParameter("grid_alpha", 0.0f);
+            material.SetShaderParameter("wall_shadow", 0.0f);
+            material.SetShaderParameter("hidden_light", 1.0f);
+            material.SetShaderParameter("vignette", 0.3f);
+            material.SetShaderParameter("ambient", new Vector3(0.88f, 0.88f, 0.84f));
+
+            AddChild(new ColorRect
+            {
+                ShowBehindParent = true,
+                MouseFilter = Control.MouseFilterEnum.Ignore,
+                Material = material,
+                Size = new Vector2(map.Width, map.Height) * CellSize
+            });
+
+            _decor.Sort((a, b) => a.Center.Y.CompareTo(b.Center.Y));
+            QueueRedraw();
         }
 
-        private static Vector2I GroundFor(Biome biome)
+        private static int MaterialFor(Biome biome, float patch)
         {
             switch (biome)
             {
                 case Biome.Water:
-                    return WaterTile;
+                    return MapArt.MatWater;
                 case Biome.Mountains:
-                    return Stone;
+                    return MapArt.MatRock;
                 case Biome.Settlement:
-                    return Sand;
+                    return MapArt.MatDirt;
+                case Biome.Forest:
+                    return patch > 0.1f ? MapArt.MatMud : MapArt.MatGrass;
                 default:
-                    return Grass;
+                    return patch > 0.42f ? MapArt.MatDirt : MapArt.MatGrass;
             }
+        }
+
+        private void AddTerrainDecor(Biome biome, int x, int y, RandomNumberGenerator random)
+        {
+            switch (biome)
+            {
+                case Biome.Forest:
+                    for (int i = 0; i < 2; i++)
+                        Add($"prop_tree{random.RandiRange(0, 3)}", x + random.Randf(), y + random.Randf(), random.RandfRange(1.0f, 1.6f), random.RandfRange(0, Mathf.Tau));
+                    break;
+                case Biome.Mountains:
+                    if (random.Randf() < 0.6f)
+                        Add($"prop_rock{random.RandiRange(0, 2)}", x + random.Randf(), y + random.Randf(), random.RandfRange(0.9f, 1.7f), random.RandfRange(0, Mathf.Tau));
+                    break;
+                case Biome.Settlement:
+                    Add("prop_rubble", x + 0.5f, y + 0.5f, 1.2f, random.RandfRange(0, Mathf.Tau));
+                    break;
+                case Biome.Plains:
+                    if (random.Randf() < 0.05f)
+                        Add("prop_bush", x + random.Randf(), y + random.Randf(), 0.8f, random.RandfRange(0, Mathf.Tau));
+                    break;
+            }
+        }
+
+        private void Add(string name, float x, float y, float size, float angle)
+        {
+            Texture2D texture = MapArt.Prop(name);
+            if (texture != null)
+                _decor.Add(new Decor(texture, new Vector2(x, y) * CellSize, size * CellSize, angle));
+        }
+
+        public override void _Draw()
+        {
+            if (_campaign == null)
+                return;
+
+            foreach (Decor decor in _decor)
+            {
+                DrawSetTransform(decor.Center, decor.Angle, Vector2.One);
+                DrawTextureRect(decor.Texture, new Rect2(-decor.Size / 2, -decor.Size / 2, decor.Size, decor.Size), false);
+            }
+            DrawSetTransform(Vector2.Zero, 0, Vector2.One);
+
+            foreach (Site site in _campaign.Sites)
+                DrawSite(site);
         }
 
         private void DrawSite(Site site)
         {
-            Rect2 cell = new(site.X * CellSize, site.Y * CellSize, CellSize, CellSize);
-            Tile(Dirt, cell);
-
-            switch (site.Kind)
+            string icon = site.Kind switch
             {
-                case SiteKind.Town:
-                    float half = CellSize / 2;
-                    Tile(TentLeftTop, new Rect2(cell.Position, new Vector2(half, half)));
-                    Tile(TentLeftTop + new Vector2I(1, 0), new Rect2(cell.Position + new Vector2(half, 0), new Vector2(half, half)));
-                    Tile(TentLeftTop + new Vector2I(0, 1), new Rect2(cell.Position + new Vector2(0, half), new Vector2(half, half)));
-                    Tile(TentLeftTop + new Vector2I(1, 1), new Rect2(cell.Position + new Vector2(half, half), new Vector2(half, half)));
-                    break;
-                case SiteKind.Lair:
-                    Tile(Campaign.IsCleared(site) ? BurntCamp : Campfire, cell);
-                    break;
-                default:
-                    float part = CellSize / 2;
-                    Tile(StatueTop, new Rect2(cell.Position + new Vector2(part / 2, 0), new Vector2(part, part)));
-                    Tile(StatueTop + new Vector2I(0, 1), new Rect2(cell.Position + new Vector2(part / 2, part), new Vector2(part, part)));
-                    break;
-            }
+                SiteKind.Town => "site_town",
+                SiteKind.Lair => "site_lair",
+                _ => "site_fortress"
+            };
+            float size = CellSize * IconCells * (site.Kind == SiteKind.Fortress ? 1.3f : 1f);
+            Vector2 center = new((site.X + 0.5f) * CellSize, (site.Y + 0.5f) * CellSize);
+            bool cleared = _campaign.IsCleared(site);
+            DrawTextureRect(MapArt.Prop(icon), new Rect2(center - new Vector2(size, size) / 2, new Vector2(size, size)), false, cleared ? new Color(0.5f, 0.5f, 0.5f) : new Color(1, 1, 1));
 
             Font font = ThemeDB.FallbackFont;
-            const int fontSize = 12;
-            // Nazwa nie może wyjść poza świat przy krawędzi mapy
-            float textLeft = Mathf.Clamp(cell.Position.X - CellSize, 0, Campaign.Map.Width * CellSize - CellSize * 3);
-            Vector2 textPosition = new(textLeft, cell.Position.Y - 4);
-            DrawString(font, textPosition + new Vector2(1, 1), site.Name, HorizontalAlignment.Center, CellSize * 3, fontSize, new Color(0, 0, 0));
-            DrawString(font, textPosition, site.Name, HorizontalAlignment.Center, CellSize * 3, fontSize, new Color(1, 1, 1));
+            Vector2 textSize = font.GetStringSize(site.Name, HorizontalAlignment.Left, -1, FontSize);
+            float left = Mathf.Clamp(center.X - textSize.X / 2, 4, _campaign.Map.Width * CellSize - textSize.X - 4);
+            float top = Mathf.Max(center.Y - size / 2, textSize.Y + 4);
+            DrawRect(new Rect2(left - 6, top - textSize.Y, textSize.X + 12, textSize.Y + 6), new Color(0.07f, 0.07f, 0.08f, 0.82f));
+            DrawString(font, new Vector2(left, top - 2), site.Name, HorizontalAlignment.Left, -1, FontSize, new Color(0.96f, 0.93f, 0.85f));
         }
     }
 }

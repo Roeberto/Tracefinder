@@ -6,7 +6,7 @@ using Tracefinder.Items;
 
 namespace Tracefinder.World
 {
-    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet);
+    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet, string Token);
 
     // Własne potwory kampanii, zbudowane według tabel Building Creatures z GM Core (poziomy od -1 do 12).
     // Na niskim poziomie pojawiają się też trzy potwory z Monster Core.
@@ -36,15 +36,15 @@ namespace Tracefinder.World
             new(32, 33, 215, 269, 22, 25, 22, 19, 24, 26, 3, Dice.DiceSize.D8, 12, 3, Dice.DiceSize.D10, 14)
         };
 
-        public static readonly MonsterFamily Bandit = new("Bandyta", "Szabla", WeaponDamageType.Slashing, WeaponGroup.Sword, false, false, 25);
-        public static readonly MonsterFamily Poacher = new("Kłusownik", "Łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, false, 25);
-        public static readonly MonsterFamily Wolf = new("Wilk", "Kły", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 35);
-        public static readonly MonsterFamily Spider = new("Olbrzymi pająk", "Żuwaczki", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 30);
-        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25);
-        public static readonly MonsterFamily Ogre = new("Ogr", "Maczuga", WeaponDamageType.Bludgeoning, WeaponGroup.Club, false, false, 25);
-        public static readonly MonsterFamily Ghoul = new("Ghul", "Pazury", WeaponDamageType.Slashing, WeaponGroup.Brawling, false, true, 30);
-        public static readonly MonsterFamily Wraith = new("Popielny strażnik", "Czarny miecz", WeaponDamageType.Slashing, WeaponGroup.Sword, false, true, 25);
-        public static readonly MonsterFamily AshArcher = new("Popielny łucznik", "Kościany łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, true, 25);
+        public static readonly MonsterFamily Bandit = new("Bandyta", "Szabla", WeaponDamageType.Slashing, WeaponGroup.Sword, false, false, 25, "bandit");
+        public static readonly MonsterFamily Poacher = new("Kłusownik", "Łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, false, 25, "poacher");
+        public static readonly MonsterFamily Wolf = new("Wilk", "Kły", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 35, "wolf");
+        public static readonly MonsterFamily Spider = new("Olbrzymi pająk", "Żuwaczki", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 30, "spider");
+        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25, "orc");
+        public static readonly MonsterFamily Ogre = new("Ogr", "Maczuga", WeaponDamageType.Bludgeoning, WeaponGroup.Club, false, false, 25, "ogre");
+        public static readonly MonsterFamily Ghoul = new("Ghul", "Pazury", WeaponDamageType.Slashing, WeaponGroup.Brawling, false, true, 30, "ghoul");
+        public static readonly MonsterFamily Wraith = new("Popielny strażnik", "Czarny miecz", WeaponDamageType.Slashing, WeaponGroup.Sword, false, true, 25, "ash_guard");
+        public static readonly MonsterFamily AshArcher = new("Popielny łucznik", "Kościany łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, true, 25, "ash_archer");
 
         public static IReadOnlyList<MonsterFamily> FamiliesFor(Biome biome)
         {
@@ -59,7 +59,7 @@ namespace Tracefinder.World
             }
         }
 
-        public static Statblock Create(MonsterFamily family, int level, bool elite = false, string name = null)
+        public static Statblock Create(MonsterFamily family, int level, bool elite = false, string name = null, string token = null)
         {
             int clamped = Math.Clamp(level, MinLevel, MaxLevel);
             Row row = Rows[clamped - MinLevel];
@@ -88,6 +88,7 @@ namespace Tracefinder.World
                 Will = row.LowSave,
                 SpeedFeet = family.SpeedFeet,
                 IsUndead = family.Undead,
+                Token = token ?? family.Token,
                 HasReactiveStrike = elite,
                 Strikes =
                 [

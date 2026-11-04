@@ -46,11 +46,11 @@ namespace Tracefinder.World
         private const int MinimumSiteSpacing = 6;
 
         private static readonly string[] TownNames = { "Ostrów", "Brzezina", "Wilcze Pole", "Stary Bród", "Kamienna Dolina", "Jarzębina" };
-        private static readonly (string Name, string Boss, int Level, MonsterFamily Family, MonsterFamily Minion)[] LairData =
+        private static readonly (string Name, string Boss, int Level, MonsterFamily Family, MonsterFamily Minion, string Token, MapStyle Style)[] LairData =
         {
-            ("Obóz Rozbójników", "Herszt Wrona", 2, MonsterFactory.Bandit, MonsterFactory.Poacher),
-            ("Gniazdo w Starym Lesie", "Królowa Pająków", 3, MonsterFactory.Spider, MonsterFactory.Wolf),
-            ("Warownia Ogrów", "Wódz Ogrów Murg", 4, MonsterFactory.Ogre, MonsterFactory.Orc)
+            ("Karczma Rozbójników", "Herszt Wrona", 2, MonsterFactory.Bandit, MonsterFactory.Poacher, "boss_crow", MapStyle.Hall),
+            ("Gniazdo w Starym Lesie", "Królowa Pająków", 3, MonsterFactory.Spider, MonsterFactory.Wolf, "boss_spider", MapStyle.Outdoor),
+            ("Warownia Ogrów", "Wódz Ogrów Murg", 4, MonsterFactory.Ogre, MonsterFactory.Orc, "boss_ogre", MapStyle.Keep)
         };
         private const string FortressName = "Popielna Twierdza";
         private const string FortressBoss = "Władca Popiołów";
@@ -202,7 +202,7 @@ namespace Tracefinder.World
                 return new EncounterPlan(
                     new List<Statblock>
                     {
-                        MonsterFactory.Create(data.Family, site.Level, true, data.Boss),
+                        MonsterFactory.Create(data.Family, site.Level, true, data.Boss, data.Token),
                         MonsterFactory.Create(data.Minion, site.Level - 3)
                     },
                     Threat.Severe,
@@ -212,16 +212,37 @@ namespace Tracefinder.World
             return new EncounterPlan(
                 new List<Statblock>
                 {
-                    MonsterFactory.Create(MonsterFactory.Wraith, FortressLevel, true, FortressBoss),
+                    MonsterFactory.Create(MonsterFactory.Wraith, FortressLevel, true, FortressBoss, "boss_ash"),
                     MonsterFactory.Create(MonsterFactory.AshArcher, FortressLevel - 3)
                 },
                 Threat.Extreme,
                 site);
         }
 
+        // Zwykłe starcia toczą się na terenie z mapy, a leża i twierdza mają własne wnętrza
+        public Location LocationFor(EncounterPlan plan)
+        {
+            MapStyle style = MapStyle.Outdoor;
+            if (plan.Site?.Kind == SiteKind.Fortress)
+                style = MapStyle.Keep;
+            else if (plan.Site != null)
+                style = LairData.First(l => l.Name == plan.Site.Name).Style;
+
+            if (style == MapStyle.Outdoor)
+            {
+                Biome biome = plan.Site != null ? Biome.Forest : Map[X, Y];
+                return LocationGenerator.Generate(Seed, X, Y, biome);
+            }
+            return LocationGenerator.GenerateInterior(WorldMap.LocationSeed(Seed, X, Y), Map[X, Y], style);
+        }
+
         public Encounter BuildEncounter(EncounterPlan plan)
         {
-            Location location = LocationGenerator.Generate(Seed, X, Y, Map[X, Y]);
+            return BuildEncounter(plan, LocationFor(plan));
+        }
+
+        public Encounter BuildEncounter(EncounterPlan plan, Location location)
+        {
             List<Combatant> units = new() { new PlayerCombatant(Hero, HeroClass, location.PartySpawns[1]) };
             for (int i = 0; i < plan.Enemies.Count && i < location.EnemySpawns.Count; i++)
             {

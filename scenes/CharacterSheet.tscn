@@ -1,10 +1,9 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/CharacterSheetControl.cs" id="1"]
-[ext_resource type="StyleBox" path="res://resources/ui/panel_badge.tres" id="2"]
-[ext_resource type="StyleBox" path="res://resources/ui/panel_header.tres" id="3"]
+[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="PackedScene" path="res://scenes/ui/SaveRow.tscn" id="3"]
 [ext_resource type="PackedScene" path="res://scenes/ui/AbilityCard.tscn" id="4"]
-[ext_resource type="PackedScene" path="res://scenes/ui/SaveRow.tscn" id="5"]
 
 [node name="CharacterSheet" type="Control"]
 layout_mode = 3
@@ -15,14 +14,16 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="TextureRect" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.106, 0.11, 0.118, 1)
+texture = ExtResource("2")
+expand_mode = 1
+stretch_mode = 1
 
 [node name="Margin" type="MarginContainer" parent="."]
 layout_mode = 1
@@ -31,210 +32,184 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 14
-theme_override_constants/margin_top = 14
-theme_override_constants/margin_right = 14
-theme_override_constants/margin_bottom = 14
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 24
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 24
 
-[node name="Root" type="VBoxContainer" parent="Margin"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Header" type="PanelContainer" parent="Margin/Root"]
-layout_mode = 2
-theme_override_styles/panel = ExtResource("3")
-
-[node name="Row" type="HBoxContainer" parent="Margin/Root/Header"]
-layout_mode = 2
-theme_override_constants/separation = 16
-
-[node name="Portrait" type="PanelContainer" parent="Margin/Root/Header/Row"]
-layout_mode = 2
-custom_minimum_size = Vector2(68, 68)
-theme_override_styles/panel = ExtResource("2")
-
-[node name="PortraitLetter" type="Label" parent="Margin/Root/Header/Row/Portrait"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 32
-text = "A"
-horizontal_alignment = 1
-
-[node name="NameBlock" type="VBoxContainer" parent="Margin/Root/Header/Row"]
+[node name="Window" type="VBoxContainer" parent="Margin"]
 layout_mode = 2
 theme_override_constants/separation = 0
-size_flags_horizontal = 3
 
-[node name="NameLabel" type="Label" parent="Margin/Root/Header/Row/NameBlock"]
-unique_name_in_owner = true
+[node name="TitleBar" type="PanelContainer" parent="Margin/Window"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 28
-text = "Postać"
+theme_type_variation = &"TitleBar"
 
-[node name="SubtitleLabel" type="Label" parent="Margin/Root/Header/Row/NameBlock"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 15
-text = ""
-
-[node name="LevelLabel" type="Label" parent="Margin/Root/Header/Row/NameBlock"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = ""
-
-[node name="LevelUpButton" type="Button" parent="Margin/Root/Header/Row"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Rozwój"
-size_flags_vertical = 4
-custom_minimum_size = Vector2(150, 0)
-
-[node name="RestButton" type="Button" parent="Margin/Root/Header/Row"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Odpoczynek"
-size_flags_vertical = 4
-custom_minimum_size = Vector2(150, 0)
-
-[node name="EditButton" type="Button" parent="Margin/Root/Header/Row"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Kreator postaci"
-size_flags_vertical = 4
-custom_minimum_size = Vector2(150, 0)
-
-[node name="MenuButton" type="Button" parent="Margin/Root/Header/Row"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Menu"
-size_flags_vertical = 4
-custom_minimum_size = Vector2(150, 0)
-
-[node name="TopRow" type="HBoxContainer" parent="Margin/Root"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="Abilities" type="HBoxContainer" parent="Margin/Root/TopRow"]
+[node name="Row" type="HBoxContainer" parent="Margin/Window/TitleBar"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="StrengthCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
+[node name="WindowTitle" type="Label" parent="Margin/Window/TitleBar/Row"]
 layout_mode = 2
-
-[node name="DexterityCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="ConstitutionCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="IntelligenceCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="WisdomCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="CharismaCard" parent="Margin/Root/TopRow/Abilities" instance=ExtResource("4")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="SpeedCard" type="PanelContainer" parent="Margin/Root/TopRow"]
-layout_mode = 2
-custom_minimum_size = Vector2(112, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/TopRow/SpeedCard"]
-layout_mode = 2
-theme_override_constants/separation = 2
-alignment = 1
-
-[node name="Title" type="Label" parent="Margin/Root/TopRow/SpeedCard/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "SZYBKOŚĆ"
-horizontal_alignment = 1
-
-[node name="SpeedValue" type="Label" parent="Margin/Root/TopRow/SpeedCard/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 34
-text = "25"
-horizontal_alignment = 1
-
-[node name="Unit" type="Label" parent="Margin/Root/TopRow/SpeedCard/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "stóp"
-horizontal_alignment = 1
-
-[node name="HeroCard" type="PanelContainer" parent="Margin/Root/TopRow"]
-layout_mode = 2
-custom_minimum_size = Vector2(150, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/TopRow/HeroCard"]
-layout_mode = 2
-theme_override_constants/separation = 4
-alignment = 1
-
-[node name="Title" type="Label" parent="Margin/Root/TopRow/HeroCard/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "HERO POINTS"
-horizontal_alignment = 1
-
-[node name="HeroValue" type="Label" parent="Margin/Root/TopRow/HeroCard/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.91, 0.36, 0.38, 1)
-theme_override_font_sizes/font_size = 26
-text = "○○○"
-horizontal_alignment = 1
-
-[node name="Buttons" type="HBoxContainer" parent="Margin/Root/TopRow/HeroCard/Box"]
-layout_mode = 2
-theme_override_constants/separation = 6
-alignment = 1
-
-[node name="HeroMinus" type="Button" parent="Margin/Root/TopRow/HeroCard/Box/Buttons"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "-"
-custom_minimum_size = Vector2(44, 0)
-
-[node name="HeroPlus" type="Button" parent="Margin/Root/TopRow/HeroCard/Box/Buttons"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "+"
-custom_minimum_size = Vector2(44, 0)
-
-[node name="HpCard" type="PanelContainer" parent="Margin/Root/TopRow"]
-layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"LightLabel"
 size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 14
+text = "Arkusz postaci"
 
-[node name="Row" type="HBoxContainer" parent="Margin/Root/TopRow/HpCard"]
+[node name="LevelUpButton" type="Button" parent="Margin/Window/TitleBar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Rozwój"
+custom_minimum_size = Vector2(120, 0)
+theme_type_variation = &"DarkButton"
+
+[node name="RestButton" type="Button" parent="Margin/Window/TitleBar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Odpoczynek"
+custom_minimum_size = Vector2(120, 0)
+theme_type_variation = &"DarkButton"
+
+[node name="EditButton" type="Button" parent="Margin/Window/TitleBar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Kreator postaci"
+custom_minimum_size = Vector2(120, 0)
+theme_type_variation = &"DarkButton"
+
+[node name="MenuButton" type="Button" parent="Margin/Window/TitleBar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Menu"
+custom_minimum_size = Vector2(120, 0)
+theme_type_variation = &"DarkButton"
+
+[node name="Header" type="PanelContainer" parent="Margin/Window"]
+layout_mode = 2
+theme_type_variation = &"TealBar"
+
+[node name="Row" type="HBoxContainer" parent="Margin/Window/Header"]
 layout_mode = 2
 theme_override_constants/separation = 14
 
-[node name="Controls" type="VBoxContainer" parent="Margin/Root/TopRow/HpCard/Row"]
+[node name="Portrait" type="PanelContainer" parent="Margin/Window/Header/Row"]
+layout_mode = 2
+custom_minimum_size = Vector2(84, 84)
+theme_type_variation = &"Card"
+
+[node name="PortraitImage" type="TextureRect" parent="Margin/Window/Header/Row/Portrait"]
+unique_name_in_owner = true
+layout_mode = 2
+expand_mode = 1
+stretch_mode = 5
+
+[node name="PortraitLetter" type="Label" parent="Margin/Window/Header/Row/Portrait"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
+theme_override_font_sizes/font_size = 1
+text = "A"
+horizontal_alignment = 1
+
+[node name="NameBlock" type="VBoxContainer" parent="Margin/Window/Header/Row"]
 layout_mode = 2
 theme_override_constants/separation = 4
-custom_minimum_size = Vector2(120, 0)
+size_flags_horizontal = 3
+alignment = 1
 
-[node name="HealButton" type="Button" parent="Margin/Root/TopRow/HpCard/Row/Controls"]
+[node name="NameLabel" type="Label" parent="Margin/Window/Header/Row/NameBlock"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"LightTitle"
+theme_override_font_sizes/font_size = 32
+text = "Postać"
+
+[node name="Tags" type="HBoxContainer" parent="Margin/Window/Header/Row/NameBlock"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Tag" type="PanelContainer" parent="Margin/Window/Header/Row/NameBlock/Tags"]
+layout_mode = 2
+theme_type_variation = &"TagBox"
+
+[node name="SubtitleLabel" type="Label" parent="Margin/Window/Header/Row/NameBlock/Tags/Tag"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
+theme_override_font_sizes/font_size = 12
+text = ""
+
+[node name="LevelLabel" type="Label" parent="Margin/Window/Header/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"LightTitle"
+theme_override_font_sizes/font_size = 22
+text = ""
+horizontal_alignment = 2
+
+[node name="Body" type="PanelContainer" parent="Margin/Window"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Columns" type="HBoxContainer" parent="Margin/Window/Body"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="Left" type="VBoxContainer" parent="Margin/Window/Body/Columns"]
+layout_mode = 2
+theme_override_constants/separation = 5
+custom_minimum_size = Vector2(290, 0)
+
+[node name="ObronaTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Obrona"
+
+[node name="ObronaLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="HpRow" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Heart" type="Label" parent="Margin/Window/Body/Columns/Left/HpRow"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_type_variation = &"IconLabel"
+theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
+theme_override_font_sizes/font_size = 18
+text = ""
+
+[node name="HpValue" type="Label" parent="Margin/Window/Body/Columns/Left/HpRow"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 26
+text = "0 / 0"
+
+[node name="HpBar" type="ProgressBar" parent="Margin/Window/Body/Columns/Left"]
+unique_name_in_owner = true
+layout_mode = 2
+custom_minimum_size = Vector2(0, 10)
+show_percentage = false
+
+[node name="HpControls" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="HealButton" type="Button" parent="Margin/Window/Body/Columns/Left/HpControls"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Lecz"
+size_flags_horizontal = 3
 
-[node name="HpAmount" type="SpinBox" parent="Margin/Root/TopRow/HpCard/Row/Controls"]
+[node name="HpAmount" type="SpinBox" parent="Margin/Window/Body/Columns/Left/HpControls"]
 unique_name_in_owner = true
 layout_mode = 2
 min_value = 1.0
@@ -242,279 +217,363 @@ max_value = 999.0
 value = 1.0
 alignment = 1
 
-[node name="DamageButton" type="Button" parent="Margin/Root/TopRow/HpCard/Row/Controls"]
+[node name="DamageButton" type="Button" parent="Margin/Window/Body/Columns/Left/HpControls"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Obrażenia"
-
-[node name="Values" type="VBoxContainer" parent="Margin/Root/TopRow/HpCard/Row"]
-layout_mode = 2
-theme_override_constants/separation = 2
-size_flags_horizontal = 3
-alignment = 1
-
-[node name="Title" type="Label" parent="Margin/Root/TopRow/HpCard/Row/Values"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "PUNKTY WYTRZYMAŁOŚCI"
-horizontal_alignment = 1
-
-[node name="HpValue" type="Label" parent="Margin/Root/TopRow/HpCard/Row/Values"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 38
-text = "0 / 0"
-horizontal_alignment = 1
-
-[node name="HpBar" type="ProgressBar" parent="Margin/Root/TopRow/HpCard/Row/Values"]
-unique_name_in_owner = true
-layout_mode = 2
-custom_minimum_size = Vector2(0, 12)
-show_percentage = false
-
-[node name="Columns" type="HBoxContainer" parent="Margin/Root"]
-layout_mode = 2
-theme_override_constants/separation = 10
-size_flags_vertical = 3
-
-[node name="Left" type="VBoxContainer" parent="Margin/Root/Columns"]
-layout_mode = 2
-theme_override_constants/separation = 10
-custom_minimum_size = Vector2(300, 0)
-
-[node name="SavesPanel" type="PanelContainer" parent="Margin/Root/Columns/Left"]
-layout_mode = 2
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Left/SavesPanel"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Title" type="Label" parent="Margin/Root/Columns/Left/SavesPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "RZUTY OBRONNE"
-horizontal_alignment = 1
-
-[node name="FortitudeRow" parent="Margin/Root/Columns/Left/SavesPanel/Box" instance=ExtResource("5")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="ReflexRow" parent="Margin/Root/Columns/Left/SavesPanel/Box" instance=ExtResource("5")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="WillRow" parent="Margin/Root/Columns/Left/SavesPanel/Box" instance=ExtResource("5")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="SensesPanel" type="PanelContainer" parent="Margin/Root/Columns/Left"]
-layout_mode = 2
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Left/SensesPanel"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Title" type="Label" parent="Margin/Root/Columns/Left/SensesPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "ZMYSŁY"
-horizontal_alignment = 1
-
-[node name="PerceptionRow" parent="Margin/Root/Columns/Left/SensesPanel/Box" instance=ExtResource("5")]
-unique_name_in_owner = true
-layout_mode = 2
-
-[node name="VisionLabel" type="Label" parent="Margin/Root/Columns/Left/SensesPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 14
-text = ""
-horizontal_alignment = 1
-
-[node name="ProficienciesPanel" type="PanelContainer" parent="Margin/Root/Columns/Left"]
-layout_mode = 2
-size_flags_vertical = 3
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Left/ProficienciesPanel"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Title" type="Label" parent="Margin/Root/Columns/Left/ProficienciesPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "BIEGŁOŚCI"
-horizontal_alignment = 1
-
-[node name="ProficienciesList" type="VBoxContainer" parent="Margin/Root/Columns/Left/ProficienciesPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="SkillsPanel" type="PanelContainer" parent="Margin/Root/Columns"]
-layout_mode = 2
-custom_minimum_size = Vector2(350, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/SkillsPanel"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Title" type="Label" parent="Margin/Root/Columns/SkillsPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "UMIEJĘTNOŚCI"
-horizontal_alignment = 1
-
-[node name="Scroll" type="ScrollContainer" parent="Margin/Root/Columns/SkillsPanel/Box"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-
-[node name="SkillsList" type="VBoxContainer" parent="Margin/Root/Columns/SkillsPanel/Box/Scroll"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 5
 size_flags_horizontal = 3
 
-[node name="Right" type="VBoxContainer" parent="Margin/Root/Columns"]
+[node name="Badges" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 6
+
+[node name="AcCard" type="PanelContainer" parent="Margin/Window/Body/Columns/Left/Badges"]
+layout_mode = 2
 size_flags_horizontal = 3
+theme_type_variation = &"Card"
 
-[node name="Badges" type="HBoxContainer" parent="Margin/Root/Columns/Right"]
-layout_mode = 2
-theme_override_constants/separation = 10
-
-[node name="InitiativeCard" type="PanelContainer" parent="Margin/Root/Columns/Right/Badges"]
-layout_mode = 2
-custom_minimum_size = Vector2(128, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Right/Badges/InitiativeCard"]
+[node name="Box" type="VBoxContainer" parent="Margin/Window/Body/Columns/Left/Badges/AcCard"]
 layout_mode = 2
 theme_override_constants/separation = 0
 alignment = 1
 
-[node name="Title" type="Label" parent="Margin/Root/Columns/Right/Badges/InitiativeCard/Box"]
+[node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/AcCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "INICJATYWA"
-horizontal_alignment = 1
-
-[node name="InitiativeValue" type="Label" parent="Margin/Root/Columns/Right/Badges/InitiativeCard/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_font_sizes/font_size = 30
-text = "0"
-horizontal_alignment = 1
-
-[node name="AcCard" type="PanelContainer" parent="Margin/Root/Columns/Right/Badges"]
-layout_mode = 2
-custom_minimum_size = Vector2(128, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Right/Badges/AcCard"]
-layout_mode = 2
-theme_override_constants/separation = 0
-alignment = 1
-
-[node name="Title" type="Label" parent="Margin/Root/Columns/Right/Badges/AcCard/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 9
 text = "AC"
 horizontal_alignment = 1
 
-[node name="AcValue" type="Label" parent="Margin/Root/Columns/Right/Badges/AcCard/Box"]
+[node name="AcValue" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/AcCard/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 38
+theme_type_variation = &"TitleLabel"
+theme_override_font_sizes/font_size = 22
 text = "0"
 horizontal_alignment = 1
 
-[node name="DcCard" type="PanelContainer" parent="Margin/Root/Columns/Right/Badges"]
+[node name="DcCard" type="PanelContainer" parent="Margin/Window/Body/Columns/Left/Badges"]
 layout_mode = 2
-custom_minimum_size = Vector2(128, 0)
+size_flags_horizontal = 3
+theme_type_variation = &"Card"
 
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Right/Badges/DcCard"]
+[node name="Box" type="VBoxContainer" parent="Margin/Window/Body/Columns/Left/Badges/DcCard"]
 layout_mode = 2
 theme_override_constants/separation = 0
 alignment = 1
 
-[node name="Title" type="Label" parent="Margin/Root/Columns/Right/Badges/DcCard/Box"]
+[node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/DcCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 9
 text = "CLASS DC"
 horizontal_alignment = 1
 
-[node name="ClassDcValue" type="Label" parent="Margin/Root/Columns/Right/Badges/DcCard/Box"]
+[node name="ClassDcValue" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/DcCard/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 30
+theme_type_variation = &"TitleLabel"
+theme_override_font_sizes/font_size = 22
 text = "0"
 horizontal_alignment = 1
 
-[node name="ConditionsCard" type="PanelContainer" parent="Margin/Root/Columns/Right/Badges"]
+[node name="InitiativeCard" type="PanelContainer" parent="Margin/Window/Body/Columns/Left/Badges"]
 layout_mode = 2
 size_flags_horizontal = 3
+theme_type_variation = &"Card"
 
-[node name="Box" type="VBoxContainer" parent="Margin/Root/Columns/Right/Badges/ConditionsCard"]
+[node name="Box" type="VBoxContainer" parent="Margin/Window/Body/Columns/Left/Badges/InitiativeCard"]
 layout_mode = 2
-theme_override_constants/separation = 2
+theme_override_constants/separation = 0
+alignment = 1
 
-[node name="Title" type="Label" parent="Margin/Root/Columns/Right/Badges/ConditionsCard/Box"]
+[node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/InitiativeCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "STANY"
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 9
+text = "INICJATYWA"
+horizontal_alignment = 1
 
-[node name="ConditionsLabel" type="Label" parent="Margin/Root/Columns/Right/Badges/ConditionsCard/Box"]
+[node name="InitiativeValue" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/InitiativeCard/Box"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_type_variation = &"TitleLabel"
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 1
+
+[node name="SpeedCard" type="PanelContainer" parent="Margin/Window/Body/Columns/Left/Badges"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_type_variation = &"Card"
+
+[node name="Box" type="VBoxContainer" parent="Margin/Window/Body/Columns/Left/Badges/SpeedCard"]
+layout_mode = 2
+theme_override_constants/separation = 0
+alignment = 1
+
+[node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/SpeedCard/Box"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 9
+text = "SZYBKOŚĆ"
+horizontal_alignment = 1
+
+[node name="SpeedValue" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/SpeedCard/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+theme_override_font_sizes/font_size = 22
+text = "0"
+horizontal_alignment = 1
+
+[node name="RzutyobronneTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Rzuty obronne"
+
+[node name="RzutyobronneLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="FortitudeRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ReflexRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="WillRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="ZmysłyTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Zmysły"
+
+[node name="ZmysłyLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="PerceptionRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="VisionLabel" type="Label" parent="Margin/Window/Body/Columns/Left"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+
+[node name="HeroPointsTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Hero Points"
+
+[node name="HeroPointsLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="HeroRow" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="HeroValue" type="Label" parent="Margin/Window/Body/Columns/Left/HeroRow"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
+theme_override_font_sizes/font_size = 20
+text = "○○○"
+
+[node name="HeroMinus" type="Button" parent="Margin/Window/Body/Columns/Left/HeroRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "-"
+custom_minimum_size = Vector2(34, 0)
+
+[node name="HeroPlus" type="Button" parent="Margin/Window/Body/Columns/Left/HeroRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "+"
+custom_minimum_size = Vector2(34, 0)
+
+[node name="StanyTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Stany"
+
+[node name="StanyLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="ConditionsLabel" type="Label" parent="Margin/Window/Body/Columns/Left"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 14
 text = ""
 autowrap_mode = 2
 
-[node name="Tabs" type="TabContainer" parent="Margin/Root/Columns/Right"]
+[node name="BiegłościTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+theme_type_variation = &"SideTitle"
+theme_override_font_sizes/font_size = 15
+text = "Biegłości"
+
+[node name="BiegłościLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="ProfScroll" type="ScrollContainer" parent="Margin/Window/Body/Columns/Left"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="ProficienciesList" type="VBoxContainer" parent="Margin/Window/Body/Columns/Left/ProfScroll"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 2
+size_flags_horizontal = 3
+
+[node name="Split" type="ColorRect" parent="Margin/Window/Body/Columns"]
+layout_mode = 2
+custom_minimum_size = Vector2(1, 0)
+color = Color(0.42, 0.4, 0.36, 1)
+
+[node name="Right" type="VBoxContainer" parent="Margin/Window/Body/Columns"]
+layout_mode = 2
+theme_override_constants/separation = 10
+size_flags_horizontal = 3
+
+[node name="Abilities" type="HBoxContainer" parent="Margin/Window/Body/Columns/Right"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="StrengthCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="DexterityCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ConstitutionCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="IntelligenceCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="WisdomCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="CharismaCard" parent="Margin/Window/Body/Columns/Right/Abilities" instance=ExtResource("4")]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="Split2" type="HBoxContainer" parent="Margin/Window/Body/Columns/Right"]
+layout_mode = 2
+theme_override_constants/separation = 10
+size_flags_vertical = 3
+
+[node name="SkillsPanel" type="PanelContainer" parent="Margin/Window/Body/Columns/Right/Split2"]
+layout_mode = 2
+custom_minimum_size = Vector2(340, 0)
+theme_type_variation = &"Section"
+
+[node name="Stack" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="PanelContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack"]
+layout_mode = 2
+theme_type_variation = &"RedBar"
+
+[node name="Title" type="Label" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack/Bar"]
+layout_mode = 2
+theme_type_variation = &"BarLabel"
+text = "UMIEJĘTNOŚCI"
+
+[node name="Body" type="MarginContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+size_flags_vertical = 3
+
+[node name="Box" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack/Body"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Scroll" type="ScrollContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack/Body/Box"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="SkillsList" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/SkillsPanel/Stack/Body/Box/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 3
+size_flags_horizontal = 3
+
+[node name="Tabs" type="TabContainer" parent="Margin/Window/Body/Columns/Right/Split2"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
+size_flags_horizontal = 3
 
-[node name="Akcje" type="ScrollContainer" parent="Margin/Root/Columns/Right/Tabs"]
+[node name="Akcje" type="ScrollContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs"]
 layout_mode = 2
 horizontal_scroll_mode = 0
 
-[node name="ActionsList" type="VBoxContainer" parent="Margin/Root/Columns/Right/Tabs/Akcje"]
+[node name="ActionsList" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs/Akcje"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 size_flags_horizontal = 3
 
-[node name="Ekwipunek" type="ScrollContainer" parent="Margin/Root/Columns/Right/Tabs"]
+[node name="Ekwipunek" type="ScrollContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs"]
 layout_mode = 2
 horizontal_scroll_mode = 0
 
-[node name="InventoryList" type="VBoxContainer" parent="Margin/Root/Columns/Right/Tabs/Ekwipunek"]
+[node name="InventoryList" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs/Ekwipunek"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 size_flags_horizontal = 3
 
-[node name="Cechy" type="ScrollContainer" parent="Margin/Root/Columns/Right/Tabs"]
+[node name="Cechy" type="ScrollContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs"]
 layout_mode = 2
 horizontal_scroll_mode = 0
 
-[node name="FeaturesList" type="VBoxContainer" parent="Margin/Root/Columns/Right/Tabs/Cechy"]
+[node name="FeaturesList" type="VBoxContainer" parent="Margin/Window/Body/Columns/Right/Split2/Tabs/Cechy"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 8
 size_flags_horizontal = 3
 
-[node name="Notatki" type="TextEdit" parent="Margin/Root/Columns/Right/Tabs"]
+[node name="Notatki" type="TextEdit" parent="Margin/Window/Body/Columns/Right/Split2/Tabs"]
 unique_name_in_owner = true
 layout_mode = 2
 placeholder_text = "Notatki gracza"

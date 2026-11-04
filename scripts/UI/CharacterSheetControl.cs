@@ -64,7 +64,8 @@ namespace Tracefinder.UI
             GetNode<Label>("%NameLabel").Text = _character.Name.Length > 0 ? _character.Name : "Bezimienny";
             GetNode<Label>("%PortraitLetter").Text = _character.Name.Length > 0 ? _character.Name.Substring(0, 1).ToUpperInvariant() : "?";
             GetNode<Label>("%SubtitleLabel").Text = _character.Background != null ? $"{ancestry} {_class.Name}, {_character.Background.Name}" : $"{ancestry} {_class.Name}";
-            GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}, {_character.Experience} z {Progression.ExperiencePerLevel} XP";
+            GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}\n{_character.Experience} z {Progression.ExperiencePerLevel} XP";
+            GetNode<TextureRect>("%PortraitImage").Texture = MapArt.Token(_class.Name.ToLowerInvariant());
 
             int pending = LevelUp.PendingChoices(_character, _class);
             GetNode<Button>("%LevelUpButton").Text = pending > 0 ? $"Rozwój ({pending})" : "Rozwój";

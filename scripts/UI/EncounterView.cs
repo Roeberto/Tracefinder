@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.Combat;
@@ -32,6 +33,11 @@ namespace Tracefinder.UI
         private int _levelBeforeFight;
 
         private const double EnemyActionDelaySeconds = 0.45;
+        private static readonly Regex DegreePattern = new("krytyczny sukces|krytyczna porażka|sukces|porażka");
+        private static readonly Regex DamagePattern = new(@"obrażenia: \d+");
+        private static readonly Color StrikeChip = new(0.11f, 0.17f, 0.42f);
+        private static readonly Color DamageChip = new(0.45f, 0.03f, 0.03f);
+        private static readonly string[] HotbarButtons = { "%StrideButton", "%StepButton", "%StrikeButton", "%InteractButton", "%ShieldButton", "%MedicineButton", "%EndTurnButton" };
 
         public override void _Ready()
         {
@@ -51,18 +57,21 @@ namespace Tracefinder.UI
             _plan = GameSession.PendingPlan;
             GameSession.PendingPlan = null;
             _levelBeforeFight = character.Level;
+            Location location;
             if (_plan != null && GameSession.Campaign != null)
             {
-                _encounter = GameSession.Campaign.BuildEncounter(_plan);
+                location = GameSession.Campaign.LocationFor(_plan);
+                _encounter = GameSession.Campaign.BuildEncounter(_plan, location);
             }
             else
             {
-                Location location = LocationGenerator.Generate(GameSession.WorldSeed, 0, 0, Biome.Plains);
+                location = LocationGenerator.Generate(GameSession.WorldSeed, 0, 0, Biome.Forest);
                 _encounter = GameSession.CreateEncounter(location, character, classStats);
             }
 
-            _encounter.LogAdded += line => _log.AddText(line + "\n");
+            _encounter.LogAdded += AddLog;
             _encounter.Start();
+            _grid.Location = location;
             _grid.Encounter = _encounter;
             _grid.CellClicked += OnCellClicked;
 
@@ -86,6 +95,19 @@ namespace Tracefinder.UI
 
             Refresh();
             RunEnemyTurns();
+        }
+
+        // Wyniki rzutów w kolorach, a początek tury jako nagłówek wpisu
+        private void AddLog(string line)
+        {
+            string text = line.Replace("[", "[lb]");
+            text = DegreePattern.Replace(text, match => match.Value.Contains("sukces")
+                ? $"[color=#1b6e2e][b]{match.Value}[/b][/color]"
+                : $"[color=#8a1010][b]{match.Value}[/b][/color]");
+            text = DamagePattern.Replace(text, "[b]$0[/b]");
+            if (line.StartsWith("Tura:"))
+                text = $"\n[color=#5e0000][b]{text}[/b][/color]";
+            _log.AppendText(text + "\n");
         }
 
         private void OnFinished()
@@ -112,9 +134,9 @@ namespace Tracefinder.UI
             string line = $"Łup: {UiText.Money(reward.Silver)}";
             if (reward.Potion != null)
                 line += $" i {reward.Potion.Name}";
-            _log.AddText(line + ".\n");
+            AddLog(line + ".");
             if (reward.LevelsGained > 0)
-                _log.AddText($"Awans na poziom {GameSession.Campaign.Hero.Level}! Hero Point +{reward.LevelsGained}.\n");
+                AddLog($"Awans na poziom {GameSession.Campaign.Hero.Level}! Hero Point +{reward.LevelsGained}.");
             CampaignStorage.Save();
         }
 
@@ -167,6 +189,21 @@ namespace Tracefinder.UI
 
             _enemyTurnRunning = false;
             Refresh();
+        }
+
+        // Klawisze 1-7 odpowiadają miejscom na pasku akcji
+        public override void _UnhandledKeyInput(InputEvent @event)
+        {
+            if (@event is not InputEventKey { Pressed: true, Echo: false } key)
+                return;
+
+            int slot = (int)(key.Keycode - Key.Key1);
+            if (slot < 0 || slot >= HotbarButtons.Length)
+                return;
+
+            Button button = GetNode<Button>(HotbarButtons[slot]);
+            if (button.Visible && !button.Disabled)
+                button.EmitSignal(BaseButton.SignalName.Pressed);
         }
 
         private StrikeOption SelectedStrike()
@@ -263,6 +300,10 @@ namespace Tracefinder.UI
         // Listy mikstur, broni i zaklęć zależą od postaci w turze i zmieniają się po ich użyciu
         private void RebuildActionLists()
         {
+            // W turze przeciwnika listy zostają, żeby wybór zaklęcia i mikstury przetrwał do następnej tury
+            if (_encounter.Current is not PlayerCombatant)
+                return;
+
             OptionButton potions = GetNode<OptionButton>("%PotionOption");
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
@@ -405,6 +446,7 @@ namespace Tracefinder.UI
 
             StrikeOption strike = SelectedStrike();
             GetNode<Label>("%StrikeInfo").Text = strike == null ? "" : StrikeInfo(unit, strike);
+            FillStrikeChips(unit, strike);
 
             bool playerTurn = IsPlayerTurn;
             bool canAct = playerTurn && unit.Actions.CanUseMainAction(1);
@@ -426,6 +468,40 @@ namespace Tracefinder.UI
 
             UpdateHighlights(unit, strike);
             _grid.QueueRedraw();
+        }
+
+        // Paski z premiami ataku jak na arkuszu: kolejne ataki z karą MAP i obrażenia
+        private void FillStrikeChips(Combatant unit, StrikeOption strike)
+        {
+            HFlowContainer chips = GetNode<HFlowContainer>("%StrikeChips");
+            foreach (Node child in chips.GetChildren())
+            {
+                chips.RemoveChild(child);
+                child.QueueFree();
+            }
+            if (strike == null || unit == null)
+                return;
+
+            int attack = unit.AttackBonus(strike, false);
+            int second = AttackRules.MultipleAttackPenalty(1, strike.Weapon);
+            int third = AttackRules.MultipleAttackPenalty(2, strike.Weapon);
+            AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
+            AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
+            AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
+            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0), DamageChip);
+        }
+
+        private static void AddChip(HFlowContainer chips, string text, Color color)
+        {
+            StyleBoxFlat style = new() { BgColor = color, ContentMarginLeft = 6, ContentMarginRight = 6, ContentMarginTop = 1, ContentMarginBottom = 1 };
+            style.SetCornerRadiusAll(2);
+            PanelContainer chip = new();
+            chip.AddThemeStyleboxOverride("panel", style);
+            Label label = new() { Text = text };
+            label.AddThemeColorOverride("font_color", new Color(0.96f, 0.95f, 0.9f));
+            label.AddThemeFontSizeOverride("font_size", 13);
+            chip.AddChild(label);
+            chips.AddChild(chip);
         }
 
         private void RefreshClassActions(Combatant unit, bool playerTurn, bool canAct)
@@ -473,7 +549,7 @@ namespace Tracefinder.UI
         {
             Button button = GetNode<Button>(path);
             button.Disabled = !enabled;
-            button.Modulate = pressedLook ? new Color(1.3f, 1.3f, 0.8f) : new Color(1, 1, 1);
+            button.Modulate = pressedLook ? new Color(1.5f, 1.25f, 0.7f) : new Color(1, 1, 1);
         }
 
         private string FinishedText()
@@ -536,16 +612,35 @@ namespace Tracefinder.UI
         {
             VBoxContainer list = GetNode<VBoxContainer>("%InitiativeList");
             foreach (Node child in list.GetChildren())
+            {
+                list.RemoveChild(child);
                 child.QueueFree();
+            }
 
             foreach (Combatant combatant in _encounter.Combatants)
             {
-                string marker = combatant == _encounter.Current ? "> " : "";
-                string state = combatant.Health.IsDead ? " (martwy)" : combatant.IsOut ? " (nieprzytomny)" : $" {combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
-                Label label = new() { Text = $"{marker}{combatant.Initiative}  {combatant.Name}{state}", AutowrapMode = TextServer.AutowrapMode.WordSmart };
-                if (combatant.IsOut)
-                    label.AddThemeColorOverride("font_color", new Color(0.5f, 0.5f, 0.52f));
-                list.AddChild(label);
+                bool current = combatant == _encounter.Current;
+                string state = combatant.Health.IsDead ? "martwy" : combatant.IsOut ? "nieprzytomny" : $"{combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
+                Color color = combatant.IsOut ? new Color(0.5f, 0.5f, 0.52f) : current ? new Color(0.96f, 0.72f, 0.3f) : new Color(0.95f, 0.93f, 0.87f);
+
+                HBoxContainer row = new();
+                row.AddChild(new TextureRect
+                {
+                    Texture = MapArt.Token(combatant.Token),
+                    CustomMinimumSize = new Vector2(38, 38),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                    Modulate = combatant.IsOut ? new Color(0.5f, 0.5f, 0.5f) : new Color(1, 1, 1)
+                });
+                Label name = new() { Text = $"{combatant.Name}\n{state}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+                name.AddThemeColorOverride("font_color", color);
+                name.AddThemeFontSizeOverride("font_size", 14);
+                row.AddChild(name);
+                Label initiative = new() { Text = combatant.Initiative.ToString(), SizeFlagsVertical = SizeFlags.ShrinkCenter };
+                initiative.AddThemeColorOverride("font_color", color);
+                initiative.AddThemeFontSizeOverride("font_size", 20);
+                row.AddChild(initiative);
+                list.AddChild(row);
             }
         }
     }

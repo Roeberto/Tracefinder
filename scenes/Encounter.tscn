@@ -1,7 +1,8 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/EncounterView.cs" id="1"]
-[ext_resource type="Script" path="res://scripts/UI/BattleGridView.cs" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Script" path="res://scripts/UI/BattleGridView.cs" id="3"]
 
 [node name="Encounter" type="Control"]
 layout_mode = 3
@@ -12,303 +13,592 @@ grow_horizontal = 2
 grow_vertical = 2
 script = ExtResource("1")
 
-[node name="Background" type="ColorRect" parent="."]
+[node name="Background" type="TextureRect" parent="."]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.106, 0.11, 0.118, 1)
+texture = ExtResource("2")
+expand_mode = 1
+stretch_mode = 1
 
-[node name="Margin" type="MarginContainer" parent="."]
+[node name="Root" type="HBoxContainer" parent="."]
 layout_mode = 1
+theme_override_constants/separation = 0
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 14
-theme_override_constants/margin_top = 14
-theme_override_constants/margin_right = 14
-theme_override_constants/margin_bottom = 14
 
-[node name="Root" type="HBoxContainer" parent="Margin"]
+[node name="ActionPanel" type="VBoxContainer" parent="Root"]
 layout_mode = 2
-theme_override_constants/separation = 10
+theme_override_constants/separation = 0
+custom_minimum_size = Vector2(350, 0)
 
-[node name="InitiativePanel" type="PanelContainer" parent="Margin/Root"]
+[node name="Header" type="PanelContainer" parent="Root/ActionPanel"]
 layout_mode = 2
-custom_minimum_size = Vector2(250, 0)
+theme_type_variation = &"TealBar"
 
-[node name="Box" type="VBoxContainer" parent="Margin/Root/InitiativePanel"]
+[node name="Box" type="VBoxContainer" parent="Root/ActionPanel/Header"]
 layout_mode = 2
-theme_override_constants/separation = 6
+theme_override_constants/separation = 0
 
-[node name="Title" type="Label" parent="Margin/Root/InitiativePanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 13
-text = "INICJATYWA"
-horizontal_alignment = 1
-
-[node name="RoundLabel" type="Label" parent="Margin/Root/InitiativePanel/Box"]
+[node name="ActiveName" type="Label" parent="Root/ActionPanel/Header/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 20
-text = "Runda 1"
-horizontal_alignment = 1
+theme_type_variation = &"LightTitle"
+theme_override_font_sizes/font_size = 26
+text = ""
+horizontal_alignment = 0
+autowrap_mode = 2
 
-[node name="InitiativeList" type="VBoxContainer" parent="Margin/Root/InitiativePanel/Box"]
+[node name="ActiveStats" type="Label" parent="Root/ActionPanel/Header/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
+theme_override_font_sizes/font_size = 14
+text = ""
+horizontal_alignment = 0
+autowrap_mode = 2
 
-[node name="Middle" type="VBoxContainer" parent="Margin/Root"]
-layout_mode = 2
-theme_override_constants/separation = 10
-size_flags_horizontal = 3
-
-[node name="GridView" type="Control" parent="Margin/Root/Middle"]
+[node name="ActionsLabel" type="Label" parent="Root/ActionPanel/Header/Box"]
 unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.96, 0.72, 0.3, 1)
+theme_override_font_sizes/font_size = 22
+text = "●●●"
+horizontal_alignment = 0
+
+[node name="Body" type="PanelContainer" parent="Root/ActionPanel"]
 layout_mode = 2
 size_flags_vertical = 3
-mouse_filter = 0
-script = ExtResource("2")
 
-[node name="LogPanel" type="PanelContainer" parent="Margin/Root/Middle"]
-layout_mode = 2
-custom_minimum_size = Vector2(0, 190)
-
-[node name="LogText" type="RichTextLabel" parent="Margin/Root/Middle/LogPanel"]
-unique_name_in_owner = true
-layout_mode = 2
-scroll_following = true
-selection_enabled = true
-
-[node name="ActionPanel" type="PanelContainer" parent="Margin/Root"]
-layout_mode = 2
-custom_minimum_size = Vector2(330, 0)
-
-[node name="Box" type="VBoxContainer" parent="Margin/Root/ActionPanel"]
+[node name="Box" type="VBoxContainer" parent="Root/ActionPanel/Body"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="ActiveName" type="Label" parent="Margin/Root/ActionPanel/Box"]
+[node name="WeaponSection" type="PanelContainer" parent="Root/ActionPanel/Body/Box"]
+layout_mode = 2
+theme_type_variation = &"Section"
+
+[node name="Stack" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/WeaponSection"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="PanelContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack"]
+layout_mode = 2
+theme_type_variation = &"RedBar"
+
+[node name="Title" type="Label" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Bar"]
+layout_mode = 2
+theme_type_variation = &"BarLabel"
+text = "BROŃ I ATAK"
+
+[node name="Body" type="MarginContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+size_flags_vertical = 3
+
+[node name="Box" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="StrikeOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = ""
-horizontal_alignment = 1
-autowrap_mode = 2
+clip_text = true
 
-[node name="ActiveStats" type="Label" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
+[node name="DamageTitle" type="Label" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 14
-text = ""
-horizontal_alignment = 1
-autowrap_mode = 2
-
-[node name="ActionsLabel" type="Label" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.91, 0.36, 0.38, 1)
-theme_override_font_sizes/font_size = 26
-text = "●●●"
-horizontal_alignment = 1
-
-[node name="Sep1" type="HSeparator" parent="Margin/Root/ActionPanel/Box"]
-layout_mode = 2
-
-[node name="WeaponTitle" type="Label" parent="Margin/Root/ActionPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
 theme_override_font_sizes/font_size = 12
-text = "BROŃ"
+text = "Typ obrażeń"
 
-[node name="StrikeOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box"]
+[node name="DamageTypeOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 
-[node name="DamageTitle" type="Label" parent="Margin/Root/ActionPanel/Box"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "TYP OBRAŻEŃ"
-
-[node name="DamageTypeOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box"]
+[node name="StrikeChips" type="HFlowContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
+theme_override_constants/h_separation = 4
+theme_override_constants/v_separation = 4
 
-[node name="StrikeInfo" type="Label" parent="Margin/Root/ActionPanel/Box"]
+[node name="StrikeInfo" type="Label" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 13
 text = ""
 autowrap_mode = 2
 
-[node name="ViciousSwingCheck" type="CheckBox" parent="Margin/Root/ActionPanel/Box"]
+[node name="ViciousSwingCheck" type="CheckBox" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Vicious Swing (2 akcje)"
 visible = false
 
-[node name="HeroPointCheck" type="CheckBox" parent="Margin/Root/ActionPanel/Box"]
+[node name="HeroPointCheck" type="CheckBox" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Hero Point: przerzuć pudło"
 visible = false
 
-[node name="Sep2" type="HSeparator" parent="Margin/Root/ActionPanel/Box"]
-layout_mode = 2
-
-[node name="StrideButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Stride (ruch)"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="StepButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Step (krok)"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="StrikeButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Strike (atak)"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="InteractButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Przygotuj broń"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="ShieldButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Raise a Shield"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="MedicineButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-text = "Battle Medicine"
-custom_minimum_size = Vector2(0, 36)
-
-[node name="SwapRow" type="HBoxContainer" parent="Margin/Root/ActionPanel/Box"]
+[node name="SwapRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="SwapOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box/SwapRow"]
+[node name="SwapOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/SwapRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 clip_text = true
 
-[node name="SwapButton" type="Button" parent="Margin/Root/ActionPanel/Box/SwapRow"]
+[node name="SwapButton" type="Button" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/SwapRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Dobądź"
 custom_minimum_size = Vector2(86, 0)
 
-[node name="PotionRow" type="HBoxContainer" parent="Margin/Root/ActionPanel/Box"]
+[node name="PotionRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="PotionOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box/PotionRow"]
+[node name="PotionOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/PotionRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 clip_text = true
 
-[node name="PotionButton" type="Button" parent="Margin/Root/ActionPanel/Box/PotionRow"]
+[node name="PotionButton" type="Button" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/PotionRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Wypij"
 custom_minimum_size = Vector2(86, 0)
 
-[node name="SpellBox" type="VBoxContainer" parent="Margin/Root/ActionPanel/Box"]
+[node name="SpellBox" type="VBoxContainer" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="SpellSection" type="PanelContainer" parent="Root/ActionPanel/Body/Box/SpellBox"]
+layout_mode = 2
+theme_type_variation = &"Section"
+
+[node name="Stack" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="PanelContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack"]
+layout_mode = 2
+theme_type_variation = &"RedBar"
+
+[node name="Title" type="Label" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Bar"]
+layout_mode = 2
+theme_type_variation = &"BarLabel"
+text = "ZAKLĘCIA"
+
+[node name="Body" type="MarginContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+size_flags_vertical = 3
+
+[node name="Box" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="SpellTitle" type="Label" parent="Margin/Root/ActionPanel/Box/SpellBox"]
-layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
-theme_override_font_sizes/font_size = 12
-text = "ZAKLĘCIA"
-
-[node name="SpellOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box/SpellBox"]
+[node name="SpellOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 clip_text = true
 
-[node name="SpellRow" type="HBoxContainer" parent="Margin/Root/ActionPanel/Box/SpellBox"]
+[node name="SpellRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="RankOption" type="OptionButton" parent="Margin/Root/ActionPanel/Box/SpellBox/SpellRow"]
+[node name="RankOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/SpellRow"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="SpellButton" type="Button" parent="Margin/Root/ActionPanel/Box/SpellBox/SpellRow"]
+[node name="SpellButton" type="Button" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/SpellRow"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Rzuć"
 custom_minimum_size = Vector2(86, 0)
 
-[node name="SpellInfo" type="Label" parent="Margin/Root/ActionPanel/Box/SpellBox"]
+[node name="SpellInfo" type="Label" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.62, 0.64, 0.66, 1)
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
 theme_override_font_sizes/font_size = 13
 text = ""
 autowrap_mode = 2
 
-[node name="EndTurnButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
+[node name="MessageLabel" type="Label" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Koniec tury"
-custom_minimum_size = Vector2(0, 40)
-
-[node name="MessageLabel" type="Label" parent="Margin/Root/ActionPanel/Box"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_colors/font_color = Color(0.91, 0.36, 0.38, 1)
+theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
 theme_override_font_sizes/font_size = 14
 text = ""
 horizontal_alignment = 1
 autowrap_mode = 2
 
-[node name="Spacer" type="Control" parent="Margin/Root/ActionPanel/Box"]
+[node name="Spacer" type="Control" parent="Root/ActionPanel/Body/Box"]
 layout_mode = 2
 size_flags_vertical = 3
 
-[node name="ContinueButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
+[node name="ContinueButton" type="Button" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Dalej"
 custom_minimum_size = Vector2(0, 44)
 visible = false
 
-[node name="LevelUpButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
+[node name="LevelUpButton" type="Button" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Rozwój postaci"
-custom_minimum_size = Vector2(0, 40)
+custom_minimum_size = Vector2(0, 38)
 visible = false
 
-[node name="BackButton" type="Button" parent="Margin/Root/ActionPanel/Box"]
+[node name="BackButton" type="Button" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Menu"
-custom_minimum_size = Vector2(0, 40)
+custom_minimum_size = Vector2(0, 38)
+
+[node name="Middle" type="VBoxContainer" parent="Root"]
+layout_mode = 2
+theme_override_constants/separation = 0
+size_flags_horizontal = 3
+
+[node name="GridView" type="Control" parent="Root/Middle"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+mouse_filter = 0
+clip_contents = true
+script = ExtResource("3")
+
+[node name="Hotbar" type="PanelContainer" parent="Root/Middle"]
+layout_mode = 2
+theme_type_variation = &"TitleBar"
+
+[node name="Row" type="HBoxContainer" parent="Root/Middle/Hotbar"]
+layout_mode = 2
+theme_override_constants/separation = 6
+alignment = 1
+
+[node name="StrideButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Stride"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/StrideButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/StrideButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "1"
+
+[node name="StepButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Step"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/StepButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/StepButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "2"
+
+[node name="StrikeButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Strike"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/StrikeButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/StrikeButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "3"
+
+[node name="InteractButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Przygotuj"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/InteractButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/InteractButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "4"
+
+[node name="ShieldButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Tarcza"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/ShieldButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/ShieldButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "5"
+
+[node name="MedicineButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Medycyna"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/MedicineButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/MedicineButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "6"
+
+[node name="EndTurnButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Koniec tury"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/EndTurnButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/EndTurnButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "7"
+
+[node name="Sidebar" type="VBoxContainer" parent="Root"]
+layout_mode = 2
+theme_override_constants/separation = 0
+custom_minimum_size = Vector2(350, 0)
+
+[node name="Tracker" type="PanelContainer" parent="Root/Sidebar"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 260)
+theme_type_variation = &"DarkBar"
+
+[node name="Box" type="VBoxContainer" parent="Root/Sidebar/Tracker"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="Head" type="HBoxContainer" parent="Root/Sidebar/Tracker/Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Icon" type="Label" parent="Root/Sidebar/Tracker/Box/Head"]
+layout_mode = 2
+theme_type_variation = &"IconLabel"
+theme_override_font_sizes/font_size = 16
+text = ""
+
+[node name="RoundLabel" type="Label" parent="Root/Sidebar/Tracker/Box/Head"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"LightTitle"
+size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 18
+text = "Runda 1"
+horizontal_alignment = 0
+
+[node name="Scroll" type="ScrollContainer" parent="Root/Sidebar/Tracker/Box"]
+layout_mode = 2
+size_flags_vertical = 3
+horizontal_scroll_mode = 0
+
+[node name="InitiativeList" type="VBoxContainer" parent="Root/Sidebar/Tracker/Box/Scroll"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+size_flags_horizontal = 3
+
+[node name="Chat" type="PanelContainer" parent="Root/Sidebar"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Box" type="VBoxContainer" parent="Root/Sidebar/Chat"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="ChatTitle" type="Label" parent="Root/Sidebar/Chat/Box"]
+layout_mode = 2
+theme_type_variation = &"TitleLabel"
+theme_override_font_sizes/font_size = 18
+text = "Dziennik"
+
+[node name="Line" type="ColorRect" parent="Root/Sidebar/Chat/Box"]
+layout_mode = 2
+custom_minimum_size = Vector2(0, 1)
+color = Color(0.369, 0, 0, 1)
+
+[node name="LogText" type="RichTextLabel" parent="Root/Sidebar/Chat/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_vertical = 3
+scroll_following = true
+selection_enabled = true
+bbcode_enabled = true

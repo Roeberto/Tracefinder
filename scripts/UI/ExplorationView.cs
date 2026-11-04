@@ -15,6 +15,8 @@ namespace Tracefinder.UI
         private Label _message;
         private Vector2 _lastValid;
         private bool _leaving;
+        private Sprite2D _token;
+        private const float TokenWorldSize = 96f;
 
         public override void _Ready()
         {
@@ -34,18 +36,26 @@ namespace Tracefinder.UI
             AddWasdKeys();
             _player = GetNode<CharacterBody2D>("Player");
             _message = GetNode<Label>("%MessageLabel");
-            ExplorationMap map = GetNode<ExplorationMap>("MapLayer");
-            map.Campaign = _campaign;
-            map.QueueRedraw();
+            GetNode<ExplorationMap>("MapLayer").Campaign = _campaign;
+
+            // Bohater jako żeton z góry, tak samo jak na mapach walki
+            _player.GetNode<CanvasItem>("Sprite2D").Visible = false;
+            _token = new Sprite2D
+            {
+                Texture = MapArt.Token(_campaign.HeroClass.Name.ToLowerInvariant()),
+                Scale = Vector2.One * TokenWorldSize / 256f
+            };
+            _player.AddChild(_token);
 
             _player.Position = CenterOf(_campaign.X, _campaign.Y);
             _lastValid = _player.Position;
             Camera2D camera = _player.GetNode<Camera2D>("Camera2D");
             // Zapas na górze i dole, żeby pasek i panel miejsca nie zasłaniały bohatera na krawędzi świata
+            camera.Zoom = Vector2.One;
             camera.LimitLeft = 0;
-            camera.LimitTop = -(int)CellSize;
+            camera.LimitTop = -(int)(CellSize * 2);
             camera.LimitRight = (int)(_campaign.Map.Width * CellSize);
-            camera.LimitBottom = (int)((_campaign.Map.Height + 1.5f) * CellSize);
+            camera.LimitBottom = (int)((_campaign.Map.Height + 3f) * CellSize);
 
             WorldMapCanvas mini = GetNode<WorldMapCanvas>("%MiniMap");
             mini.Map = _campaign.Map;
@@ -98,6 +108,10 @@ namespace Tracefinder.UI
         {
             if (_leaving || _campaign == null)
                 return;
+
+            Vector2 moved = _player.Position - _lastValid;
+            if (moved.LengthSquared() > 0.01f)
+                _token.Rotation = moved.Angle() + Mathf.Pi / 2;
 
             _player.Position = KeepOnLand(_player.Position);
             _lastValid = _player.Position;
@@ -199,7 +213,7 @@ namespace Tracefinder.UI
 
         private void RefreshSitePanel(Site site)
         {
-            PanelContainer panel = GetNode<PanelContainer>("%SitePanel");
+            Control panel = GetNode<Control>("%SitePanel");
             panel.Visible = site != null;
             if (site == null)
                 return;
