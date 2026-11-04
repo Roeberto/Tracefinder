@@ -85,7 +85,15 @@ namespace Tracefinder.Combat
             return terrain == TerrainType.Floor || terrain == TerrainType.Difficult;
         }
 
+        // Filar nie zasłania widoku, ale daje zasłonę i nadal jest bryłą, której rogu nie da się ściąć
         public bool BlocksSight(GridPos pos)
+        {
+            if (!InBounds(pos))
+                return true;
+            return this[pos] == TerrainType.Wall;
+        }
+
+        public bool IsSolid(GridPos pos)
         {
             if (!InBounds(pos))
                 return true;
@@ -105,6 +113,17 @@ namespace Tracefinder.Combat
 
         // Krawędzie pola startowego i docelowego nie zasłaniają, liczą się tylko pola pomiędzy
         public bool HasLineOfSight(GridPos from, GridPos to)
+        {
+            foreach (GridPos cell in CellsBetween(from, to))
+            {
+                if (BlocksSight(cell))
+                    return false;
+            }
+            return true;
+        }
+
+        // Pola na linii między dwoma polami, bez obu końców. Zasłona i linia widzenia liczą tę samą linię.
+        public IEnumerable<GridPos> CellsBetween(GridPos from, GridPos to)
         {
             int x = from.X;
             int y = from.Y;
@@ -129,10 +148,9 @@ namespace Tracefinder.Combat
                 }
 
                 GridPos current = new(x, y);
-                if (current != to && BlocksSight(current))
-                    return false;
+                if (current != to)
+                    yield return current;
             }
-            return true;
         }
 
         public IEnumerable<GridPos> AllCells()

@@ -84,7 +84,7 @@ namespace Tracefinder.Combat
 
         private static bool IsSolid(BattleGrid grid, GridPos pos)
         {
-            return grid.InBounds(pos) && grid.BlocksSight(pos);
+            return grid.IsSolid(pos);
         }
     }
 }
