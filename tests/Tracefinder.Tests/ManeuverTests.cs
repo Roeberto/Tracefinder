@@ -103,6 +103,15 @@ namespace Tracefinder.Tests
             ]);
         }
 
+        private static MonsterCombatant TwoWeaponDummy(int x, int y)
+        {
+            return Dummy(x, y, strikes:
+            [
+                new MonsterStrike("Miecz", 0, WeaponList.Longsword, 0),
+                new MonsterStrike("Sztylet", 0, WeaponList.Dagger, 0)
+            ]);
+        }
+
         private static MonsterCombatant AttackerDummy(int x, int y, int attackBonus, bool reactive = false)
         {
             Statblock statblock = new()
@@ -405,12 +414,10 @@ namespace Tracefinder.Tests
         {
             PlayerCombatant hero = FighterHero(new GridPos(0, 0));
             MonsterCombatant target = Dummy(1, 0);
-            MonsterCombatant reactiveFoe = AttackerDummy(1, 1, 7, reactive: true);
-            Encounter wall = Started(BattleGrid.Parse("...#.", "....."), hero, target, reactiveFoe);
+            Encounter wall = Started(BattleGrid.Parse("...#.", "....."), hero, target);
 
             Assert.Equal(5, wall.PushAway(hero, target, 10));
             Assert.Equal(new GridPos(2, 0), target.Position);
-            Assert.Equal(1, reactiveFoe.Actions.Reaction);
 
             PlayerCombatant hero2 = FighterHero(new GridPos(0, 0));
             MonsterCombatant target2 = Dummy(1, 0);
@@ -423,6 +430,38 @@ namespace Tracefinder.Tests
             Encounter water = Started(BattleGrid.Parse("..~..."), hero3, target3);
             Assert.Equal(0, water.PushAway(hero3, target3, 10));
             Assert.Equal(new GridPos(1, 0), target3.Position);
+        }
+
+        [Fact]
+        public void ShoveDoesNotTriggerReactiveStrike()
+        {
+            Dice.SetSeed(37);
+            PlayerCombatant shover = ManeuverHero(new GridPos(0, 0));
+            MonsterCombatant target = Dummy(1, 0);
+            PlayerCombatant reactiveAlly = FighterHero(new GridPos(2, 1));
+            Encounter e = Started(new BattleGrid(4, 2), shover, target, reactiveAlly);
+
+            ActionResult result = e.Shove(target);
+
+            Assert.True(result.Success);
+            Assert.Equal(new GridPos(2, 0), target.Position);
+            Assert.Equal(1, reactiveAlly.Actions.Reaction);
+            Assert.DoesNotContain(e.Log, line => line.Contains("Reactive Strike"));
+        }
+
+        [Fact]
+        public void ShoveStopsAtGridEdge()
+        {
+            Dice.SetSeed(37);
+            PlayerCombatant hero = ManeuverHero(new GridPos(0, 0));
+            MonsterCombatant target = Dummy(1, 0);
+            Encounter e = Started(new BattleGrid(3, 1), hero, target);
+
+            ActionResult result = e.Shove(target);
+
+            Assert.True(result.Success);
+            Assert.Equal(new GridPos(2, 0), target.Position);
+            Assert.Contains("Odepchnięcie: 5 stóp", result.Message);
         }
 
         [Fact]
@@ -578,6 +617,80 @@ namespace Tracefinder.Tests
 
             Assert.Null(target.DisarmedWeapon);
             Assert.Equal(baseBonus, target.AttackBonus(strike, false));
+        }
+
+        [Fact]
+        public void SecondDisarmRefusedAfterFirstWeaponDropped()
+        {
+            Dice.SetSeed(37);
+            PlayerCombatant hero = ManeuverHero(new GridPos(0, 0));
+            MonsterCombatant target = TwoWeaponDummy(1, 0);
+            Encounter e = Started(new BattleGrid(3, 1), hero, target);
+
+            Assert.True(e.Disarm(target).Success);
+            Assert.True(target.DisarmedWeaponDropped);
+            Assert.Equal(WeaponList.Longsword, target.DisarmedWeapon);
+            Assert.Single(target.Strikes);
+            int actions = hero.Actions.MainActions;
+
+            ActionResult second = e.Disarm(target);
+
+            Assert.False(second.Success);
+            Assert.Equal(actions, hero.Actions.MainActions);
+            Assert.Equal(WeaponList.Longsword, target.DisarmedWeapon);
+            Assert.DoesNotContain(target.Strikes, s => s.Weapon == WeaponList.Longsword);
+            Assert.Single(target.Strikes);
+        }
+
+        [Fact]
+        public void DisarmedPlayerWeaponReturnsAfterVictory()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant target = ManeuverHero(new GridPos(0, 0));
+            MonsterCombatant attacker = AttackerDummy(1, 0, 20);
+            Encounter e = Started(new BattleGrid(3, 1), attacker, target);
+            CarriedWeapon sword = target.Core.EquippedWeapon;
+
+            Assert.True(e.Disarm(target).Success);
+            Assert.True(target.DisarmedWeaponDropped);
+            Assert.Null(target.Core.EquippedWeapon);
+
+            attacker.Health.TakeDamage(1000);
+            e.EndTurn();
+
+            Assert.Equal(EncounterState.Finished, e.State);
+            Assert.Same(sword, target.Core.EquippedWeapon);
+        }
+
+        [Fact]
+        public void PlayerWhoDrewAnotherWeaponKeepsItAfterVictory()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant target = ManeuverHero(new GridPos(0, 0));
+            CarriedWeapon dagger = new(WeaponList.Dagger);
+            target.Core.Inventory.Add(dagger);
+            MonsterCombatant attacker = AttackerDummy(1, 0, 20);
+            Encounter e = Started(new BattleGrid(3, 1), attacker, target);
+            CarriedWeapon sword = target.Core.EquippedWeapon;
+
+            Assert.True(e.Disarm(target).Success);
+            e.EndTurn();
+            Assert.Same(target, e.Current);
+            Assert.True(e.EquipWeapon(dagger).Success);
+
+            // Dobycie innej broni czyści stan wytrącenia, więc RecoverWeapon nie nadpisze sztyletu.
+            Assert.Null(target.DisarmedWeapon);
+            Assert.False(target.DisarmedWeaponDropped);
+            Assert.Null(target.DisarmedCarriedWeapon);
+            Assert.False(e.RecoverWeapon().Success);
+            Assert.Same(dagger, target.Core.EquippedWeapon);
+
+            attacker.Health.TakeDamage(1000);
+            e.EndTurn();
+
+            Assert.Equal(EncounterState.Finished, e.State);
+            Assert.Same(dagger, target.Core.EquippedWeapon);
+            Assert.NotSame(sword, target.Core.EquippedWeapon);
         }
     }
 }

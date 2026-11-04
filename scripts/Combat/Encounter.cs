@@ -155,6 +155,13 @@ namespace Tracefinder.Combat
                 AwardExperience();
             foreach (PlayerCombatant player in _order.OfType<PlayerCombatant>())
             {
+                // Po walce wytrącona broń wraca do ręki, jeśli gracz nie dobył w tym czasie innej.
+                if (player.Core.EquippedWeapon == null && player.DisarmedCarriedWeapon != null)
+                    player.Core.EquippedWeapon = player.DisarmedCarriedWeapon;
+                player.DisarmedWeapon = null;
+                player.DisarmedWeaponDropped = false;
+                player.DisarmedCarriedWeapon = null;
+
                 foreach (CarriedWeapon weapon in player.Core.Inventory)
                     weapon.Reload();
             }
@@ -658,12 +665,11 @@ namespace Tracefinder.Combat
                 return Done($"{player.Name} przerywa dobywanie {weapon.Name}.");
 
             player.Core.EquippedWeapon = weapon;
-            if (player.DisarmedWeapon == weapon.Template)
-            {
-                player.DisarmedWeapon = null;
-                player.DisarmedWeaponDropped = false;
-                player.DisarmedCarriedWeapon = null;
-            }
+            // Dobycie dowolnej broni kończy stan wytrącenia; inaczej późniejsze RecoverWeapon
+            // mogłoby podmienić nową broń na starą.
+            player.DisarmedWeapon = null;
+            player.DisarmedWeaponDropped = false;
+            player.DisarmedCarriedWeapon = null;
             return Done($"{player.Name} dobywa {weapon.Name}.");
         }
 
@@ -851,6 +857,9 @@ namespace Tracefinder.Combat
                 return "Można manewrować tylko przeciwko przeciwnikom.";
             if (target.IsOut)
                 return "Ten cel już nie walczy.";
+            // Po wytrąceniu broni nie śledzimy zbioru: kolejny Disarm na tym celu jest odmawiany.
+            if (type == ManeuverType.Disarm && target.DisarmedWeaponDropped)
+                return "Cel już nie trzyma tej broni.";
 
             ManeuverSetup setup = PrepareManeuver(attacker, type);
             if (setup.Refusal != null)
