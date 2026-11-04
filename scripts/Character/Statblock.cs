@@ -8,6 +8,9 @@ namespace Tracefinder.Character
 
     public class Statblock
     {
+        // Zdolność obszarowa potwora. To własny balans kampanii, nie dane PF2e.
+        public record AreaAbility(string Name, int Actions, int RadiusFeet, int DiceCount, Dice.DiceSize Die, int Flat, int Dc, SaveType Save);
+
         public string Name { get; init; } = "";
         public int Level { get; init; }
         public int MaxHp { get; init; }
@@ -25,6 +28,11 @@ namespace Tracefinder.Character
         public int ThrownAmmo { get; init; }
         public string Token { get; init; } = "bandit"; // nazwa obrazka żetonu
         public IReadOnlyList<MonsterStrike> Strikes { get; init; } = [];
+
+        // Zdolności Władcy Popiołów; własny balans kampanii, nie dane PF2e.
+        public AreaAbility Area { get; init; }
+        public bool AshWard { get; init; }
+        public int EnragedAttackBonus { get; init; }
     }
 
     // Monster Core, odczytane z danych systemu PF2e dla Foundry VTT

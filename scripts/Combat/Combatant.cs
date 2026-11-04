@@ -66,6 +66,10 @@ namespace Tracefinder.Combat
         public virtual int SneakAttackDice => 0;
         // Elita potrafi używać manewrów w AI; zwykłe jednostki nie.
         public virtual bool UsesManeuvers => false;
+        // Zdolności Władcy Popiołów; własny balans kampanii, nie dane PF2e.
+        public virtual Statblock.AreaAbility AreaAbility => null;
+        public virtual bool HasAshWard => false;
+        public virtual int EnragedAttackBonus => 0;
 
         public bool IsOut => Health.IsUnconscious;
     }
@@ -193,10 +197,20 @@ namespace Tracefinder.Combat
         public override bool IsUndead => _statblock.IsUndead;
         public override bool HasReactiveStrike => _statblock.HasReactiveStrike;
         public override bool UsesManeuvers => _statblock.UsesManeuvers;
+        public override Statblock.AreaAbility AreaAbility => _statblock.Area;
+        public override bool HasAshWard => _statblock.AshWard;
+        public override int EnragedAttackBonus => _statblock.EnragedAttackBonus;
+
+        // 0 oznacza, że zdolność obszarowa jest gotowa. Po użyciu licznik spada na starcie tury potwora.
+        public int RoundsUntilRecharge { get; set; }
+
+        public bool IsEnraged =>
+            EnragedAttackBonus > 0 && _health.CurrentHp > 0 && _health.CurrentHp * 2 <= _health.MaxHp;
 
         public override int AttackBonus(StrikeOption strike, bool thrown)
         {
-            return strike.Monster.AttackBonus + DisarmPenalty(strike.Weapon);
+            int bonus = strike.Monster.AttackBonus + DisarmPenalty(strike.Weapon);
+            return bonus + (IsEnraged ? EnragedAttackBonus : 0);
         }
 
         public override int DamageBonus(StrikeOption strike, bool thrown)
