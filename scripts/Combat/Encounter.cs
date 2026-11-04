@@ -278,19 +278,37 @@ namespace Tracefinder.Combat
             if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{unit.Name} pada, zanim zdąży się ruszyć.");
 
+            int reached = 0;
+            bool shortened = false;
             for (int i = 1; i < path.Squares.Count; i++)
             {
-                // Reakcja w trakcie ruchu mogła odepchnąć jednostkę na wcześniej zaplanowane pole.
                 Combatant occupant = UnitAt(path.Squares[i]);
-                if (occupant != null && occupant != unit)
-                    return Done($"{unit.Name} zatrzymuje się przed {occupant.Name}.");
+                // Przez sojusznika można przejść, ale wróg blokuje ruch.
+                if (occupant != null && occupant.Side != unit.Side)
+                {
+                    shortened = true;
+                    break;
+                }
+
                 unit.Position = path.Squares[i];
+                reached = i;
                 // Ostatnie pole tylko się zajmuje, więc opuszczanie go już nie wyzwala reakcji.
                 if (i == path.Squares.Count - 1)
                     break;
                 if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
                     return Done($"{unit.Name} pada w trakcie ruchu.");
             }
+
+            // Na polu innej jednostki nie można stanąć: cofnij się do ostatniego wolnego.
+            while (reached > 0 && _order.Any(c => c != unit && !c.IsOut && c.Position == path.Squares[reached]))
+            {
+                reached--;
+                shortened = true;
+            }
+            unit.Position = path.Squares[reached];
+
+            if (shortened)
+                return Done($"{unit.Name} zatrzymuje się, droga jest zajęta.");
             return Done($"{unit.Name} idzie {path.CostFeet} stóp.");
         }
 

@@ -462,6 +462,39 @@ namespace Tracefinder.Tests
             Assert.Contains(e.Log, line => line.Contains("Popielna Nova") && line.Contains("(DC 21)"));
         }
 
+        [Fact]
+        public void StridePassesThroughAllyToDestination()
+        {
+            Dice.SetSeed(1);
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Target ally = new("Sojusznik", new GridPos(1, 0), reflex: 0, side: Side.Enemies);
+            Target farFoe = new("Cel", new GridPos(5, 0), reflex: 0);
+            Encounter e = Started(new BattleGrid(6, 1), boss, ally, farFoe);
+
+            ActionResult result = e.Stride(new GridPos(2, 0));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(2, 0), boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains("idzie", result.Message);
+        }
+
+        [Fact]
+        public void StrideDoesNotStopAtAllyOnFirstPathSquare()
+        {
+            Dice.SetSeed(1);
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Target ally = new("Sojusznik", new GridPos(1, 0), reflex: 0, side: Side.Enemies);
+            Target farFoe = new("Cel", new GridPos(5, 0), reflex: 0);
+            Encounter e = Started(new BattleGrid(6, 1), boss, ally, farFoe);
+
+            ActionResult result = e.Stride(new GridPos(3, 0));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(3, 0), boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+        }
+
         // Osłona odepchnięta reakcją gracza może trafić na pole wyliczonej wcześniej ścieżki.
         // Boss nie może wejść na zajęte pole; zatrzymuje się przed nim, ale akcję już zużył.
         [Fact]
@@ -476,9 +509,61 @@ namespace Tracefinder.Tests
 
             Assert.True(result.Success);
             Assert.Equal(new GridPos(4, 0), hero.Position);
-            Assert.NotEqual(hero.Position, boss.Position);
+            Assert.Equal(new GridPos(3, 1), boss.Position);
             Assert.Equal(2, boss.Actions.MainActions);
             Assert.Contains(e.Log, line => line.Contains("popiołem"));
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+        }
+
+        // Wąski korytarz wymusza ścieżkę przez (3,3); Osłona odrzuca tam gracza stojącego w (2,2).
+        [Fact]
+        public void StrideStopsBeforeEnemyPushedOntoMiddleOfPath()
+        {
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                "#####",
+                "#..~#",
+                "#...#",
+                "##..#",
+                "##..#");
+            PlayerCombatant hero = Fighter(new GridPos(2, 2));
+            MonsterCombatant boss = Boss(new GridPos(1, 1), ac: 10);
+            Encounter e = Started(grid, boss, hero);
+
+            ActionResult result = e.Stride(new GridPos(3, 4));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(3, 3), hero.Position);
+            Assert.Equal(new GridPos(3, 2), boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains(e.Log, line => line.Contains("popiołem"));
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+        }
+
+        // Zatrzymanie wypada na polu sojusznika, więc boss cofa się do ostatniego wolnego pola.
+        [Fact]
+        public void StrideBacktracksFromAllySquareWhenBlocked()
+        {
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                "#####",
+                "#..~#",
+                "#...#",
+                "##..#",
+                "##..#");
+            PlayerCombatant hero = Fighter(new GridPos(2, 2));
+            MonsterCombatant boss = Boss(new GridPos(1, 1), ac: 10);
+            Target ally = new("Sojusznik", new GridPos(3, 2), reflex: 0, side: Side.Enemies);
+            Encounter e = Started(grid, boss, hero, ally);
+
+            ActionResult result = e.Stride(new GridPos(3, 4));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(3, 3), hero.Position);
+            Assert.Equal(new GridPos(2, 1), boss.Position);
+            Assert.NotEqual(ally.Position, boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
         }
 
         [Fact]
