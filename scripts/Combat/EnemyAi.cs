@@ -16,6 +16,15 @@ namespace Tracefinder.Combat
             if (unit == null || unit.IsOut || !unit.Actions.CanUseMainAction(1))
                 return false;
 
+            // Popielna Nova ma pierwszeństwo przed ruchem i atakiem, ale nie gdy boss leży.
+            if (unit is MonsterCombatant monster
+                && monster.AreaAbility != null
+                && !unit.IsProne
+                && monster.RoundsUntilRecharge == 0
+                && unit.Actions.CanUseMainAction(monster.AreaAbility.Actions)
+                && encounter.AreaAbilityTargets().Count > 0)
+                return encounter.UseAreaAbility().Success;
+
             Combatant foe = NearestFoe(encounter, unit);
             if (foe == null)
                 return false;

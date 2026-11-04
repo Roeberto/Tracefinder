@@ -43,6 +43,7 @@ namespace Tracefinder.Combat
     {
         private readonly List<Combatant> _order;
         private readonly HashSet<Combatant> _reportedFallen = new();
+        private readonly HashSet<Combatant> _reportedEnraged = new();
         private int _turnIndex;
 
         public BattleGrid Grid { get; }
@@ -121,6 +122,9 @@ namespace Tracefinder.Combat
                 combatant.ShieldRaised = false;
                 combatant.OffGuardUntilNextTurn = false;
                 combatant.HasActed = true;
+                // Odliczanie "recharge" zdolności obszarowej na starcie tury potwora.
+                if (combatant is MonsterCombatant monster && monster.RoundsUntilRecharge > 0)
+                    monster.RoundsUntilRecharge--;
                 if (!combatant.IsOut)
                 {
                     Write($"Tura: {combatant.Name}");
@@ -407,6 +411,17 @@ namespace Tracefinder.Combat
                 Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
             }
             _reportedFallen.RemoveWhere(c => !c.IsOut);
+            ReportEnraged();
+        }
+
+        // Furia jest sprawdzana po każdej zmianie HP, ale dziennik dostaje tylko pierwszy wpis.
+        private void ReportEnraged()
+        {
+            foreach (Combatant unit in _order)
+            {
+                if (unit is MonsterCombatant monster && monster.IsEnraged && _reportedEnraged.Add(unit))
+                    Write($"{unit.Name} wpada w furię!");
+            }
         }
 
         // Rzut, reakcje obrońcy, obrażenia i opis wyniku do dziennika
@@ -441,7 +456,7 @@ namespace Tracefinder.Combat
                 extras += " Hero Point: przerzut.";
             }
 
-            roll = TryDefensiveReaction(target, roll, ref extras);
+            roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, ref extras);
 
             int damageBonus = attacker.DamageBonus(strike, thrown);
             if (offGuard && QualifiesForSneakAttack(attacker, weapon, thrown))
@@ -478,31 +493,45 @@ namespace Tracefinder.Combat
             return target.ArmorClass + (target.ShieldRaised && target.HasShield ? ShopCatalog.ShieldAcBonus : 0);
         }
 
-        // Nimble Dodge i Reactive Shield zużywają reakcję tylko wtedy, gdy zmienia to trafienie w pudło
-        private Check.Result TryDefensiveReaction(Combatant target, Check.Result roll, ref string extras)
+        // Nimble Dodge i Reactive Shield zużywają reakcję tylko wtedy, gdy zmienia to trafienie w pudło.
+        // Popielna Osłona zużywa reakcję przy każdym trafieniu wręcz i zawsze odpycha atakującego.
+        private Check.Result TryDefensiveReaction(
+            Combatant attacker, Combatant target, StrikeOption strike, bool thrown, Check.Result roll, ref string extras)
         {
             if (roll.Degree < DegreeOfSuccess.Success || target.Actions.Reaction <= 0 || target.IsOut)
                 return roll;
 
             bool canShield = target.HasReactiveShield && target.HasShield && !target.ShieldRaised;
-            if (!target.HasNimbleDodge && !canShield)
-                return roll;
+            if (target.HasNimbleDodge || canShield)
+            {
+                Check.Result withBonus = Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
+                if (withBonus.Degree < DegreeOfSuccess.Success)
+                {
+                    target.Actions.UseReaction();
+                    if (target.HasNimbleDodge)
+                    {
+                        extras += $" {target.Name} unika dzięki Nimble Dodge.";
+                    }
+                    else
+                    {
+                        target.ShieldRaised = true;
+                        extras += $" {target.Name} zasłania się tarczą.";
+                    }
+                    return withBonus;
+                }
+            }
 
-            Check.Result withBonus = Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
-            if (withBonus.Degree >= DegreeOfSuccess.Success)
+            // Popielna Osłona: tylko atak wręcz, nie broń rzucana.
+            if (!target.HasAshWard || thrown || strike.Weapon.Kind != WeaponKind.Melee)
                 return roll;
 
             target.Actions.UseReaction();
-            if (target.HasNimbleDodge)
-            {
-                extras += $" {target.Name} unika dzięki Nimble Dodge.";
-            }
-            else
-            {
-                target.ShieldRaised = true;
-                extras += $" {target.Name} zasłania się tarczą.";
-            }
-            return withBonus;
+            int pushed = PushAway(target, attacker, 5);
+            extras += $" {target.Name} osłania się popiołem";
+            if (pushed > 0)
+                extras += $" i odrzuca {attacker.Name} o {pushed} stóp";
+            extras += ".";
+            return Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
         }
 
         private static int TryShieldBlock(Combatant target, int amount, ref string extras)
@@ -739,6 +768,63 @@ namespace Tracefinder.Combat
                 moved += BattleGrid.FeetPerSquare;
             }
             return moved;
+        }
+
+        // Cele zdolności obszarowej: przeciwnicy w promieniu z linią widzenia. Boss i jego sojusznicy są pomijani.
+        public List<Combatant> AreaAbilityTargets()
+        {
+            List<Combatant> targets = new();
+            if (Current is not MonsterCombatant boss || boss.AreaAbility == null)
+                return targets;
+
+            foreach (Combatant unit in _order)
+            {
+                if (unit == boss || unit.Side == boss.Side || unit.IsOut)
+                    continue;
+                if (BattleGrid.DistanceFeet(boss.Position, unit.Position) > boss.AreaAbility.RadiusFeet)
+                    continue;
+                if (!Grid.HasLineOfSight(boss.Position, unit.Position))
+                    continue;
+                targets.Add(unit);
+            }
+            return targets;
+        }
+
+        // Popielna Nova: własny balans kampanii, nie dane PF2e. Po użyciu licznik "recharge" rusza od 1d4.
+        public ActionResult UseAreaAbility()
+        {
+            if (State != EncounterState.InProgress)
+                return new ActionResult(false, "Starcie nie trwa.");
+            if (Current is not MonsterCombatant boss || boss.AreaAbility == null)
+                return new ActionResult(false, "Ta jednostka nie ma zdolności obszarowej.");
+
+            Statblock.AreaAbility ability = boss.AreaAbility;
+            ActionResult refused = CheckCanAct(ability.Actions);
+            if (refused != null)
+                return refused;
+            if (boss.RoundsUntilRecharge > 0)
+                return new ActionResult(false, $"{ability.Name} nie jest gotowa (jeszcze {boss.RoundsUntilRecharge} rund).");
+
+            List<Combatant> targets = AreaAbilityTargets();
+            if (targets.Count == 0)
+                return new ActionResult(false, "Brak celu w zasięgu zdolności.");
+
+            boss.Actions.UseMainAction(ability.Actions);
+            int amount = Dice.Roll(ability.Die, ability.DiceCount) + ability.Flat;
+            List<string> parts = new();
+            foreach (Combatant unit in targets)
+            {
+                int coverBonus = AreaCoverBonus(boss.Position, unit, ability.Save, boss);
+                parts.Add(ApplySave(unit, ability.Save, ability.Dc, amount, coverBonus));
+            }
+
+            boss.RoundsUntilRecharge = Dice.Roll(Dice.DiceSize.D4, 1);
+            ActionResult result = Done(
+                $"{boss.Name} używa {ability.Name} (DC {ability.Dc}): {string.Join("; ", parts)}. " +
+                $"Ponowne użycie za {boss.RoundsUntilRecharge} rund.");
+            ReportFallen();
+            CheckVictory();
+            return result;
         }
 
         private sealed record ManeuverSetup(
@@ -1165,13 +1251,18 @@ namespace Tracefinder.Combat
             List<string> parts = new();
             foreach (Combatant unit in targets)
             {
-                // Przy efekcie obszarowym linia biegnie od punktu początkowego, a tylko standardowa zasłona daje +2
-                int coverBonus = spell.BurstFeet > 0 && spell.Save == SaveType.Reflex && CoverBetween(target.Position, unit, caster) == CoverLevel.Standard
-                    ? CoverBonus(CoverLevel.Standard)
-                    : 0;
+                int coverBonus = spell.BurstFeet > 0 ? AreaCoverBonus(target.Position, unit, spell.Save, caster) : 0;
                 parts.Add(ApplySave(unit, spell.Save, dc, amount, coverBonus));
             }
             return $"{caster.Name} rzuca {spell.Name} (DC {dc}, ranga {rank}): {string.Join("; ", parts)}.";
+        }
+
+        // Przy efekcie obszarowym linia biegnie od punktu początkowego, a tylko standardowa zasłona daje +2 do Reflex.
+        private int AreaCoverBonus(GridPos origin, Combatant unit, SaveType save, Combatant attacker = null)
+        {
+            return save == SaveType.Reflex && CoverBetween(origin, unit, attacker) == CoverLevel.Standard
+                ? CoverBonus(CoverLevel.Standard)
+                : 0;
         }
 
         private static string ApplySave(Combatant unit, SaveType save, int dc, int amount, int coverBonus = 0)

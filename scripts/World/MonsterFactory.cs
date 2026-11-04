@@ -59,7 +59,9 @@ namespace Tracefinder.World
             }
         }
 
-        public static Statblock Create(MonsterFamily family, int level, bool elite = false, string name = null, string token = null)
+        public static Statblock Create(
+            MonsterFamily family, int level, bool elite = false, string name = null, string token = null,
+            Statblock.AreaAbility area = null, bool ashWard = false, int enragedAttackBonus = 0)
         {
             int clamped = Math.Clamp(level, MinLevel, MaxLevel);
             Row row = Rows[clamped - MinLevel];
@@ -93,8 +95,22 @@ namespace Tracefinder.World
                 Strikes =
                 [
                     new(family.WeaponName, elite ? row.HighAttack : row.ModerateAttack, weapon, elite ? row.HighFlat : row.ModerateFlat)
-                ]
+                ],
+                Area = area,
+                AshWard = ashWard,
+                EnragedAttackBonus = enragedAttackBonus
             };
+        }
+
+        // Władca Popiołów: własny balans kampanii, nie dane PF2e. Korzysta z wiersza tabeli przez Create,
+        // więc HP, AC i ataki pozostają takie same jak u elitarnego Popielnego strażnika.
+        public static Statblock CreateAshLord(int level, string name = null, string token = "boss_ash")
+        {
+            int clamped = Math.Clamp(level, MinLevel, MaxLevel);
+            Row row = Rows[clamped - MinLevel];
+            Statblock.AreaAbility nova = new(
+                "Popielna Nova", 2, 15, 2, row.HighDie, row.HighFlat, row.HighAttack + 6, SaveType.Reflex);
+            return Create(Wraith, clamped, true, name, token, nova, ashWard: true, enragedAttackBonus: 2);
         }
 
         // Skład starcia według budżetu XP dla jednej postaci. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.

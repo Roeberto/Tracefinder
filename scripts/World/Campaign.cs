@@ -212,7 +212,7 @@ namespace Tracefinder.World
             return new EncounterPlan(
                 new List<Statblock>
                 {
-                    MonsterFactory.Create(MonsterFactory.Wraith, FortressLevel, true, FortressBoss, "boss_ash"),
+                    MonsterFactory.CreateAshLord(FortressLevel, FortressBoss, "boss_ash"),
                     MonsterFactory.Create(MonsterFactory.AshArcher, FortressLevel - 3)
                 },
                 Threat.Extreme,
