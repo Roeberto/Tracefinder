@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
@@ -26,6 +27,22 @@ namespace Tracefinder.Combat
         public bool ShieldRaised { get; set; }
         public bool HasActed { get; set; }
         public bool UsedBattleMedicine { get; set; }
+
+        // Stany walki trwają tylko w obrębie Encounter; Combatant powstaje na nowo w każdej walce.
+        public bool IsProne { get; set; }
+        // Krytyczna porażka Disarm: off-guard przeciw wszystkiemu do początku własnej następnej tury.
+        public bool OffGuardUntilNextTurn { get; set; }
+        // Broń objęta Disarm: przy sukcesie dostaje -2 do ataków, przy krytycznym sukcesie wypada.
+        public Equipment.Weapon DisarmedWeapon { get; set; }
+        public bool DisarmedWeaponDropped { get; set; }
+        // Egzemplarz gracza potrzebny, żeby EquipWeapon/RecoverWeapon mogły go dobyć ponownie.
+        public CarriedWeapon DisarmedCarriedWeapon { get; set; }
+
+        // Kara -2 do ataków wytrąconą bronią. Uproszczenie: porównujemy wzorzec broni.
+        protected int DisarmPenalty(Equipment.Weapon weapon)
+        {
+            return DisarmedWeapon != null && weapon == DisarmedWeapon ? -2 : 0;
+        }
 
         public abstract HealthTracker Health { get; }
         public abstract int Level { get; }
@@ -109,7 +126,7 @@ namespace Tracefinder.Combat
 
         public override int AttackBonus(StrikeOption strike, bool thrown)
         {
-            return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown);
+            return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown) + DisarmPenalty(strike.Weapon);
         }
 
         public override int DamageBonus(StrikeOption strike, bool thrown)
@@ -154,14 +171,19 @@ namespace Tracefinder.Combat
         public override int SpeedFeet => _statblock.SpeedFeet;
         public override int ArmorClass => _statblock.ArmorClass;
         public override int Perception => _statblock.Perception;
-        public override IReadOnlyList<StrikeOption> Strikes => _strikes;
+
+        // Wytrącona broń znika z opcji ataku do czasu RecoverWeapon.
+        public override IReadOnlyList<StrikeOption> Strikes =>
+            DisarmedWeaponDropped && DisarmedWeapon != null
+                ? _strikes.Where(s => s.Weapon != DisarmedWeapon).ToList()
+                : _strikes;
         public override string Token => _statblock.Token;
         public override bool IsUndead => _statblock.IsUndead;
         public override bool HasReactiveStrike => _statblock.HasReactiveStrike;
 
         public override int AttackBonus(StrikeOption strike, bool thrown)
         {
-            return strike.Monster.AttackBonus;
+            return strike.Monster.AttackBonus + DisarmPenalty(strike.Weapon);
         }
 
         public override int DamageBonus(StrikeOption strike, bool thrown)

@@ -30,6 +30,13 @@ namespace Tracefinder.Combat
         UnitFell
     }
 
+    public enum ManeuverType
+    {
+        Trip,
+        Shove,
+        Disarm
+    }
+
     public record ActionResult(bool Success, string Message);
 
     public class Encounter
@@ -112,6 +119,7 @@ namespace Tracefinder.Combat
                 Combatant combatant = _order[_turnIndex];
                 combatant.Actions.ResetTurn();
                 combatant.ShieldRaised = false;
+                combatant.OffGuardUntilNextTurn = false;
                 combatant.HasActed = true;
                 if (!combatant.IsOut)
                 {
@@ -206,7 +214,7 @@ namespace Tracefinder.Combat
         public Dictionary<GridPos, int> StrideTargets()
         {
             Combatant unit = Current;
-            if (unit == null)
+            if (unit == null || unit.IsProne)
                 return new Dictionary<GridPos, int>();
 
             return Movement.Reachable(
@@ -220,7 +228,7 @@ namespace Tracefinder.Combat
         public List<GridPos> StepTargets()
         {
             Combatant unit = Current;
-            if (unit == null)
+            if (unit == null || unit.IsProne)
                 return new List<GridPos>();
             return Movement.StepTargets(Grid, unit.Position, pos => UnitAt(pos) != null);
         }
@@ -241,6 +249,8 @@ namespace Tracefinder.Combat
             ActionResult refused = CheckCanAct(1);
             if (refused != null)
                 return refused;
+            if (Current.IsProne)
+                return new ActionResult(false, "Powalona jednostka nie może iść; najpierw wstań.");
 
             Combatant unit = Current;
             MovePath path = Movement.CheapestPath(
@@ -274,6 +284,8 @@ namespace Tracefinder.Combat
             ActionResult refused = CheckCanAct(1);
             if (refused != null)
                 return refused;
+            if (Current.IsProne)
+                return new ActionResult(false, "Powalona jednostka nie może zrobić kroku; najpierw wstań.");
 
             if (!StepTargets().Contains(destination))
                 return new ActionResult(false, "Krok musi prowadzić na sąsiednie wolne pole bez trudnego terenu.");
@@ -406,6 +418,9 @@ namespace Tracefinder.Combat
             bool offGuard = IsOffGuardAgainst(attacker, target, strike, thrown);
             int coverBonus = CoverBonus(CoverBetween(attacker.Position, target, attacker));
             int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0) + coverBonus;
+            // Prone obniża wszystkie rzuty ataku, także Reactive Strike i ataki zaklęciem.
+            if (attacker.IsProne)
+                bonus -= 2;
 
             Check.Result roll = Check.Roll(bonus, armorClass);
             string extras = offGuard ? " Cel jest off-guard." : "";
@@ -498,6 +513,10 @@ namespace Tracefinder.Combat
 
         public bool IsOffGuardAgainst(Combatant attacker, Combatant target, StrikeOption strike, bool thrown)
         {
+            // Off-guard nie kumuluje się: prone i stan po krytycznej porażce Disarm wystarczą.
+            if (target.IsProne || target.OffGuardUntilNextTurn)
+                return true;
+
             // Surprise Attack Zbira. Uproszczenie: działa zawsze w pierwszej rundzie, bez rzutu na inicjatywę z Oszustwa albo Skradania.
             if (Round == 1 && !target.HasActed && attacker.SneakAttackDice > 0)
                 return true;
@@ -627,7 +646,8 @@ namespace Tracefinder.Combat
 
             if (Current is not PlayerCombatant player || !player.Core.Inventory.Contains(weapon))
                 return new ActionResult(false, "Tej broni nie ma w ekwipunku.");
-            if (player.Core.EquippedWeapon == weapon)
+            // Ponowne dobicie tej samej broni jest dozwolone, gdy usuwa karę po Disarm (zmiana chwytu).
+            if (player.Core.EquippedWeapon == weapon && player.DisarmedWeapon != weapon.Template)
                 return new ActionResult(false, "Ta broń jest już w ręku.");
 
             player.Actions.UseMainAction(1);
@@ -638,7 +658,326 @@ namespace Tracefinder.Combat
                 return Done($"{player.Name} przerywa dobywanie {weapon.Name}.");
 
             player.Core.EquippedWeapon = weapon;
+            if (player.DisarmedWeapon == weapon.Template)
+            {
+                player.DisarmedWeapon = null;
+                player.DisarmedWeaponDropped = false;
+                player.DisarmedCarriedWeapon = null;
+            }
             return Done($"{player.Name} dobywa {weapon.Name}.");
+        }
+
+        // Stand ma cechę move, więc Reactive Strike jej nie przerywa; prone blokuje tylko ruch.
+        public ActionResult Stand()
+        {
+            ActionResult refused = CheckCanAct(1);
+            if (refused != null)
+                return refused;
+
+            Combatant unit = Current;
+            if (!unit.IsProne)
+                return new ActionResult(false, "Ta jednostka już stoi.");
+
+            unit.Actions.UseMainAction(1);
+            if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
+                return Done($"{unit.Name} pada, zanim wstanie.");
+
+            unit.IsProne = false;
+            return Done($"{unit.Name} wstaje.");
+        }
+
+        // Podniesienie wytrąconej broni to akcja manipulate, więc krytyk ją przerywa.
+        public ActionResult RecoverWeapon()
+        {
+            ActionResult refused = CheckCanAct(1);
+            if (refused != null)
+                return refused;
+
+            Combatant unit = Current;
+            if (unit.DisarmedWeapon == null)
+                return new ActionResult(false, "Nie ma wytrąconej broni do podniesienia.");
+
+            unit.Actions.UseMainAction(1);
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(unit, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
+                return Done($"{unit.Name} pada, zanim podniesie broń.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{unit.Name} przerywa podnoszenie broni.");
+
+            if (unit is PlayerCombatant player && unit.DisarmedCarriedWeapon != null)
+                player.Core.EquippedWeapon = unit.DisarmedCarriedWeapon;
+
+            unit.DisarmedWeapon = null;
+            unit.DisarmedWeaponDropped = false;
+            unit.DisarmedCarriedWeapon = null;
+            return Done($"{unit.Name} odzyskuje broń.");
+        }
+
+        // Pchanie po prostej od źródła; zatrzymuje się przed nieprzejezdnym polem albo jednostką.
+        // Uproszczenie: kierunek to znak różnicy współrzędnych, bez modelowania rozmiarów stworzeń.
+        public int PushAway(Combatant source, Combatant target, int feet)
+        {
+            int steps = feet / BattleGrid.FeetPerSquare;
+            int dx = Math.Sign(target.Position.X - source.Position.X);
+            int dy = Math.Sign(target.Position.Y - source.Position.Y);
+            if ((dx == 0 && dy == 0) || steps <= 0)
+                return 0;
+
+            int moved = 0;
+            for (int i = 0; i < steps; i++)
+            {
+                GridPos next = new(target.Position.X + dx, target.Position.Y + dy);
+                if (!Grid.IsPassable(next) || UnitAt(next) != null)
+                    break;
+                target.Position = next;
+                moved += BattleGrid.FeetPerSquare;
+            }
+            return moved;
+        }
+
+        private sealed record ManeuverSetup(
+            int BaseBonus, int Potency, bool Agile, int Reach, string Refusal);
+
+        // Gracz używa Atletyki, a potwór (uproszczenie) najwyższego bonusu ataku wręcz ze statblocku.
+        private static ManeuverSetup PrepareManeuver(Combatant attacker, ManeuverType type)
+        {
+            if (attacker is PlayerCombatant player)
+            {
+                CarriedWeapon equipped = player.Core.EquippedWeapon;
+                if (equipped != null && HasManeuverTrait(type, equipped.Template))
+                {
+                    return new ManeuverSetup(
+                        player.Core.ComputeSkillBonus(SkillName.Athletics, player.ClassStats, attackTrait: true),
+                        equipped.PotencyRune,
+                        equipped.Template.HasTrait<AgileTrait>(),
+                        AttackRules.MeleeReachFeet(equipped.Template),
+                        null);
+                }
+
+                if (!HasFreeHand(player))
+                    return new ManeuverSetup(0, 0, false, 0, "Do manewru potrzebna jest wolna ręka.");
+
+                return new ManeuverSetup(
+                    player.Core.ComputeSkillBonus(SkillName.Athletics, player.ClassStats, attackTrait: true),
+                    0,
+                    false,
+                    AttackRules.DefaultMeleeReachFeet,
+                    null);
+            }
+
+            StrikeOption best = attacker.Strikes
+                .Where(s => s.Weapon.Kind == WeaponKind.Melee)
+                .OrderByDescending(s => s.Monster?.AttackBonus ?? 0)
+                .FirstOrDefault();
+            if (best == null)
+                return new ManeuverSetup(0, 0, false, 0, "Ta jednostka nie ma ataku wręcz.");
+
+            return new ManeuverSetup(
+                best.Monster?.AttackBonus ?? 0,
+                0,
+                best.Weapon.HasTrait<AgileTrait>(),
+                AttackRules.MeleeReachFeet(best.Weapon),
+                null);
+        }
+
+        private static bool HasManeuverTrait(ManeuverType type, Equipment.Weapon weapon)
+        {
+            switch (type)
+            {
+                case ManeuverType.Trip:
+                    return weapon.HasTrait<TripTrait>();
+                case ManeuverType.Shove:
+                    return weapon.HasTrait<ShoveTrait>();
+                default:
+                    return weapon.HasTrait<DisarmTrait>();
+            }
+        }
+
+        // Tarcza i broń albo broń dwuręczna zajmują obie ręce.
+        private static bool HasFreeHand(PlayerCombatant player)
+        {
+            CarriedWeapon equipped = player.Core.EquippedWeapon;
+            if (equipped == null)
+                return true;
+            if (equipped.Template.HandsToCarry >= 2)
+                return false;
+            return !player.HasShield;
+        }
+
+        private static int ManeuverBonus(ManeuverType type, Combatant attacker, Combatant target, ManeuverSetup setup)
+        {
+            int bonus = setup.BaseBonus + setup.Potency;
+            bonus += AttackRules.MultipleAttackPenalty(attacker.Actions.AttacksThisTurn, setup.Agile);
+            if (attacker.IsProne)
+                bonus -= 2;
+            // Kolejny Disarm na tym samym celu jest łatwiejszy.
+            if (type == ManeuverType.Disarm && target.DisarmedWeapon != null)
+                bonus += 2;
+            return bonus;
+        }
+
+        // Broń celu, którą obejmie Disarm. Potwór: pierwszy atak wręcz spoza grupy Brawling.
+        private static (string Refusal, Equipment.Weapon Weapon, CarriedWeapon Carried) DisarmTargetWeapon(Combatant target)
+        {
+            if (target is PlayerCombatant player)
+            {
+                CarriedWeapon equipped = player.Core.EquippedWeapon;
+                if (equipped == null)
+                    return ("Cel nie ma broni do wytrącenia.", null, null);
+                if (equipped.Template.Group == WeaponGroup.Brawling)
+                    return ("Nie da się wytrącić broni naturalnej.", null, null);
+                return (null, equipped.Template, equipped);
+            }
+
+            MonsterCombatant monster = (MonsterCombatant)target;
+            StrikeOption strike = monster.Strikes.FirstOrDefault(s =>
+                s.Weapon.Kind == WeaponKind.Melee && s.Weapon.Group != WeaponGroup.Brawling);
+            if (strike == null)
+                return ("Nie da się wytrącić broni naturalnej.", null, null);
+            return (null, strike.Weapon, null);
+        }
+
+        // Null oznacza, że manewr jest możliwy. Interfejs użyje tego w Task 7.
+        public string ManeuverRefusal(ManeuverType type, Combatant target)
+        {
+            ActionResult refused = CheckCanAct(1);
+            if (refused != null)
+                return refused.Message;
+
+            Combatant attacker = Current;
+            if (target == null)
+                return "Brak celu.";
+            if (target == attacker || target.Side == attacker.Side)
+                return "Można manewrować tylko przeciwko przeciwnikom.";
+            if (target.IsOut)
+                return "Ten cel już nie walczy.";
+
+            ManeuverSetup setup = PrepareManeuver(attacker, type);
+            if (setup.Refusal != null)
+                return setup.Refusal;
+            if (BattleGrid.DistanceFeet(attacker.Position, target.Position) > setup.Reach)
+                return "Cel jest poza zasięgiem broni wręcz.";
+
+            if (type == ManeuverType.Disarm)
+            {
+                (string weaponRefusal, _, _) = DisarmTargetWeapon(target);
+                if (weaponRefusal != null)
+                    return weaponRefusal;
+            }
+            return null;
+        }
+
+        public ActionResult Trip(Combatant target)
+        {
+            string refusal = ManeuverRefusal(ManeuverType.Trip, target);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            Combatant attacker = Current;
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Trip);
+            int bonus = ManeuverBonus(ManeuverType.Trip, attacker, target, setup);
+            attacker.Actions.UseMainAction(1);
+            attacker.Actions.RegisterAttack();
+
+            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
+            string extras = "";
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
+            {
+                target.IsProne = true;
+                int damage = Dice.Roll(Dice.DiceSize.D6, 1);
+                target.Health.TakeDamage(damage);
+                extras = $" Obrażenia: {damage} (obuchowe).";
+            }
+            else if (roll.Degree == DegreeOfSuccess.Success)
+            {
+                target.IsProne = true;
+            }
+            else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
+            {
+                attacker.IsProne = true;
+                extras = $" {attacker.Name} pada.";
+            }
+
+            ActionResult result = Done(ManeuverSummary(attacker, "przewraca", target, roll, bonus, extras));
+            AfterAttack(target);
+            return result;
+        }
+
+        public ActionResult Shove(Combatant target)
+        {
+            string refusal = ManeuverRefusal(ManeuverType.Shove, target);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            Combatant attacker = Current;
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Shove);
+            int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup);
+            attacker.Actions.UseMainAction(1);
+            attacker.Actions.RegisterAttack();
+
+            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Fortitude));
+            string extras = "";
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
+                extras = $" Odepchnięcie: {PushAway(attacker, target, 10)} stóp.";
+            else if (roll.Degree == DegreeOfSuccess.Success)
+                extras = $" Odepchnięcie: {PushAway(attacker, target, 5)} stóp.";
+            else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
+            {
+                attacker.IsProne = true;
+                extras = $" {attacker.Name} pada.";
+            }
+
+            return Done(ManeuverSummary(attacker, "odpycha", target, roll, bonus, extras));
+        }
+
+        public ActionResult Disarm(Combatant target)
+        {
+            string refusal = ManeuverRefusal(ManeuverType.Disarm, target);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            (string targetRefusal, Equipment.Weapon targetWeapon, CarriedWeapon targetCarried) = DisarmTargetWeapon(target);
+            if (targetRefusal != null)
+                return new ActionResult(false, targetRefusal);
+
+            Combatant attacker = Current;
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Disarm);
+            int bonus = ManeuverBonus(ManeuverType.Disarm, attacker, target, setup);
+            attacker.Actions.UseMainAction(1);
+            attacker.Actions.RegisterAttack();
+
+            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
+            string extras = "";
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
+            {
+                target.DisarmedWeapon = targetWeapon;
+                target.DisarmedWeaponDropped = true;
+                target.DisarmedCarriedWeapon = targetCarried;
+                if (target is PlayerCombatant player)
+                    player.Core.EquippedWeapon = null;
+                extras = " Broń wypada.";
+            }
+            else if (roll.Degree == DegreeOfSuccess.Success)
+            {
+                target.DisarmedWeapon = targetWeapon;
+                target.DisarmedWeaponDropped = false;
+                target.DisarmedCarriedWeapon = targetCarried;
+                extras = " Cel ma -2 do ataków tą bronią.";
+            }
+            else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
+            {
+                attacker.OffGuardUntilNextTurn = true;
+                extras = $" {attacker.Name} jest off-guard do początku następnej tury.";
+            }
+
+            return Done(ManeuverSummary(attacker, "rozbraja", target, roll, bonus, extras));
+        }
+
+        private static string ManeuverSummary(
+            Combatant attacker, string verb, Combatant target, Check.Result roll, int bonus, string extras)
+        {
+            string sign = bonus >= 0 ? "+" : "-";
+            return $"{attacker.Name} {verb} {target.Name}: {roll.Natural} {sign} {Math.Abs(bonus)} = {roll.Total} przeciw DC {roll.Dc}, {DegreeName(roll.Degree)}.{extras}";
         }
 
         public ActionResult DrinkPotion(Potion potion)
@@ -782,9 +1121,13 @@ namespace Tracefinder.Combat
         private string CastAttack(PlayerCombatant caster, Spell spell, int rank, Combatant target)
         {
             int bonus = caster.Core.ComputeSpellAttack(caster.ClassStats) + AttackRules.MultipleAttackPenalty(caster.Actions.AttacksThisTurn, false);
+            if (caster.IsProne)
+                bonus -= 2;
             caster.Actions.RegisterAttack();
             int coverBonus = CoverBonus(CoverBetween(caster.Position, target, caster));
-            Check.Result roll = Check.Roll(bonus, EffectiveArmorClass(target) + coverBonus);
+            bool offGuard = target.IsProne || target.OffGuardUntilNextTurn;
+            int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0) + coverBonus;
+            Check.Result roll = Check.Roll(bonus, armorClass);
             int amount = 0;
             if (roll.Degree >= DegreeOfSuccess.Success)
             {
@@ -795,6 +1138,8 @@ namespace Tracefinder.Combat
             }
             string text = $"{caster.Name} rzuca {spell.Name} na {target.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
             text = amount > 0 ? $"{text}, obrażenia: {amount} ({spell.DamageName})." : text + ".";
+            if (offGuard)
+                text += " Cel jest off-guard.";
             if (coverBonus > 0)
                 text += $" Cel ma zasłonę (+{coverBonus}).";
             return text;
