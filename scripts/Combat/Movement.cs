@@ -3,12 +3,21 @@ using System.Collections.Generic;
 
 namespace Tracefinder.Combat
 {
+    // Najtańsza ścieżka do pola: Squares zawiera pole startowe i docelowe, CostFeet jest sumą kosztów.
+    public sealed record MovePath(IReadOnlyList<GridPos> Squares, int CostFeet);
+
     public static class Movement
     {
         private static readonly (int X, int Y)[] Directions =
         [
             (1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)
         ];
+
+        private sealed class SearchResult
+        {
+            public Dictionary<(GridPos Pos, bool OddDiagonal), int> Cost { get; } = new();
+            public Dictionary<(GridPos Pos, bool OddDiagonal), (GridPos Pos, bool OddDiagonal)> Previous { get; } = new();
+        }
 
         // Pola osiągalne za budżet stóp i ich koszt. Przez isBlocked (wrogowie) nie da się przejść,
         // a na isOccupied (każda inna jednostka) nie da się stanąć.
@@ -19,18 +28,72 @@ namespace Tracefinder.Combat
             Func<GridPos, bool> isBlocked,
             Func<GridPos, bool> isOccupied)
         {
-            Dictionary<(GridPos, bool), int> best = new() { [(start, false)] = 0 };
+            Dictionary<GridPos, int> result = new();
+            Search(grid, start, budgetFeet, isBlocked, isOccupied, result, false);
+            return result;
+        }
+
+        // Odtwarza najtańszą ścieżkę do celu; jej koszt jest zgodny z Reachable dla tego samego pola.
+        public static MovePath CheapestPath(
+            BattleGrid grid,
+            GridPos start,
+            int budgetFeet,
+            GridPos destination,
+            Func<GridPos, bool> isBlocked,
+            Func<GridPos, bool> isOccupied)
+        {
+            if (destination == start || isOccupied(destination))
+                return null;
+
+            SearchResult search = Search(grid, start, budgetFeet, isBlocked, isOccupied, null, true);
+            (GridPos Pos, bool OddDiagonal)? best = null;
+            int bestCost = int.MaxValue;
+            foreach (bool oddDiagonal in new[] { false, true })
+            {
+                if (search.Cost.TryGetValue((destination, oddDiagonal), out int cost) && cost < bestCost)
+                {
+                    best = (destination, oddDiagonal);
+                    bestCost = cost;
+                }
+            }
+            if (best == null)
+                return null;
+
+            List<GridPos> squares = new();
+            (GridPos Pos, bool OddDiagonal) state = best.Value;
+            while (true)
+            {
+                squares.Add(state.Pos);
+                if (!search.Previous.TryGetValue((state.Pos, state.OddDiagonal), out (GridPos Pos, bool OddDiagonal) previous))
+                    break;
+                state = previous;
+            }
+            squares.Reverse();
+            return new MovePath(squares, bestCost);
+        }
+
+        // Wspólne przeszukiwanie stanów (pole, parzystość przekątnej) dla Reachable i CheapestPath.
+        private static SearchResult Search(
+            BattleGrid grid,
+            GridPos start,
+            int budgetFeet,
+            Func<GridPos, bool> isBlocked,
+            Func<GridPos, bool> isOccupied,
+            Dictionary<GridPos, int> result,
+            bool trackPath)
+        {
+            SearchResult search = new();
+            search.Cost[(start, false)] = 0;
             PriorityQueue<(GridPos Pos, bool OddDiagonal, int Cost), int> queue = new();
             queue.Enqueue((start, false, 0), 0);
-            Dictionary<GridPos, int> result = new();
 
             while (queue.Count > 0)
             {
                 (GridPos pos, bool oddDiagonal, int cost) = queue.Dequeue();
-                if (best[(pos, oddDiagonal)] < cost)
+                if (search.Cost[(pos, oddDiagonal)] < cost)
                     continue;
 
-                if (pos != start && !isOccupied(pos) && (!result.TryGetValue(pos, out int known) || cost < known))
+                if (result != null && pos != start && !isOccupied(pos) && (!result.TryGetValue(pos, out int known) || cost < known))
                     result[pos] = cost;
 
                 foreach ((int dx, int dy) in Directions)
@@ -49,14 +112,16 @@ namespace Tracefinder.Combat
                         continue;
 
                     bool nextOdd = diagonal ? !oddDiagonal : oddDiagonal;
-                    if (!best.TryGetValue((next, nextOdd), out int previous) || nextCost < previous)
+                    if (!search.Cost.TryGetValue((next, nextOdd), out int previous) || nextCost < previous)
                     {
-                        best[(next, nextOdd)] = nextCost;
+                        search.Cost[(next, nextOdd)] = nextCost;
+                        if (trackPath)
+                            search.Previous[(next, nextOdd)] = (pos, oddDiagonal);
                         queue.Enqueue((next, nextOdd, nextCost), nextCost);
                     }
                 }
             }
-            return result;
+            return search;
         }
 
         // Step to jedno pole, nie wolno nim wejść na trudny teren

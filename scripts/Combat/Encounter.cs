@@ -14,6 +14,14 @@ namespace Tracefinder.Combat
         Finished
     }
 
+    // Wynik reakcji wroga: akcja może trwać dalej, zostać przerwana przez krytyk albo jednostka pada.
+    public enum ReactiveStrikeOutcome
+    {
+        ActionContinues,
+        ActionInterrupted,
+        UnitFell
+    }
+
     public record ActionResult(bool Success, string Message);
 
     public class Encounter
@@ -195,16 +203,31 @@ namespace Tracefinder.Combat
             if (refused != null)
                 return refused;
 
-            if (!StrideTargets().TryGetValue(destination, out int cost))
+            Combatant unit = Current;
+            MovePath path = Movement.CheapestPath(
+                Grid,
+                unit.Position,
+                unit.SpeedFeet,
+                destination,
+                pos => UnitAt(pos) is Combatant other && other.Side != unit.Side,
+                pos => UnitAt(pos) != null);
+            if (path == null)
                 return new ActionResult(false, "Tego pola nie da się osiągnąć w jednym ruchu.");
 
-            Combatant unit = Current;
             unit.Actions.UseMainAction(1);
-            if (!TriggerReactiveStrikes(unit))
+            if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{unit.Name} pada, zanim zdąży się ruszyć.");
 
-            unit.Position = destination;
-            return Done($"{unit.Name} idzie {cost} stóp.");
+            for (int i = 1; i < path.Squares.Count; i++)
+            {
+                unit.Position = path.Squares[i];
+                // Ostatnie pole tylko się zajmuje, więc opuszczanie go już nie wyzwala reakcji.
+                if (i == path.Squares.Count - 1)
+                    break;
+                if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
+                    return Done($"{unit.Name} pada w trakcie ruchu.");
+            }
+            return Done($"{unit.Name} idzie {path.CostFeet} stóp.");
         }
 
         public ActionResult Step(GridPos destination)
@@ -297,8 +320,8 @@ namespace Tracefinder.Combat
             if (viciousSwing)
                 attacker.Actions.RegisterAttack();
 
-            // Strzał w zasięgu wroga prowokuje Reactive Strike
-            if ((ranged || thrown) && !TriggerReactiveStrikes(attacker))
+            // Strzał w zasięgu wroga prowokuje Reactive Strike, ale krytyk go nie przerywa
+            if ((ranged || thrown) && TriggerReactiveStrikes(attacker) == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{attacker.Name} pada, zanim zdąży zaatakować.");
 
             if (ranged)
@@ -306,7 +329,7 @@ namespace Tracefinder.Combat
             else if (thrown)
                 strike.Carried?.MarkThrown();
 
-            string summary = ResolveAttack(attacker, target, strike, bonus, thrown, type, viciousSwing, useHeroPoint);
+            string summary = ResolveAttack(attacker, target, strike, bonus, thrown, type, viciousSwing, useHeroPoint, out _);
             ActionResult result = Done(summary);
             AfterAttack(target);
             return result;
@@ -337,7 +360,8 @@ namespace Tracefinder.Combat
             bool thrown,
             WeaponDamageType type,
             bool viciousSwing,
-            bool useHeroPoint)
+            bool useHeroPoint,
+            out DegreeOfSuccess degree)
         {
             Equipment.Weapon weapon = strike.Weapon;
             bool offGuard = IsOffGuardAgainst(attacker, target, strike, thrown);
@@ -373,6 +397,7 @@ namespace Tracefinder.Combat
             string summary = $"{attacker.Name} atakuje {target.Name} ({strike.Name}): {roll.Natural} {sign} {Math.Abs(bonus)} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
             if (amount > 0)
                 summary += $", obrażenia: {amount} ({DamageTypeName(type)})";
+            degree = roll.Degree;
             return summary + "." + extras;
         }
 
@@ -440,7 +465,9 @@ namespace Tracefinder.Combat
             return IsFlanked(attacker, target);
         }
 
-        // Sojusznik atakującego stoi naprzeciwko niego, po drugiej stronie celu. Reguła flankowania z pamięci modelu: NIEZWERYFIKOWANA.
+        // Sojusznik atakującego stoi naprzeciwko niego, po drugiej stronie celu: linia między środkami
+        // pól przechodzi przez przeciwległe boki albo rogi pola celu (Player Core s. 425, AoN Rules ID=2375).
+        // Uproszczenie: sprawdzamy tylko geometrię sąsiednich pól, bez zasięgu i broni sojusznika.
         public bool IsFlanked(Combatant attacker, Combatant target)
         {
             int dx = target.Position.X - attacker.Position.X;
@@ -462,8 +489,9 @@ namespace Tracefinder.Combat
             return weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>();
         }
 
-        // Reactive Strike wroga, gdy jednostka rusza się, strzela albo manipuluje w jego zasięgu. Zwraca false, gdy jednostka padła.
-        private bool TriggerReactiveStrikes(Combatant mover)
+        // Reactive Strike wroga, gdy jednostka rusza się, strzela albo wykonuje akcję manipulate w jego zasięgu.
+        // Krytyk przerywa tylko manipulate; o wyniku decyduje ReactiveStrikeOutcome.
+        private ReactiveStrikeOutcome TriggerReactiveStrikes(Combatant mover, bool manipulate = false)
         {
             foreach (Combatant foe in _order.Where(c => c.Side != mover.Side && !c.IsOut && c.HasReactiveStrike && c.Actions.Reaction > 0))
             {
@@ -473,12 +501,15 @@ namespace Tracefinder.Combat
 
                 foe.Actions.UseReaction();
                 WeaponDamageType type = melee.Carried?.CurrentDamageType ?? melee.Weapon.DamageType;
-                Write("Reactive Strike! " + ResolveAttack(foe, mover, melee, foe.AttackBonus(melee, false), false, type, false, false));
+                string summary = ResolveAttack(foe, mover, melee, foe.AttackBonus(melee, false), false, type, false, false, out DegreeOfSuccess degree);
+                Write("Reactive Strike! " + summary);
                 AfterAttack(mover);
                 if (mover.IsOut || State != EncounterState.InProgress)
-                    return false;
+                    return ReactiveStrikeOutcome.UnitFell;
+                if (manipulate && degree == DegreeOfSuccess.CriticalSuccess)
+                    return ReactiveStrikeOutcome.ActionInterrupted;
             }
-            return true;
+            return ReactiveStrikeOutcome.ActionContinues;
         }
 
         public ActionResult Reload(CarriedWeapon weapon)
@@ -493,8 +524,11 @@ namespace Tracefinder.Combat
 
             Combatant unit = Current;
             unit.Actions.UseMainAction(cost);
-            if (!TriggerReactiveStrikes(unit))
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(unit, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{unit.Name} pada, zanim przygotuje broń.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{unit.Name} przerywa przygotowanie {weapon.Name}.");
 
             weapon.Reload();
             return Done($"{unit.Name} przygotowuje {weapon.Name}.");
@@ -506,11 +540,24 @@ namespace Tracefinder.Combat
             if (refused != null)
                 return refused;
 
-            if (!weapon.SwitchModular(type))
+            if (!CanSwitchModular(weapon, type))
                 return new ActionResult(false, $"{weapon.Name} nie ma trybu {DamageTypeName(type)}.");
 
-            Current.Actions.UseMainAction(1);
-            return Done($"{Current.Name} przełącza {weapon.Name} na {DamageTypeName(type)}.");
+            Combatant unit = Current;
+            unit.Actions.UseMainAction(1);
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(unit, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
+                return Done($"{unit.Name} pada, zanim przełączy {weapon.Name}.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{unit.Name} przerywa przełączanie {weapon.Name}.");
+
+            weapon.SwitchModular(type);
+            return Done($"{unit.Name} przełącza {weapon.Name} na {DamageTypeName(type)}.");
+        }
+
+        private static bool CanSwitchModular(CarriedWeapon weapon, WeaponDamageType type)
+        {
+            return weapon.Template.TraitList.Any(trait => trait is ModularTrait modular && modular.DamageTypes.Contains(type));
         }
 
         public ActionResult RaiseShield()
@@ -542,8 +589,11 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Ta broń jest już w ręku.");
 
             player.Actions.UseMainAction(1);
-            if (!TriggerReactiveStrikes(player))
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{player.Name} pada, zanim dobędzie broń.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{player.Name} przerywa dobywanie {weapon.Name}.");
 
             player.Core.EquippedWeapon = weapon;
             return Done($"{player.Name} dobywa {weapon.Name}.");
@@ -559,10 +609,13 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Nie ma takiej mikstury.");
 
             player.Actions.UseMainAction(1);
-            if (!TriggerReactiveStrikes(player))
-                return Done($"{player.Name} pada, zanim wypije miksturę.");
-
             player.Core.Potions[potion.Name]--;
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
+                return Done($"{player.Name} pada, zanim wypije miksturę.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{player.Name} przerywa picie {potion.Name}; mikstura przepada.");
+
             int healed = Dice.Roll(potion.Die, potion.Dice) + potion.Flat;
             player.Health.HealDamage(healed);
             return Done($"{player.Name} pije {potion.Name} i odzyskuje {healed} HP.");
@@ -580,8 +633,11 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Battle Medicine już zużyte w tej walce.");
 
             player.Actions.UseMainAction(1);
-            if (!TriggerReactiveStrikes(player))
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{player.Name} pada, zanim opatrzy rany.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{player.Name} przerywa opatrywanie ran.");
 
             HealingResult result = Healing.TreatWounds(player.Core, player.ClassStats, false);
             if (!result.Attempted)
@@ -649,8 +705,11 @@ namespace Tracefinder.Combat
 
             caster.Actions.UseMainAction(spell.Actions);
             caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
-            if (!TriggerReactiveStrikes(caster))
+            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(caster, manipulate: true);
+            if (reaction == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{caster.Name} pada, zanim dokończy zaklęcie.");
+            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                return Done($"{caster.Name} przerywa rzucanie {spell.Name}; slot przepada.");
 
             string summary;
             switch (spell.Effect)
