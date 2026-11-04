@@ -609,26 +609,6 @@ namespace Tracefinder.UI
             return states.Count == 0 ? "" : $"\nStany: {string.Join(", ", states)}";
         }
 
-        // Harness bez okna ustawia stan wprost, bo rzuty manewrów są losowe.
-        public void SetCombatState(bool prone, bool disarmed)
-        {
-            if (_encounter.Current is not PlayerCombatant player)
-                return;
-
-            player.IsProne = prone;
-            if (disarmed && player.Core.EquippedWeapon != null)
-            {
-                CarriedWeapon weapon = player.Core.EquippedWeapon;
-                player.DisarmedWeapon = weapon.Template;
-                player.DisarmedWeaponDropped = true;
-                player.DisarmedCarriedWeapon = weapon;
-                player.Core.EquippedWeapon = null;
-            }
-            RebuildStrikeOptions();
-            RebuildActionLists();
-            Refresh();
-        }
-
         private string StrikeInfo(Combatant unit, StrikeOption strike)
         {
             int map = AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, strike.Weapon);
