@@ -280,6 +280,10 @@ namespace Tracefinder.Combat
 
             for (int i = 1; i < path.Squares.Count; i++)
             {
+                // Reakcja w trakcie ruchu mogła odepchnąć jednostkę na wcześniej zaplanowane pole.
+                Combatant occupant = UnitAt(path.Squares[i]);
+                if (occupant != null && occupant != unit)
+                    return Done($"{unit.Name} zatrzymuje się przed {occupant.Name}.");
                 unit.Position = path.Squares[i];
                 // Ostatnie pole tylko się zajmuje, więc opuszczanie go już nie wyzwala reakcji.
                 if (i == path.Squares.Count - 1)

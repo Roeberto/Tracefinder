@@ -263,33 +263,46 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
-        public void NovaRechargeCountsDownAtBossTurn()
+        public void NovaRechargeCountsDownExactlyOncePerBossTurn()
         {
             Dice.SetSeed(6);
             MonsterCombatant boss = Boss(new GridPos(0, 0), area: Nova(diceCount: 0, flat: 10));
             Target target = new("Cel", new GridPos(1, 0), reflex: -1000);
             Encounter e = Started(new BattleGrid(3, 1), boss, target);
 
-            Assert.Equal(0, boss.RoundsUntilRecharge);
-            Assert.True(e.UseAreaAbility().Success);
-            Assert.InRange(boss.RoundsUntilRecharge, 1, 4);
-
-            boss.Actions.RestoreMainAction(2);
-            ActionResult second = e.UseAreaAbility();
-            Assert.False(second.Success);
-            Assert.Contains("nie jest gotowa", second.Message);
+            // Licznik ustawiony jawnie, żeby sprawdzić dokładnie jedno odliczenie na turę bossa.
+            boss.RoundsUntilRecharge = 3;
+            ActionResult refused = e.UseAreaAbility();
+            Assert.False(refused.Success);
+            Assert.Contains("nie jest gotowa", refused.Message);
+            Assert.Equal(3, boss.RoundsUntilRecharge);
             Assert.Equal(3, boss.Actions.MainActions);
 
-            int rounds = boss.RoundsUntilRecharge;
-            for (int i = 0; i < rounds; i++)
-            {
-                e.EndTurn();
-                e.EndTurn();
-            }
+            // Zwykła akcja bossa nie rusza licznika.
+            Assert.True(e.Strike(target, boss.Strikes[0]).Success);
+            Assert.Equal(3, boss.RoundsUntilRecharge);
+
+            // Tura innej jednostki też nie.
+            e.EndTurn();
+            Assert.Same(target, e.Current);
+            Assert.Equal(3, boss.RoundsUntilRecharge);
+
+            // Każde rozpoczęcie tury bossa to dokładnie -1.
+            e.EndTurn();
+            Assert.Same(boss, e.Current);
+            Assert.Equal(2, boss.RoundsUntilRecharge);
+
+            e.EndTurn();
+            e.EndTurn();
+            Assert.Equal(1, boss.RoundsUntilRecharge);
+
+            e.EndTurn();
+            e.EndTurn();
+            Assert.Equal(0, boss.RoundsUntilRecharge);
 
             Assert.Same(boss, e.Current);
-            Assert.Equal(0, boss.RoundsUntilRecharge);
             Assert.True(e.UseAreaAbility().Success);
+            Assert.InRange(boss.RoundsUntilRecharge, 1, 4);
         }
 
         [Fact]
@@ -354,6 +367,30 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void AshWardAllowsOnlyOneReactionPerRound()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant hero = Fighter(new GridPos(1, 0));
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 19);
+            Encounter e = Started(new BattleGrid(4, 1), hero, boss);
+
+            ActionResult first = e.Strike(boss, hero.Strikes[0]);
+            Assert.True(first.Success);
+            Assert.Equal(new GridPos(2, 0), hero.Position);
+            Assert.Equal(0, boss.Actions.Reaction);
+
+            // Wracamy na pole przy bossie; druga reakcja w tej samej rundzie jest już niedostępna.
+            hero.Position = new GridPos(1, 0);
+            ActionResult second = e.Strike(boss, hero.Strikes[0]);
+
+            Assert.True(second.Success);
+            Assert.Contains("przeciw AC", second.Message);
+            Assert.Equal(new GridPos(1, 0), hero.Position);
+            Assert.Single(e.Log, line => line.Contains("osłania się popiołem"));
+            Assert.Equal(0, boss.Actions.Reaction);
+        }
+
+        [Fact]
         public void AshWardIgnoresRangedAttacksAndNaturalMisses()
         {
             Dice.SetSeed(1);
@@ -361,8 +398,10 @@ namespace Tracefinder.Tests
             MonsterCombatant boss = Boss(new GridPos(0, 0));
             Encounter ranged = Started(new BattleGrid(5, 1), archer, boss);
 
-            ranged.Strike(boss, archer.Strikes[0]);
+            ActionResult shot = ranged.Strike(boss, archer.Strikes[0]);
 
+            Assert.True(shot.Success);
+            Assert.Contains("przeciw AC", shot.Message);
             Assert.Equal(1, boss.Actions.Reaction);
             Assert.Equal(new GridPos(2, 0), archer.Position);
             Assert.DoesNotContain(ranged.Log, line => line.Contains("popiołem"));
@@ -373,8 +412,10 @@ namespace Tracefinder.Tests
             MonsterCombatant boss2 = Boss(new GridPos(0, 0));
             Encounter thrown = Started(new BattleGrid(5, 1), thrower, boss2);
 
-            thrown.Strike(boss2, thrower.Strikes[0]);
+            ActionResult toss = thrown.Strike(boss2, thrower.Strikes[0]);
 
+            Assert.True(toss.Success);
+            Assert.Contains("przeciw AC", toss.Message);
             Assert.Equal(1, boss2.Actions.Reaction);
             Assert.Equal(new GridPos(2, 0), thrower.Position);
             Assert.DoesNotContain(thrown.Log, line => line.Contains("popiołem"));
@@ -421,6 +462,25 @@ namespace Tracefinder.Tests
             Assert.Contains(e.Log, line => line.Contains("Popielna Nova") && line.Contains("(DC 21)"));
         }
 
+        // Osłona odepchnięta reakcją gracza może trafić na pole wyliczonej wcześniej ścieżki.
+        // Boss nie może wejść na zajęte pole; zatrzymuje się przed nim, ale akcję już zużył.
+        [Fact]
+        public void StrideStopsBeforeSquareTakenByReactionPush()
+        {
+            Dice.SetSeed(1);
+            PlayerCombatant hero = Fighter(new GridPos(3, 0));
+            MonsterCombatant boss = Boss(new GridPos(2, 0), ac: 10);
+            Encounter e = Started(new BattleGrid(6, 2), boss, hero);
+
+            ActionResult result = e.Stride(new GridPos(4, 0));
+
+            Assert.True(result.Success);
+            Assert.Equal(new GridPos(4, 0), hero.Position);
+            Assert.NotEqual(hero.Position, boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains(e.Log, line => line.Contains("popiołem"));
+        }
+
         [Fact]
         public void AiUsesNovaFirstButNotWhileProne()
         {
@@ -439,8 +499,10 @@ namespace Tracefinder.Tests
             Target foe2 = new("Bohater", new GridPos(2, 0), reflex: 0, hp: 500);
             Encounter prone = Started(new BattleGrid(5, 1), proneBoss, foe2);
 
-            Assert.False(EnemyAi.TakeAction(prone));
+            // Task 5 może tu wstać, więc nie sprawdzamy wyniku; liczy się brak novy i brak zużycia licznika.
+            EnemyAi.TakeAction(prone);
             Assert.DoesNotContain(prone.Log, line => line.Contains("Popielna Nova"));
+            Assert.Equal(0, proneBoss.RoundsUntilRecharge);
         }
 
         [Fact]
