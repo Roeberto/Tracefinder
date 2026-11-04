@@ -62,7 +62,7 @@ namespace Tracefinder.UI
                 Armor captured = armor;
                 ProficiencyRank rank = _class.ArmorRankAt(armor.Category, _hero.Level);
                 string note = rank == ProficiencyRank.Untrained ? ", brak biegłości" : "";
-                string text = $"{armor.Name}: AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}{note}, {UiText.Money(armor.PriceSp)}";
+                string text = $"{armor.Name}: AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, {ArmorPenalties(armor)}{note}, {UiText.Money(armor.PriceSp)}";
                 string nodeName = "Armor" + armor.Name.Replace(" ", "");
                 if (_hero.OwnedArmors.Contains(armor))
                 {
@@ -78,6 +78,12 @@ namespace Tracefinder.UI
                     AddRow(list, text, "Kup", _hero.Silver >= armor.PriceSp, () => Apply(() => Shop.BuyArmor(_hero, captured)), nodeName);
                 }
             }
+        }
+
+        // Skrócony opis kar pancerza w sklepie: testy, szybkość i wymagany modyfikator Siły.
+        private static string ArmorPenalties(Armor armor)
+        {
+            return $"kary testów {armor.CheckPenalty}, szybkość {armor.SpeedPenalty} stóp, wymóg SIŁ {UiText.Signed(armor.StrengthRequired)}";
         }
 
         private void FillWeapons()

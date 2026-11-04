@@ -39,7 +39,22 @@ namespace Tracefinder.Character
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }
 
-        public int SpeedFeet => (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + (HasFeat(FeatList.Fleet) ? 5 : 0);
+        public int SpeedFeet
+        {
+            get
+            {
+                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + (HasFeat(FeatList.Fleet) ? 5 : 0);
+                if (EquippedArmor != null)
+                {
+                    int penalty = EquippedArmor.SpeedPenalty;
+                    // Spełniony wymóg Siły zmniejsza karę o 5 stóp, ale nie zamienia jej w premię.
+                    if (AbilityModifier(AbilityScore.Strength) >= EquippedArmor.StrengthRequired)
+                        penalty = Math.Min(0, penalty + 5);
+                    speed += penalty;
+                }
+                return Math.Max(5, speed);
+            }
+        }
 
         // Tarcza poniżej progu jest uszkodzona i nie daje premii, dopóki kowal w osadzie jej nie naprawi
         public bool ShieldUsable => HasShield && ShieldHp > ShopCatalog.ShieldBrokenThreshold;
@@ -246,12 +261,36 @@ namespace Tracefinder.Character
     		return increased > rank ? increased : rank;
 		}
 
-        public int ComputeSkillBonus(SkillName skill, ClassStats classStats)
+        // Cecha attack (np. manewry) wyłącza karę pancerza do testu umiejętności.
+        public int ComputeSkillBonus(SkillName skill, ClassStats classStats, bool attackTrait = false)
         {
             ProficiencyRank rank = GetSkillRank(skill, classStats);
             int bonus = ProficiencyMath.Bonus(rank, Level);
             int bonusFromAbilityScore = AbilityModifier(SkillCatalog.KeyAbilityFor(skill));
-            return bonus + bonusFromAbilityScore;
+            int armorPenalty = attackTrait ? 0 : ArmorCheckPenalty(skill);
+            return bonus + bonusFromAbilityScore + armorPenalty;
+        }
+
+        // Kara pancerza dotyczy tylko testów umiejętności opartych na SIŁ i ZRĘ.
+        private int ArmorCheckPenalty(SkillName skill)
+        {
+            if (EquippedArmor == null || EquippedArmor.CheckPenalty == 0)
+                return 0;
+
+            AbilityScore ability = SkillCatalog.KeyAbilityFor(skill);
+            if (ability != AbilityScore.Strength && ability != AbilityScore.Dexterity)
+                return 0;
+
+            // Flexible nie obciąża Akrobatyki i Atletyki nawet bez wymaganej Siły.
+            if (EquippedArmor.Flexible && (skill == SkillName.Acrobatics || skill == SkillName.Athletics))
+                return 0;
+
+            bool meetsStrength = AbilityModifier(AbilityScore.Strength) >= EquippedArmor.StrengthRequired;
+            // Noisy utrzymuje karę do Skradania także przy spełnionym wymogu Siły.
+            if (meetsStrength && !(EquippedArmor.Noisy && skill == SkillName.Stealth))
+                return 0;
+
+            return EquippedArmor.CheckPenalty;
         }
 
         public ProficiencyRank GetWeaponRank(Equipment.Weapon weapon, ClassStats classStats)
