@@ -19,6 +19,10 @@ namespace Tracefinder.Character
         public int SpeedFeet { get; init; } = 25;
         public bool IsUndead { get; init; }
         public bool HasReactiveStrike { get; init; }
+        // Elita potrafi używać manewrów (na razie tylko Trip) po pierwszym ataku w turze.
+        public bool UsesManeuvers { get; init; }
+        // Ile razy potwór może rzucić bronią z cechą Thrown; 0 oznacza brak takiej opcji.
+        public int ThrownAmmo { get; init; }
         public string Token { get; init; } = "bandit"; // nazwa obrazka żetonu
         public IReadOnlyList<MonsterStrike> Strikes { get; init; } = [];
     }
@@ -121,6 +125,7 @@ namespace Tracefinder.Character
             Fortitude = 3,
             Reflex = 7,
             Will = 3,
+            ThrownAmmo = 1,
             Strikes =
             [
                 new("Spear", 3, Spear, 1),

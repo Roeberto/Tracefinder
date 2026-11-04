@@ -349,6 +349,11 @@ namespace Tracefinder.Combat
             if (refusal != null)
                 return new ActionResult(false, refusal);
 
+            // Potwory mają ograniczoną liczbę rzutów bronią; gracze nie używają tego licznika.
+            MonsterCombatant thrower = attacker as MonsterCombatant;
+            if (thrown && thrower != null && thrower.ThrownAmmoLeft <= 0)
+                return new ActionResult(false, "Potwór nie ma już amunicji do rzutu.");
+
             Equipment.Weapon weapon = strike.Weapon;
             bool ranged = weapon.Kind == WeaponKind.Ranged;
             if (viciousSwing && !attacker.HasViciousSwing)
@@ -385,7 +390,11 @@ namespace Tracefinder.Combat
             if (ranged)
                 strike.Carried?.Fire();
             else if (thrown)
+            {
                 strike.Carried?.MarkThrown();
+                // Rzut zużywa amunicję niezależnie od tego, czy trafił.
+                thrower?.SpendThrownAmmo();
+            }
 
             string summary = ResolveAttack(attacker, target, strike, bonus, thrown, type, viciousSwing, useHeroPoint, out _);
             ActionResult result = Done(summary);
