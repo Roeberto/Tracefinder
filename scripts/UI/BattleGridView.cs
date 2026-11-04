@@ -410,7 +410,8 @@ namespace Tracefinder.UI
 
             bool visible = _seen[unit.Position.X, unit.Position.Y];
             Color tint = unit.IsOut ? new Color(0.42f, 0.36f, 0.36f, 0.75f) : visible ? new Color(1, 1, 1) : new Color(0.62f, 0.62f, 0.68f);
-            DrawSetTransform(center, Facing(unit), Vector2.One);
+            // Powalony żeton leży bokiem, żeby odróżnić go od stojących bez dodatkowych zasobów.
+            DrawSetTransform(center, Facing(unit) + (unit.IsProne ? Mathf.Pi / 2 : 0), Vector2.One);
             DrawTextureRect(token, new Rect2(-size / 2, -size / 2, size, size), false, tint);
             DrawSetTransform(Vector2.Zero, 0, Vector2.One);
 

@@ -532,6 +532,126 @@ theme_type_variation = &"LightLabel"
 theme_override_font_sizes/font_size = 11
 text = "7"
 
+[node name="TripButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Trip"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/TripButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/TripButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "8"
+
+[node name="ShoveButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Shove"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/ShoveButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/ShoveButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "9"
+
+[node name="DisarmButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Disarm"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/DisarmButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="Number" type="Label" parent="Root/Middle/Hotbar/Row/DisarmButton"]
+layout_mode = 1
+anchors_preset = 0
+offset_left = 5.0
+offset_top = 2.0
+offset_right = 20.0
+offset_bottom = 20.0
+mouse_filter = 2
+theme_type_variation = &"LightLabel"
+theme_override_font_sizes/font_size = 11
+text = "0"
+
+[node name="StandButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Wstań"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/StandButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
 [node name="Sidebar" type="VBoxContainer" parent="Root"]
 layout_mode = 2
 theme_override_constants/separation = 0

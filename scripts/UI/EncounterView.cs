@@ -17,7 +17,10 @@ namespace Tracefinder.UI
             Stride,
             Step,
             Strike,
-            Spell
+            Spell,
+            Trip,
+            Shove,
+            Disarm
         }
 
         private Encounter _encounter;
@@ -37,7 +40,11 @@ namespace Tracefinder.UI
         private static readonly Regex DamagePattern = new(@"obrażenia: \d+");
         private static readonly Color StrikeChip = new(0.11f, 0.17f, 0.42f);
         private static readonly Color DamageChip = new(0.45f, 0.03f, 0.03f);
-        private static readonly string[] HotbarButtons = { "%StrideButton", "%StepButton", "%StrikeButton", "%InteractButton", "%ShieldButton", "%MedicineButton", "%EndTurnButton" };
+        private static readonly string[] HotbarButtons =
+        {
+            "%StrideButton", "%StepButton", "%StrikeButton", "%InteractButton", "%ShieldButton",
+            "%MedicineButton", "%EndTurnButton", "%TripButton", "%ShoveButton", "%DisarmButton"
+        };
 
         public override void _Ready()
         {
@@ -82,6 +89,10 @@ namespace Tracefinder.UI
             GetNode<Button>("%ShieldButton").Pressed += () => Act(() => _encounter.RaiseShield());
             GetNode<Button>("%MedicineButton").Pressed += () => Act(() => _encounter.UseBattleMedicine());
             GetNode<Button>("%SpellButton").Pressed += () => SetMode(Mode.Spell);
+            GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
+            GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
+            GetNode<Button>("%DisarmButton").Pressed += () => SetMode(Mode.Disarm);
+            GetNode<Button>("%StandButton").Pressed += () => Act(() => _encounter.Stand());
             GetNode<Button>("%PotionButton").Pressed += OnDrink;
             GetNode<Button>("%SwapButton").Pressed += OnSwap;
             GetNode<OptionButton>("%SpellOption").ItemSelected += _ => { RebuildRanks(); Refresh(); };
@@ -191,13 +202,13 @@ namespace Tracefinder.UI
             Refresh();
         }
 
-        // Klawisze 1-7 odpowiadają miejscom na pasku akcji
+        // Klawisze 1-9 i 0 odpowiadają miejscom na pasku akcji
         public override void _UnhandledKeyInput(InputEvent @event)
         {
             if (@event is not InputEventKey { Pressed: true, Echo: false } key)
                 return;
 
-            int slot = (int)(key.Keycode - Key.Key1);
+            int slot = key.Keycode == Key.Key0 ? 9 : (int)(key.Keycode - Key.Key1);
             if (slot < 0 || slot >= HotbarButtons.Length)
                 return;
 
@@ -384,6 +395,22 @@ namespace Tracefinder.UI
                         RebuildRanks();
                     }
                     break;
+                case Mode.Trip:
+                case Mode.Shove:
+                case Mode.Disarm:
+                    Combatant maneuverTarget = _encounter.UnitAt(pos);
+                    if (maneuverTarget == null)
+                    {
+                        _message.Text = "Na tym polu nie ma celu.";
+                    }
+                    else
+                    {
+                        ManeuverType type = _mode == Mode.Trip ? ManeuverType.Trip : _mode == Mode.Shove ? ManeuverType.Shove : ManeuverType.Disarm;
+                        Report(type == ManeuverType.Trip
+                            ? _encounter.Trip(maneuverTarget)
+                            : type == ManeuverType.Shove ? _encounter.Shove(maneuverTarget) : _encounter.Disarm(maneuverTarget));
+                    }
+                    break;
                 default:
                     _message.Text = "Najpierw wybierz akcję.";
                     break;
@@ -427,7 +454,8 @@ namespace Tracefinder.UI
         private void Refresh()
         {
             Combatant unit = _encounter.Current;
-            if (unit != _shownUnit)
+            // Zmiana liczby ataków oznacza wytrącenie broni, więc listy trzeba odświeżyć także w tej samej turze.
+            if (unit != _shownUnit || (unit != null && _strikeOption.ItemCount != unit.Strikes.Count))
             {
                 _shownUnit = unit;
                 RebuildStrikeOptions();
@@ -440,7 +468,7 @@ namespace Tracefinder.UI
             bool active = unit != null;
             GetNode<Label>("%ActiveName").Text = active ? unit.Name : FinishedText();
             GetNode<Label>("%ActiveStats").Text = active
-                ? $"HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}, AC {unit.ArmorClass}, szybkość {unit.SpeedFeet} stóp"
+                ? $"HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}, AC {unit.ArmorClass}, szybkość {unit.SpeedFeet} stóp{StateText(unit)}"
                 : _encounter.ExperienceAwarded > 0 ? $"Zdobyte doświadczenie: {_encounter.ExperienceAwarded} XP" : "";
             GetNode<Label>("%ActionsLabel").Text = active ? UiText.Pips(unit.Actions.MainActions, ActionTracker.MaxMainAction) : "";
 
@@ -450,11 +478,20 @@ namespace Tracefinder.UI
 
             bool playerTurn = IsPlayerTurn;
             bool canAct = playerTurn && unit.Actions.CanUseMainAction(1);
+            bool prone = active && unit.IsProne;
             if (!playerTurn)
                 _mode = Mode.None;
-            SetButton("%StrideButton", canAct, _mode == Mode.Stride);
-            SetButton("%StepButton", canAct, _mode == Mode.Step);
+            // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
+            SetButton("%StrideButton", canAct && !prone, _mode == Mode.Stride);
+            SetButton("%StepButton", canAct && !prone, _mode == Mode.Step);
             SetButton("%StrikeButton", canAct && strike != null, _mode == Mode.Strike);
+            SetButton("%TripButton", canAct, _mode == Mode.Trip);
+            SetButton("%ShoveButton", canAct, _mode == Mode.Shove);
+            SetButton("%DisarmButton", canAct, _mode == Mode.Disarm);
+            Button stand = GetNode<Button>("%StandButton");
+            stand.Visible = playerTurn && prone;
+            stand.Disabled = !canAct;
+            stand.Modulate = new Color(1, 1, 1);
             GetNode<Button>("%EndTurnButton").Disabled = !playerTurn;
 
             Button interact = GetNode<Button>("%InteractButton");
@@ -557,6 +594,41 @@ namespace Tracefinder.UI
             return _encounter.Winner == Tracefinder.Combat.Side.Party ? "Zwycięstwo" : "Porażka";
         }
 
+        // Stany jednostki dopisane do etykiety informacji; "furia" tylko dla potworów z tą zdolnością.
+        private static string StateText(Combatant unit)
+        {
+            List<string> states = new();
+            if (unit.IsProne)
+                states.Add("leży");
+            if (unit.DisarmedWeaponDropped)
+                states.Add("broń wytrącona");
+            else if (unit.DisarmedWeapon != null)
+                states.Add("broń nadwyrężona (-2)");
+            if (unit is MonsterCombatant monster && monster.IsEnraged)
+                states.Add("furia");
+            return states.Count == 0 ? "" : $"\nStany: {string.Join(", ", states)}";
+        }
+
+        // Harness bez okna ustawia stan wprost, bo rzuty manewrów są losowe.
+        public void SetCombatState(bool prone, bool disarmed)
+        {
+            if (_encounter.Current is not PlayerCombatant player)
+                return;
+
+            player.IsProne = prone;
+            if (disarmed && player.Core.EquippedWeapon != null)
+            {
+                CarriedWeapon weapon = player.Core.EquippedWeapon;
+                player.DisarmedWeapon = weapon.Template;
+                player.DisarmedWeaponDropped = true;
+                player.DisarmedCarriedWeapon = weapon;
+                player.Core.EquippedWeapon = null;
+            }
+            RebuildStrikeOptions();
+            RebuildActionLists();
+            Refresh();
+        }
+
         private string StrikeInfo(Combatant unit, StrikeOption strike)
         {
             int map = AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, strike.Weapon);
@@ -602,6 +674,16 @@ namespace Tracefinder.UI
                     foreach (Combatant other in _encounter.Combatants)
                     {
                         if (_encounter.SpellTargetRefusal(spell, other) == null)
+                            cells.Add(other.Position);
+                    }
+                    break;
+                case Mode.Trip:
+                case Mode.Shove:
+                case Mode.Disarm:
+                    ManeuverType type = _mode == Mode.Trip ? ManeuverType.Trip : _mode == Mode.Shove ? ManeuverType.Shove : ManeuverType.Disarm;
+                    foreach (Combatant other in _encounter.Combatants)
+                    {
+                        if (other.Side != unit.Side && !other.IsOut && _encounter.ManeuverRefusal(type, other) == null)
                             cells.Add(other.Position);
                     }
                     break;
