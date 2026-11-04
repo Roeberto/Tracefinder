@@ -6,7 +6,8 @@ using Tracefinder.Items;
 
 namespace Tracefinder.World
 {
-    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet, string Token);
+    // ThrownAmmo = 0 dla rodzin, które nie rzucają bronią.
+    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet, string Token, int ThrownAmmo = 0);
 
     // Własne potwory kampanii, zbudowane według tabel Building Creatures z GM Core (poziomy od -1 do 12).
     // Na niskim poziomie pojawiają się też trzy potwory z Monster Core.
@@ -40,7 +41,7 @@ namespace Tracefinder.World
         public static readonly MonsterFamily Poacher = new("Kłusownik", "Łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, false, 25, "poacher");
         public static readonly MonsterFamily Wolf = new("Wilk", "Kły", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 35, "wolf");
         public static readonly MonsterFamily Spider = new("Olbrzymi pająk", "Żuwaczki", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 30, "spider");
-        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25, "orc");
+        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25, "orc", 2);
         public static readonly MonsterFamily Ogre = new("Ogr", "Maczuga", WeaponDamageType.Bludgeoning, WeaponGroup.Club, false, false, 25, "ogre");
         public static readonly MonsterFamily Ghoul = new("Ghul", "Pazury", WeaponDamageType.Slashing, WeaponGroup.Brawling, false, true, 30, "ghoul");
         public static readonly MonsterFamily Wraith = new("Popielny strażnik", "Czarny miecz", WeaponDamageType.Slashing, WeaponGroup.Sword, false, true, 25, "ash_guard");
@@ -63,6 +64,8 @@ namespace Tracefinder.World
         {
             int clamped = Math.Clamp(level, MinLevel, MaxLevel);
             Row row = Rows[clamped - MinLevel];
+            // Uproszczenie: rodzina z amunicją rzuca swoją bronią wręcz na 10 stóp (tylko Ork).
+            bool throwsWeapon = !family.Ranged && family.ThrownAmmo > 0;
             Equipment.Weapon weapon = new()
             {
                 Name = family.WeaponName,
@@ -73,7 +76,8 @@ namespace Tracefinder.World
                 Group = family.Group,
                 Kind = family.Ranged ? WeaponKind.Ranged : WeaponKind.Melee,
                 Handedness = WeaponHandedness.OneHanded,
-                RangeIncrement = family.Ranged ? 60 : null
+                RangeIncrement = family.Ranged ? 60 : throwsWeapon ? 10 : null,
+                TraitList = throwsWeapon ? [Trait.Thrown(10)] : new()
             };
 
             return new Statblock
@@ -90,6 +94,8 @@ namespace Tracefinder.World
                 IsUndead = family.Undead,
                 Token = token ?? family.Token,
                 HasReactiveStrike = elite,
+                UsesManeuvers = elite,
+                ThrownAmmo = family.ThrownAmmo,
                 Strikes =
                 [
                     new(family.WeaponName, elite ? row.HighAttack : row.ModerateAttack, weapon, elite ? row.HighFlat : row.ModerateFlat)

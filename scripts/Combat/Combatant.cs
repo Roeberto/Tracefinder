@@ -64,6 +64,8 @@ namespace Tracefinder.Combat
         public virtual bool HasNimbleDodge => false;
         public virtual bool HasReactiveShield => false;
         public virtual int SneakAttackDice => 0;
+        // Elita potrafi używać manewrów w AI; zwykłe jednostki nie.
+        public virtual bool UsesManeuvers => false;
 
         public bool IsOut => Health.IsUnconscious;
     }
@@ -162,8 +164,18 @@ namespace Tracefinder.Combat
             Position = position;
             _health.SetMaxHp(statblock.MaxHp);
             _health.SetToMaxHp();
+            ThrownAmmoLeft = statblock.ThrownAmmo;
             foreach (MonsterStrike strike in statblock.Strikes)
                 _strikes.Add(new StrikeOption(strike.Name, strike.Weapon, null, strike));
+        }
+
+        // Pozostała amunicja do rzutu bronią z cechą Thrown; tylko do odczytu poza walką.
+        public int ThrownAmmoLeft { get; private set; }
+
+        public void SpendThrownAmmo()
+        {
+            if (ThrownAmmoLeft > 0)
+                ThrownAmmoLeft--;
         }
 
         public override HealthTracker Health => _health;
@@ -180,6 +192,7 @@ namespace Tracefinder.Combat
         public override string Token => _statblock.Token;
         public override bool IsUndead => _statblock.IsUndead;
         public override bool HasReactiveStrike => _statblock.HasReactiveStrike;
+        public override bool UsesManeuvers => _statblock.UsesManeuvers;
 
         public override int AttackBonus(StrikeOption strike, bool thrown)
         {

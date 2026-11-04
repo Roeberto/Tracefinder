@@ -41,6 +41,58 @@ namespace Tracefinder.Tests
             Strikes = [StatblockList.KoboldWarrior.Strikes[0]]
         };
 
+        private static readonly Statblock Swordsman = new()
+        {
+            Name = "Bandyta",
+            Level = 1,
+            MaxHp = 1000,
+            ArmorClass = 16,
+            Strikes = [new MonsterStrike("Miecz", 5, WeaponList.Longsword, 0)]
+        };
+
+        private static readonly Equipment.Weapon Claw = new()
+        {
+            Name = "Pazur",
+            Category = WeaponCategory.Unarmed,
+            DamageDice = Dice.DiceSize.D4,
+            DamageType = WeaponDamageType.Slashing,
+            DiceNumber = 1,
+            Group = WeaponGroup.Brawling,
+            Kind = WeaponKind.Melee,
+            Handedness = WeaponHandedness.OneHanded,
+            TraitList = [Trait.Agile]
+        };
+
+        private static readonly Statblock ArmedMonster = new()
+        {
+            Name = "Bandyta",
+            Level = 1,
+            MaxHp = 1000,
+            ArmorClass = 16,
+            Strikes =
+            [
+                new MonsterStrike("Miecz", 5, WeaponList.Longsword, 0),
+                new MonsterStrike("Pazur", 5, Claw, 0)
+            ]
+        };
+
+        private static Equipment.Weapon ThrownAxe()
+        {
+            return new Equipment.Weapon
+            {
+                Name = "Topór",
+                Category = WeaponCategory.Martial,
+                DamageDice = Dice.DiceSize.D6,
+                DamageType = WeaponDamageType.Slashing,
+                DiceNumber = 1,
+                Group = WeaponGroup.Axe,
+                Kind = WeaponKind.Melee,
+                Handedness = WeaponHandedness.OneHanded,
+                RangeIncrement = 10,
+                TraitList = [Trait.Thrown(10)]
+            };
+        }
+
         [Fact]
         public void MeleeMonsterWalksUpAndAttacks()
         {
@@ -199,6 +251,179 @@ namespace Tracefinder.Tests
             e.EndTurn();
             Assert.Equal(Side.Enemies, e.Winner);
             Assert.Equal(0, core.Experience);
+        }
+
+        [Fact]
+        public void ProneMonsterWithOneActionStandsInsteadOfAttacking()
+        {
+            Dice.SetSeed(10);
+            MonsterCombatant kobold = new(Spearman, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(6, 0));
+            Encounter e = StartedOn(new BattleGrid(7, 1), kobold, hero);
+            kobold.IsProne = true;
+            kobold.Actions.UseMainAction(2);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.False(kobold.IsProne);
+            Assert.Equal(0, kobold.Actions.AttacksThisTurn);
+            Assert.Contains(e.Log, line => line.Contains("wstaje"));
+            Assert.NotSame(kobold, e.Current);
+        }
+
+        [Fact]
+        public void DisarmedMonsterWithoutAlternativeRecoversWeapon()
+        {
+            Dice.SetSeed(11);
+            MonsterCombatant monster = new(Swordsman, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(6, 0));
+            Encounter e = StartedOn(new BattleGrid(7, 1), monster, hero);
+            monster.DisarmedWeapon = WeaponList.Longsword;
+            monster.DisarmedWeaponDropped = true;
+            Assert.Empty(monster.Strikes);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.Null(monster.DisarmedWeapon);
+            Assert.False(monster.DisarmedWeaponDropped);
+            Assert.Single(monster.Strikes);
+            Assert.Contains(e.Log, line => line.Contains("odzyskuje broń"));
+            Assert.NotSame(monster, e.Current);
+        }
+
+        [Fact]
+        public void DisarmedMonsterWithAnotherMeleeUsesItInsteadOfRecovering()
+        {
+            Dice.SetSeed(12);
+            MonsterCombatant monster = new(ArmedMonster, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(1, 0));
+            Encounter e = StartedOn(new BattleGrid(3, 1), monster, hero);
+            monster.DisarmedWeapon = WeaponList.Longsword;
+            monster.DisarmedWeaponDropped = true;
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.Same(WeaponList.Longsword, monster.DisarmedWeapon);
+            Assert.Contains(e.Log, line => line.Contains("(Pazur)"));
+            Assert.DoesNotContain(e.Log, line => line.Contains("odzyskuje broń"));
+            Assert.NotSame(monster, e.Current);
+        }
+
+        [Fact]
+        public void OrcThrowsTwiceThenClosesIn()
+        {
+            Dice.SetSeed(13);
+            MonsterCombatant orc = new(MonsterFactory.Create(MonsterFactory.Orc, 1), new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(10, 0));
+            Encounter e = StartedOn(new BattleGrid(11, 1), orc, hero);
+            Assert.Equal(2, orc.ThrownAmmoLeft);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.Equal(0, orc.ThrownAmmoLeft);
+            Assert.Equal(2, e.Log.Count(line => line.Contains("(Topór)")));
+            Assert.NotEqual(new GridPos(0, 0), orc.Position);
+            Assert.NotSame(orc, e.Current);
+        }
+
+        [Fact]
+        public void ArcherPrefersBowOverThrowingMeleeWeapon()
+        {
+            Dice.SetSeed(14);
+            Statblock archer = new()
+            {
+                Name = "Ork z łukiem",
+                Level = 1,
+                MaxHp = 1000,
+                ArmorClass = 16,
+                ThrownAmmo = 2,
+                Strikes =
+                [
+                    new MonsterStrike("Topór", 5, ThrownAxe(), 0),
+                    new MonsterStrike("Łuk", 5, WeaponList.Shortbow, 0)
+                ]
+            };
+            MonsterCombatant orc = new(archer, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(4, 0));
+            Encounter e = StartedOn(new BattleGrid(5, 1), orc, hero);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.Equal(2, orc.ThrownAmmoLeft);
+            Assert.DoesNotContain(e.Log, line => line.Contains("(Topór)"));
+            Assert.Contains(e.Log, line => line.Contains("(Łuk)"));
+        }
+
+        [Fact]
+        public void EliteTripsAfterFirstAttack()
+        {
+            Dice.SetSeed(15);
+            Statblock block = MonsterFactory.Create(MonsterFactory.Orc, 1, elite: true);
+            Assert.True(block.UsesManeuvers);
+            MonsterCombatant orc = new(block, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(1, 0));
+            Encounter e = StartedOn(new BattleGrid(3, 1), orc, hero);
+
+            EnemyAi.PlayTurn(e);
+
+            int attack = e.Log.FindIndex(line => line.Contains("atakuje"));
+            int trip = e.Log.FindIndex(line => line.Contains("przewraca"));
+            Assert.True(attack >= 0, "Elita powinna najpierw zaatakować.");
+            Assert.True(trip > attack, "Trip ma przypadać po pierwszym ataku w turze.");
+            Assert.True(orc.Actions.AttacksThisTurn >= 2);
+        }
+
+        [Fact]
+        public void OrdinaryMonsterDoesNotTrip()
+        {
+            Dice.SetSeed(16);
+            Statblock block = MonsterFactory.Create(MonsterFactory.Orc, 1);
+            Assert.False(block.UsesManeuvers);
+            MonsterCombatant orc = new(block, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(1, 0));
+            Encounter e = StartedOn(new BattleGrid(3, 1), orc, hero);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.DoesNotContain(e.Log, line => line.Contains("przewraca"));
+            Assert.Equal(3, orc.Actions.AttacksThisTurn);
+        }
+
+        [Fact]
+        public void MonsterThrowWithoutAmmoIsRefused()
+        {
+            Dice.SetSeed(17);
+            Statblock thrower = new()
+            {
+                Name = "Ork bez amunicji",
+                Level = 1,
+                MaxHp = 1000,
+                ArmorClass = 16,
+                Strikes = [new MonsterStrike("Topór", 5, ThrownAxe(), 0)]
+            };
+            MonsterCombatant orc = new(thrower, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(4, 0));
+            Encounter e = StartedOn(new BattleGrid(5, 1), orc, hero);
+            int hp = hero.Health.CurrentHp;
+
+            ActionResult result = e.Strike(hero, orc.Strikes[0]);
+
+            Assert.False(result.Success);
+            Assert.Equal(0, orc.ThrownAmmoLeft);
+            Assert.Equal(hp, hero.Health.CurrentHp);
+            Assert.Equal(3, orc.Actions.MainActions);
+        }
+
+        [Fact]
+        public void MonsterFamiliesCarryThrownAmmo()
+        {
+            Statblock orc = MonsterFactory.Create(MonsterFactory.Orc, 1);
+
+            Assert.Equal(2, orc.ThrownAmmo);
+            Assert.True(orc.Strikes[0].Weapon.HasTrait<ThrownTrait>());
+            Assert.Equal(10, orc.Strikes[0].Weapon.RangeIncrement);
+            Assert.Equal(1, StatblockList.KoboldWarrior.ThrownAmmo);
+            Assert.Equal(0, MonsterFactory.Create(MonsterFactory.Wolf, 1).ThrownAmmo);
         }
 
         [Theory]

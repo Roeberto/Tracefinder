@@ -20,6 +20,18 @@ namespace Tracefinder.Combat
             if (foe == null)
                 return false;
 
+            // Powalona jednostka najpierw wstaje. Przy jednej akcji wstaje zamiast atakować z karą.
+            if (unit.IsProne)
+                return encounter.Stand().Success;
+
+            // Wytrącona broń wraca tylko wtedy, gdy nie ma już żadnej innej opcji ataku.
+            if (unit.DisarmedWeaponDropped && unit.Strikes.Count == 0)
+                return encounter.RecoverWeapon().Success;
+
+            // Elita po pierwszym ataku w turze próbuje Trip zamiast ataku z MAP.
+            if (ShouldTrip(encounter, unit, foe))
+                return encounter.Trip(foe).Success;
+
             StrikeOption strike = BestStrike(encounter, unit, foe);
             if (strike != null)
             {
@@ -31,6 +43,14 @@ namespace Tracefinder.Combat
             }
 
             return MoveToward(encounter, unit, foe);
+        }
+
+        private static bool ShouldTrip(Encounter encounter, Combatant unit, Combatant foe)
+        {
+            return unit.UsesManeuvers
+                && unit.Actions.AttacksThisTurn >= 1
+                && !foe.IsProne
+                && encounter.ManeuverRefusal(ManeuverType.Trip, foe) == null;
         }
 
         private static bool StepAway(Encounter encounter, Combatant unit, Combatant foe)
@@ -68,22 +88,33 @@ namespace Tracefinder.Combat
                 .FirstOrDefault();
         }
 
-        // Wręcz ma pierwszeństwo, a łuk służy do atakowania z dystansu. Rzut bronią wręcz pomijamy,
-        // bo broń po rzucie nie znika i potwór rzucałby nią bez końca zamiast podejść.
+        // Wręcz ma pierwszeństwo. Rzut bronią wręcz jest opcją tylko wtedy, gdy cel jest poza zasięgiem
+        // wręcz, potwór ma amunicję i nie ma gotowego ataku dystansowego (łuk ma pierwszeństwo).
+        // Uproszczenie: po rzucie broń nie znika z opcji wręcz, bo potwór ma zapasową.
         private static StrikeOption BestStrike(Encounter encounter, Combatant unit, Combatant foe)
         {
+            bool hasRanged = HasReadyRangedStrike(encounter, unit, foe);
             StrikeOption best = null;
             int bestBonus = int.MinValue;
             foreach (StrikeOption strike in unit.Strikes)
             {
                 (string refusal, bool thrown, _) = encounter.StrikeReach(unit, foe, strike);
-                if (refusal != null || thrown)
+                if (refusal != null)
                     continue;
                 if (strike.Carried != null && strike.Weapon.Kind == WeaponKind.Ranged && !strike.Carried.CanFire)
                     continue;
 
+                if (thrown)
+                {
+                    // Gracze nie mają licznika amunicji, więc AI rzuca tylko potworami.
+                    if (unit is not MonsterCombatant monster || monster.ThrownAmmoLeft <= 0)
+                        continue;
+                    if (hasRanged)
+                        continue;
+                }
+
                 int priority = strike.Weapon.Kind == WeaponKind.Melee ? 100 : 0;
-                int bonus = unit.AttackBonus(strike, false) + priority;
+                int bonus = unit.AttackBonus(strike, thrown) + priority;
                 if (bonus > bestBonus)
                 {
                     bestBonus = bonus;
@@ -91,6 +122,23 @@ namespace Tracefinder.Combat
                 }
             }
             return best;
+        }
+
+        // Gotowy atak dystansowy (np. łuk) wygrywa z rzutem bronią wręcz.
+        private static bool HasReadyRangedStrike(Encounter encounter, Combatant unit, Combatant foe)
+        {
+            foreach (StrikeOption strike in unit.Strikes)
+            {
+                if (strike.Weapon.Kind != WeaponKind.Ranged)
+                    continue;
+                if (strike.Carried != null && !strike.Carried.CanFire)
+                    continue;
+
+                (string refusal, bool thrown, _) = encounter.StrikeReach(unit, foe, strike);
+                if (refusal == null && !thrown)
+                    return true;
+            }
+            return false;
         }
 
         // Liczy drogę od celu, a nie linię prostą, żeby nie utknąć po złej stronie ściany
