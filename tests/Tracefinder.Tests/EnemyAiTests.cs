@@ -19,6 +19,25 @@ namespace Tracefinder.Tests
             return new PlayerCombatant(core, ClassList.Fighter, pos);
         }
 
+        // Czarodziej nie ma Reactive Strike, więc wstanie obok niego nie prowokuje ataku.
+        private static PlayerCombatant NonReactiveHero(GridPos pos)
+        {
+            CharacterCore core = GameSession.ExampleCharacter();
+            core.Health.SetMaxHp(1000);
+            core.Health.SetToMaxHp();
+            return new PlayerCombatant(core, ClassList.Wizard, pos);
+        }
+
+        // Wysoki Reflex sprawia, że Trip elity zwykle kończy się porażką, a nie powaleniem celu.
+        private static PlayerCombatant HighReflexHero(GridPos pos)
+        {
+            CharacterCore core = GameSession.ExampleCharacter();
+            core.Dexterity = 20;
+            core.Health.SetMaxHp(1000);
+            core.Health.SetToMaxHp();
+            return new PlayerCombatant(core, ClassList.Fighter, pos);
+        }
+
         private static Encounter StartedOn(BattleGrid grid, Combatant current, params Combatant[] others)
         {
             List<Combatant> all = new() { current };
@@ -258,8 +277,9 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(10);
             MonsterCombatant kobold = new(Spearman, new GridPos(0, 0));
-            PlayerCombatant hero = Hero(new GridPos(6, 0));
-            Encounter e = StartedOn(new BattleGrid(7, 1), kobold, hero);
+            // Cel stoi obok, więc stary kod mógłby zaatakować z karą -2 za prone.
+            PlayerCombatant hero = NonReactiveHero(new GridPos(1, 0));
+            Encounter e = StartedOn(new BattleGrid(3, 1), kobold, hero);
             kobold.IsProne = true;
             kobold.Actions.UseMainAction(2);
 
@@ -268,6 +288,7 @@ namespace Tracefinder.Tests
             Assert.False(kobold.IsProne);
             Assert.Equal(0, kobold.Actions.AttacksThisTurn);
             Assert.Contains(e.Log, line => line.Contains("wstaje"));
+            Assert.DoesNotContain(e.Log, line => line.Contains($"{kobold.Name} atakuje"));
             Assert.NotSame(kobold, e.Current);
         }
 
@@ -371,6 +392,43 @@ namespace Tracefinder.Tests
             Assert.True(attack >= 0, "Elita powinna najpierw zaatakować.");
             Assert.True(trip > attack, "Trip ma przypadać po pierwszym ataku w turze.");
             Assert.True(orc.Actions.AttacksThisTurn >= 2);
+        }
+
+        [Fact]
+        public void EliteAttacksProneTargetNormally()
+        {
+            Dice.SetSeed(18);
+            Statblock block = MonsterFactory.Create(MonsterFactory.Orc, 1, elite: true);
+            MonsterCombatant orc = new(block, new GridPos(0, 0));
+            PlayerCombatant hero = Hero(new GridPos(1, 0));
+            hero.IsProne = true;
+            Encounter e = StartedOn(new BattleGrid(3, 1), orc, hero);
+
+            EnemyAi.PlayTurn(e);
+
+            Assert.DoesNotContain(e.Log, line => line.Contains("przewraca"));
+            Assert.Equal(3, orc.Actions.AttacksThisTurn);
+        }
+
+        [Fact]
+        public void EliteTripsOnlyOncePerTurnAfterFirstAttack()
+        {
+            // Reflex 10 daje DC 20, a Trip elity ma +4. Ziarno 1 daje rzut 14, czyli 18:
+            // zwykłą porażkę, więc cel nie leży i ork nie pada.
+            Dice.SetSeed(1);
+            Statblock block = MonsterFactory.Create(MonsterFactory.Orc, 1, elite: true);
+            MonsterCombatant orc = new(block, new GridPos(0, 0));
+            PlayerCombatant hero = HighReflexHero(new GridPos(1, 0));
+            Encounter e = StartedOn(new BattleGrid(3, 1), orc, hero);
+
+            EnemyAi.PlayTurn(e);
+
+            string trip = e.Log.Single(line => line.Contains("przewraca"));
+            Assert.Contains("porażka", trip);
+            Assert.DoesNotContain("krytyczna porażka", trip);
+            int tripIndex = e.Log.IndexOf(trip);
+            Assert.Contains(e.Log.Skip(tripIndex + 1), line => line.Contains("atakuje"));
+            Assert.Equal(3, orc.Actions.AttacksThisTurn);
         }
 
         [Fact]

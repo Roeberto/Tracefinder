@@ -47,8 +47,9 @@ namespace Tracefinder.Combat
 
         private static bool ShouldTrip(Encounter encounter, Combatant unit, Combatant foe)
         {
+            // Dokładnie po pierwszym ataku: druga próba z -10 często powalała samego potwora.
             return unit.UsesManeuvers
-                && unit.Actions.AttacksThisTurn >= 1
+                && unit.Actions.AttacksThisTurn == 1
                 && !foe.IsProne
                 && encounter.ManeuverRefusal(ManeuverType.Trip, foe) == null;
         }
