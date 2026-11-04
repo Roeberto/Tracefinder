@@ -513,6 +513,7 @@ namespace Tracefinder.Tests
             Assert.Equal(2, boss.Actions.MainActions);
             Assert.Contains(e.Log, line => line.Contains("popiołem"));
             Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
         }
 
         // Wąski korytarz wymusza ścieżkę przez (3,3); Osłona odrzuca tam gracza stojącego w (2,2).
@@ -538,6 +539,7 @@ namespace Tracefinder.Tests
             Assert.Equal(2, boss.Actions.MainActions);
             Assert.Contains(e.Log, line => line.Contains("popiołem"));
             Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
         }
 
         // Zatrzymanie wypada na polu sojusznika, więc boss cofa się do ostatniego wolnego pola.
@@ -564,6 +566,121 @@ namespace Tracefinder.Tests
             Assert.NotEqual(ally.Position, boss.Position);
             Assert.Equal(2, boss.Actions.MainActions);
             Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
+        }
+
+        // Dwóch sojuszników z rzędu na końcu ścieżki: cofanie o dwa pola do ostatniego wolnego.
+        [Fact]
+        public void StrideBacktracksTwoSquaresWhenAlliesFillPathEnd()
+        {
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                ".#..",
+                "....",
+                "....",
+                "....");
+            PlayerCombatant hero = Fighter(new GridPos(1, 1));
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Target first = new("Sojusznik 1", new GridPos(0, 1), reflex: 0, side: Side.Enemies);
+            Target second = new("Sojusznik 2", new GridPos(1, 2), reflex: 0, side: Side.Enemies);
+            Encounter e = Started(grid, boss, hero, first, second);
+
+            ActionResult result = e.Stride(new GridPos(3, 2));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(2, 2), hero.Position);
+            Assert.Equal(new GridPos(0, 0), boss.Position);
+            Assert.NotEqual(first.Position, boss.Position);
+            Assert.NotEqual(second.Position, boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
+        }
+
+        // Sojusznik na pierwszym polu, wróg zaraz za nim: nie ma gdzie stanąć poza polem startowym.
+        [Fact]
+        public void StrideStaysAtStartWhenOnlyFreeSquareIsStart()
+        {
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                "....",
+                "..~.");
+            PlayerCombatant hero = Fighter(new GridPos(1, 0));
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Target ally = new("Sojusznik", new GridPos(1, 1), reflex: 0, side: Side.Enemies);
+            Encounter e = Started(grid, boss, hero, ally);
+
+            ActionResult result = e.Stride(new GridPos(3, 0));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(2, 0), hero.Position);
+            Assert.Equal(new GridPos(0, 0), boss.Position);
+            Assert.NotEqual(ally.Position, boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
+        }
+
+        // Wróg odepchnięty na środkowe pole ścieżki bez sojuszników: stop dokładnie przed nim.
+        [Fact]
+        public void StrideStopsDirectlyBeforeEnemyPushedOntoMiddlePath()
+        {
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                ".#..",
+                "....",
+                "....",
+                "....");
+            PlayerCombatant hero = Fighter(new GridPos(1, 1));
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Encounter e = Started(grid, boss, hero);
+
+            ActionResult result = e.Stride(new GridPos(3, 2));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Equal(new GridPos(2, 2), hero.Position);
+            Assert.Equal(new GridPos(1, 2), boss.Position);
+            Assert.Equal(2, boss.Actions.MainActions);
+            Assert.Contains("zatrzymuje się, droga jest zajęta", result.Message);
+            AssertAshWardHit(e, 10);
+        }
+
+        [Fact]
+        public void StrideMessageShowsCostOnlyWhenMoveCompletes()
+        {
+            Dice.SetSeed(1);
+            MonsterCombatant boss = Boss(new GridPos(0, 0), ac: 10);
+            Target ally = new("Sojusznik", new GridPos(1, 0), reflex: 0, side: Side.Enemies);
+            Target farFoe = new("Cel", new GridPos(5, 0), reflex: 0);
+            Encounter full = Started(new BattleGrid(6, 1), boss, ally, farFoe);
+
+            ActionResult completed = full.Stride(new GridPos(2, 0));
+            Assert.True(completed.Success, completed.Message);
+            Assert.Contains("idzie 10 stóp", completed.Message);
+
+            Dice.SetSeed(1);
+            BattleGrid grid = BattleGrid.Parse(
+                ".#..",
+                "....",
+                "....",
+                "....");
+            PlayerCombatant hero = Fighter(new GridPos(1, 1));
+            MonsterCombatant stoppedBoss = Boss(new GridPos(0, 0), ac: 10);
+            Encounter stopped = Started(grid, stoppedBoss, hero);
+
+            ActionResult shortened = stopped.Stride(new GridPos(3, 2));
+            Assert.True(shortened.Success, shortened.Message);
+            Assert.DoesNotContain("stóp", shortened.Message);
+            Assert.DoesNotContain("20", shortened.Message);
+            Assert.DoesNotContain("idzie", shortened.Message);
+        }
+
+        private static void AssertAshWardHit(Encounter e, int ac)
+        {
+            string line = e.Log.Last(l => l.Contains("Reactive Strike!"));
+            Assert.Contains($"przeciw AC {ac + 2},", line);
+            Assert.Contains("sukces", line);
+            Assert.DoesNotContain("porażka", line);
         }
 
         [Fact]
