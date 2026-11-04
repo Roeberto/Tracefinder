@@ -31,6 +31,7 @@ namespace Tracefinder.UI
         private Label _message;
         private Mode _mode;
         private Combatant _shownUnit;
+        private Equipment.Weapon _shownDisarmed;
         private bool _enemyTurnRunning;
         private EncounterPlan _plan;
         private int _levelBeforeFight;
@@ -334,8 +335,11 @@ namespace Tracefinder.UI
                 }
                 for (int i = 0; i < player.Core.Inventory.Count; i++)
                 {
-                    if (player.Core.Inventory[i] != player.Core.EquippedWeapon)
-                        swap.AddItem(player.Core.Inventory[i].Name, i);
+                    CarriedWeapon weapon = player.Core.Inventory[i];
+                    if (weapon != player.Core.EquippedWeapon)
+                        swap.AddItem(weapon.Name, i);
+                    else if (player.DisarmedWeapon == weapon.Template)
+                        swap.AddItem($"{weapon.Name} (zmiana chwytu)", i);
                 }
                 foreach (Spell spell in SpellList.For(player.ClassStats))
                     spells.AddItem(spell.Name);
@@ -406,9 +410,10 @@ namespace Tracefinder.UI
                     else
                     {
                         ManeuverType type = _mode == Mode.Trip ? ManeuverType.Trip : _mode == Mode.Shove ? ManeuverType.Shove : ManeuverType.Disarm;
-                        Report(type == ManeuverType.Trip
+                        if (Report(type == ManeuverType.Trip
                             ? _encounter.Trip(maneuverTarget)
-                            : type == ManeuverType.Shove ? _encounter.Shove(maneuverTarget) : _encounter.Disarm(maneuverTarget));
+                            : type == ManeuverType.Shove ? _encounter.Shove(maneuverTarget) : _encounter.Disarm(maneuverTarget)))
+                            _mode = Mode.None;
                     }
                     break;
                 default:
@@ -455,9 +460,11 @@ namespace Tracefinder.UI
         {
             Combatant unit = _encounter.Current;
             // Zmiana liczby ataków oznacza wytrącenie broni, więc listy trzeba odświeżyć także w tej samej turze.
-            if (unit != _shownUnit || (unit != null && _strikeOption.ItemCount != unit.Strikes.Count))
+            bool disarmChanged = unit != null && _shownDisarmed != unit.DisarmedWeapon;
+            if (unit != _shownUnit || (unit != null && _strikeOption.ItemCount != unit.Strikes.Count) || disarmChanged)
             {
                 _shownUnit = unit;
+                _shownDisarmed = unit?.DisarmedWeapon;
                 RebuildStrikeOptions();
                 RebuildActionLists();
             }
@@ -481,6 +488,22 @@ namespace Tracefinder.UI
             bool prone = active && unit.IsProne;
             if (!playerTurn)
                 _mode = Mode.None;
+            // Tryb, którego przycisku nie da się teraz użyć, nie może zostać podświetlony.
+            // Powalenie blokuje tylko ruch; atak i manewry wciąż kosztują akcję i są dozwolone.
+            if (!canAct || (prone && _mode is Mode.Stride or Mode.Step))
+                _mode = Mode.None;
+            if (_mode == Mode.Strike)
+            {
+                bool swing = GetNode<CheckBox>("%ViciousSwingCheck").ButtonPressed;
+                if (strike == null || !unit.Actions.CanUseMainAction(swing ? 2 : 1))
+                    _mode = Mode.None;
+            }
+            if (_mode == Mode.Spell)
+            {
+                Spell spell = SelectedSpell();
+                if (spell == null || !unit.Actions.CanUseMainAction(spell.Actions) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
+                    _mode = Mode.None;
+            }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
             SetButton("%StrideButton", canAct && !prone, _mode == Mode.Stride);
             SetButton("%StepButton", canAct && !prone, _mode == Mode.Step);
@@ -586,7 +609,7 @@ namespace Tracefinder.UI
         {
             Button button = GetNode<Button>(path);
             button.Disabled = !enabled;
-            button.Modulate = pressedLook ? new Color(1.5f, 1.25f, 0.7f) : new Color(1, 1, 1);
+            button.Modulate = pressedLook && enabled ? new Color(1.5f, 1.25f, 0.7f) : new Color(1, 1, 1);
         }
 
         private string FinishedText()
