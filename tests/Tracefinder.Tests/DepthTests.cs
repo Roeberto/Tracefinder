@@ -155,7 +155,7 @@ namespace Tracefinder.Tests
             BattleGrid grid = BattleGrid.Parse(
                 ".....;....",
                 ".##..#....",
-                ".....;....",
+                "..o..;....",
                 "..#.......",
                 ".....;....");
             GridPos start = new(0, 0);
@@ -169,17 +169,53 @@ namespace Tracefinder.Tests
                 MovePath path = Movement.CheapestPath(grid, start, 30, target.Key, blocked, occupied);
 
                 Assert.NotNull(path);
-                Assert.Equal(target.Value, path.CostFeet);
                 Assert.Equal(start, path.Squares[0]);
                 Assert.Equal(target.Key, path.Squares[^1]);
-                for (int i = 1; i < path.Squares.Count; i++)
+                int cost = PathCost(grid, path.Squares);
+                Assert.Equal(target.Value, cost);
+                Assert.Equal(cost, path.CostFeet);
+
+                for (int i = 0; i < path.Squares.Count; i++)
                 {
+                    GridPos square = path.Squares[i];
+                    Assert.False(blocked(square));
+                    Assert.True(grid.IsPassable(square));
+                    if (i == 0)
+                        continue;
+
                     GridPos from = path.Squares[i - 1];
-                    GridPos to = path.Squares[i];
-                    Assert.Equal(1, Math.Max(Math.Abs(from.X - to.X), Math.Abs(from.Y - to.Y)));
-                    Assert.True(grid.IsPassable(to));
+                    Assert.Equal(1, Math.Max(Math.Abs(from.X - square.X), Math.Abs(from.Y - square.Y)));
+                    if (from.X == square.X || from.Y == square.Y)
+                        continue;
+
+                    Assert.False(IsSolid(grid, new GridPos(from.X, square.Y)));
+                    Assert.False(IsSolid(grid, new GridPos(square.X, from.Y)));
                 }
             }
+        }
+
+        // Koszt liczony wyłącznie z pól ścieżki, niezależnie od słowników Movement.
+        private static int PathCost(BattleGrid grid, IReadOnlyList<GridPos> squares)
+        {
+            int cost = 0;
+            bool oddDiagonal = false;
+            for (int i = 1; i < squares.Count; i++)
+            {
+                GridPos from = squares[i - 1];
+                GridPos to = squares[i];
+                bool diagonal = from.X != to.X && from.Y != to.Y;
+                cost += diagonal && oddDiagonal ? 2 * BattleGrid.FeetPerSquare : BattleGrid.FeetPerSquare;
+                if (grid[to] == TerrainType.Difficult)
+                    cost += BattleGrid.FeetPerSquare;
+                if (diagonal)
+                    oddDiagonal = !oddDiagonal;
+            }
+            return cost;
+        }
+
+        private static bool IsSolid(BattleGrid grid, GridPos pos)
+        {
+            return grid.InBounds(pos) && grid.BlocksSight(pos);
         }
 
         [Fact]
@@ -341,6 +377,47 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void DrinkPotionKeepsPotionWhenMoverFalls()
+        {
+            Dice.SetSeed(1);
+            CharacterCore core = Core(ClassList.Fighter);
+            Potion potion = ShopCatalog.Potions[1];
+            core.Potions[potion.Name] = 1;
+            PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
+            MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 100);
+            Encounter e = Fight(hero, guard);
+            hero.Health.TakeDamage(hero.Health.MaxHp - 1);
+
+            Assert.True(e.DrinkPotion(potion).Success);
+
+            Assert.True(hero.IsOut);
+            Assert.Equal(1, core.Potions[potion.Name]);
+            Assert.Contains(e.Log, l => l.Contains("pada, zanim wypije miksturę"));
+            Assert.DoesNotContain(e.Log, l => l.Contains("przerywa picie"));
+        }
+
+        [Fact]
+        public void NormalReactiveStrikeDoesNotInterruptManipulate()
+        {
+            Dice.SetSeed(1);
+            CharacterCore core = Core(ClassList.Fighter);
+            Potion potion = ShopCatalog.Potions[1];
+            core.Potions[potion.Name] = 1;
+            core.Health.TakeDamage(1);
+            PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
+            MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 10);
+            Encounter e = Fight(hero, guard);
+
+            Assert.True(e.DrinkPotion(potion).Success);
+
+            Assert.False(hero.IsOut);
+            Assert.Equal(0, core.Potions[potion.Name]);
+            Assert.Contains(e.Log, l => l.StartsWith("Reactive Strike!") && l.Contains("sukces") && !l.Contains("krytyczny"));
+            Assert.Contains(e.Log, l => l.Contains("pije") && l.Contains("odzyskuje"));
+            Assert.DoesNotContain(e.Log, l => l.Contains("przerywa"));
+        }
+
+        [Fact]
         public void BattleMedicineIsInterruptedWithoutUsingTheMarker()
         {
             Dice.SetSeed(10);
@@ -358,6 +435,25 @@ namespace Tracefinder.Tests
             Assert.Contains(e.Log, l => l.StartsWith("Reactive Strike!") && l.Contains("krytyczny sukces"));
             Assert.Contains(e.Log, l => l.Contains("przerywa opatrywanie"));
             Assert.DoesNotContain(e.Log, l => l.Contains("opatruje rany"));
+        }
+
+        [Fact]
+        public void BattleMedicineMarkerIsNotSetWhenMoverFalls()
+        {
+            Dice.SetSeed(1);
+            CharacterCore core = Core(ClassList.Fighter, wis: 18);
+            core.ExtraTrainedSkills.Add(SkillName.Medicine);
+            core.Feats.Add(FeatList.BattleMedicine);
+            PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
+            MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 100);
+            Encounter e = Fight(hero, guard);
+            hero.Health.TakeDamage(hero.Health.MaxHp - 1);
+
+            Assert.True(e.UseBattleMedicine().Success);
+
+            Assert.True(hero.IsOut);
+            Assert.False(hero.UsedBattleMedicine);
+            Assert.Contains(e.Log, l => l.Contains("pada, zanim opatrzy rany"));
         }
 
         [Fact]
@@ -382,12 +478,36 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
+        public void CastSpellSlotIsLostWhenMoverFalls()
+        {
+            Dice.SetSeed(1);
+            CharacterCore core = Core(ClassList.Wizard, intel: 18, con: 16, level: 3);
+            core.InitializeHealth(ClassList.Wizard);
+            PlayerCombatant wizard = new(core, ClassList.Wizard, new GridPos(0, 0));
+            MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 100);
+            MonsterCombatant target = Dummy(5, 0);
+            Encounter e = Fight(wizard, guard, target);
+            wizard.Health.TakeDamage(wizard.Health.MaxHp - 1);
+            int slotsBefore = core.FreeSlots(1);
+            int hpBefore = target.Health.CurrentHp;
+
+            Assert.True(e.CastSpell(SpellList.ForceBarrage, target, 1).Success);
+
+            Assert.True(wizard.IsOut);
+            Assert.Equal(slotsBefore - 1, core.FreeSlots(1));
+            Assert.Equal(hpBefore, target.Health.CurrentHp);
+            Assert.Contains(e.Log, l => l.Contains("pada, zanim dokończy zaklęcie"));
+        }
+
+        [Fact]
         public void CriticalReactiveStrikeDoesNotInterruptRangedAttack()
         {
             Dice.SetSeed(11);
             CharacterCore core = Core(ClassList.Fighter, dex: 16);
-            core.EquippedWeapon = new CarriedWeapon(WeaponList.Shortbow);
-            core.Inventory.Add(core.EquippedWeapon);
+            CarriedWeapon bow = new(WeaponList.Shortbow);
+            bow.Ammunition = 1;
+            core.EquippedWeapon = bow;
+            core.Inventory.Add(bow);
             PlayerCombatant archer = new(core, ClassList.Fighter, new GridPos(0, 0));
             MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 100);
             MonsterCombatant target = Dummy(5, 0);
@@ -395,8 +515,10 @@ namespace Tracefinder.Tests
 
             Assert.True(e.Strike(target, archer.Strikes[0]).Success);
 
+            Assert.False(archer.IsOut);
+            Assert.Equal(0, bow.Ammunition ?? -1);
             Assert.Contains(e.Log, l => l.StartsWith("Reactive Strike!") && l.Contains("krytyczny sukces"));
-            Assert.Contains(e.Log, l => l.Contains("atakuje"));
+            Assert.Contains(e.Log, l => l.StartsWith($"{archer.Name} atakuje") && l.Contains("Shortbow"));
             Assert.DoesNotContain(e.Log, l => l.Contains("przerywa"));
         }
 

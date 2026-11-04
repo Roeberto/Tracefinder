@@ -609,10 +609,11 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Nie ma takiej mikstury.");
 
             player.Actions.UseMainAction(1);
-            player.Core.Potions[potion.Name]--;
             ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
             if (reaction == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{player.Name} pada, zanim wypije miksturę.");
+
+            player.Core.Potions[potion.Name]--;
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} przerywa picie {potion.Name}; mikstura przepada.");
 
