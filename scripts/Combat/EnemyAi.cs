@@ -13,8 +13,14 @@ namespace Tracefinder.Combat
         public static bool TakeAction(Encounter encounter)
         {
             Combatant unit = encounter.Current;
-            if (unit == null || unit.IsOut || !unit.Actions.CanUseMainAction(1))
+            if (unit == null || unit.IsOut || !unit.Actions.CanDoAnything)
                 return false;
+
+            // Uspokojony albo oczarowany nie walczy, a przerażony tylko ucieka
+            if (unit.IsPacified)
+                return false;
+            if (unit.Has(Condition.Fleeing))
+                return Flee(encounter, unit);
 
             // Popielna Nova ma pierwszeństwo przed ruchem i atakiem, ale nie gdy boss leży.
             if (unit is MonsterCombatant monster
@@ -29,6 +35,15 @@ namespace Tracefinder.Combat
             if (foe == null)
                 return false;
 
+            // Zostały tylko akcje od Haste: ruch albo atak
+            if (!unit.Actions.CanUseMainAction(1))
+            {
+                StrikeOption extra = unit.Actions.CanStrike ? BestStrike(encounter, unit, foe) : null;
+                if (extra != null)
+                    return encounter.Strike(foe, extra).Success;
+                return !unit.IsProne && !unit.CannotMove && MoveToward(encounter, unit, foe);
+            }
+
             // Pochwycona jednostka walczy z tym, kogo sięga, a wyrywa się dopiero wtedy, gdy nie ma celu albo jest skrępowana.
             if (unit.IsHeld && (unit.IsRestrained || BestStrike(encounter, unit, foe) == null))
                 return encounter.Escape().Success;
@@ -36,6 +51,10 @@ namespace Tracefinder.Combat
             // Powalona jednostka najpierw wstaje. Przy jednej akcji wstaje zamiast atakować z karą.
             if (unit.IsProne && !unit.IsHeld)
                 return encounter.Stand().Success;
+
+            // Unieruchomiony zaklęciem wyrywa się, gdy nie ma kogo uderzyć
+            if (!unit.IsHeld && unit.CannotMove && BestStrike(encounter, unit, foe) == null)
+                return !unit.EscapeBlocked && unit.Effects.Any(e => e.Escapable) && encounter.Escape().Success;
 
             // Wytrącona broń wraca tylko wtedy, gdy nie ma już żadnej innej opcji ataku.
             if (unit.DisarmedWeaponDropped && unit.Strikes.Count == 0)
@@ -65,6 +84,21 @@ namespace Tracefinder.Combat
                 && unit.Actions.AttacksThisTurn == 1
                 && !foe.IsProne
                 && encounter.ManeuverRefusal(ManeuverType.Trip, foe) == null;
+        }
+
+        // Ucieczka: jak najdalej od wrogów, wszystkimi akcjami
+        private static bool Flee(Encounter encounter, Combatant unit)
+        {
+            if (unit.CannotMove)
+                return false;
+            if (unit.IsProne)
+                return unit.Actions.CanUseMainAction(1) && encounter.Stand().Success;
+            List<Combatant> foes = encounter.Combatants.Where(c => !c.IsOut && c.Side != unit.Side).ToList();
+            if (foes.Count == 0)
+                return false;
+            int Distance(GridPos pos) => foes.Min(f => BattleGrid.DistanceFeet(f.Position, pos));
+            GridPos best = encounter.StrideTargets().Keys.OrderByDescending(Distance).FirstOrDefault(unit.Position);
+            return Distance(best) > Distance(unit.Position) && encounter.Stride(best).Success;
         }
 
         private static bool StepAway(Encounter encounter, Combatant unit, Combatant foe)
@@ -97,8 +131,10 @@ namespace Tracefinder.Combat
         private static Combatant NearestFoe(Encounter encounter, Combatant unit)
         {
             return encounter.Combatants
-                .Where(c => c.Side != unit.Side && !c.IsOut)
-                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
+                .Where(c => encounter.CanAttack(unit, c))
+                // Śpiących i skamieniałych zostawia na koniec
+                .OrderBy(c => c.IsHelpless && BattleGrid.DistanceFeet(c.Position, unit.Position) > 5 ? 1 : 0)
+                .ThenBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
                 .FirstOrDefault();
         }
 

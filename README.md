@@ -4,6 +4,8 @@ Gra 2D top-down tworzona w Godot Engine 4.7 (.NET / C#).
 
 Turowe RPG na zasadach Pathfinder 2e. Tworzysz bohatera jednej z szesnastu klas, wędrujesz po świecie generowanym z ziarna, walczysz na siatce, kupujesz sprzęt w osadach, niszczysz trzy leża i pokonujesz Władcę Popiołów w Popielnej Twierdzy.
 
+Zaklęcia, sztuczki i zaklęcia skupienia pochodzą z Player Core i Player Core 2. Wybierasz je w kreatorze i na ekranie rozwoju, a okno wyboru mówi, które działają w walce.
+
 Chodzenie: strzałki lub WASD. Gra zapisuje się sama, a Kontynuuj w menu wczytuje ostatni stan.
 
 Wymagania

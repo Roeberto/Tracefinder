@@ -148,7 +148,7 @@ namespace Tracefinder.Tests
         // Rzucający zaklęcia mają mało HP, więc wchodzą do leża poziom później
         private int RequiredLevel(Site target)
         {
-            bool caster = SpellList.For(Campaign.HeroClass).Count > 0;
+            bool caster = Spellcasting.IsCaster(Campaign.HeroClass);
             return target.Level + 1 + (caster ? 1 : 0) + _extraLevels;
         }
 
@@ -262,7 +262,7 @@ namespace Tracefinder.Tests
 
                 if (TryCast(e, player))
                     continue;
-                if (SpellList.For(player.ClassStats).Count > 0 && Backstep(e, player))
+                if (Spellcasting.IsCaster(player.ClassStats) && Backstep(e, player))
                     continue;
                 if (!EnemyAi.TakeAction(e))
                     break;
@@ -284,7 +284,7 @@ namespace Tracefinder.Tests
 
         private static bool TryCast(Encounter e, PlayerCombatant player)
         {
-            IReadOnlyList<Spell> spells = SpellList.For(player.ClassStats);
+            List<Spell> spells = Spellcasting.Castable(player.Core, player.ClassStats);
             if (spells.Count == 0 || player.Actions.MainActions < 2)
                 return false;
 
@@ -292,7 +292,9 @@ namespace Tracefinder.Tests
             if (target == null)
                 return false;
 
-            foreach (Spell spell in spells.Where(s => s.Effect != SpellEffect.Heal).OrderByDescending(s => s.BaseRank))
+            foreach (Spell spell in spells
+                .Where(s => !s.Heals && s.IsHostile && Spellcasting.AverageDamage(s, Math.Max(s.DataRank, 1)) > 0 && s.Actions <= player.Actions.MainActions && Encounter.NeedsTarget(s, Math.Max(s.DataRank, 1), s.Actions))
+                .OrderByDescending(s => s.BaseRank).ThenByDescending(s => Spellcasting.AverageDamage(s, Math.Max(s.DataRank, 1))))
             {
                 if (spell.BurstFeet > 0 && BattleGrid.DistanceFeet(target.Position, player.Position) <= spell.BurstFeet)
                     continue;

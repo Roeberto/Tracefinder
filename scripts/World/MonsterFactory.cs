@@ -60,6 +60,26 @@ namespace Tracefinder.World
             }
         }
 
+        // Przywołane istoty: wartości z tabel GM Core dla poziomu, a wygląd i broń według rodzaju. To nie są statblocki z Monster Core.
+        public static Statblock Summoned(string kind, int level)
+        {
+            (MonsterFamily family, string name) = kind switch
+            {
+                "animal" => (Wolf, "Przywołany wilk"),
+                "undead" => (Ghoul, "Przywołany ghul"),
+                "plant" => (Spider, "Przywołane pnącze"),
+                "fey" => (Poacher, "Przywołana wróżka"),
+                "giant" => (Ogre, "Przywołany olbrzym"),
+                "fiend" => (Orc, "Przywołany czart"),
+                "construct" => (Ogre, "Przywołany konstrukt"),
+                "elemental" => (Spider, "Przywołany żywiołak"),
+                "dragon" => (Wolf, "Przywołany smok"),
+                "aberration" => (Spider, "Przywołana aberracja"),
+                _ => (Bandit, "Przywołany sługa")
+            };
+            return Create(family with { ThrownAmmo = 0, Undead = kind == "undead" }, level, name: name);
+        }
+
         public static Statblock Create(
             MonsterFamily family, int level, bool elite = false, string name = null, string token = null,
             Statblock.AreaAbility area = null, bool ashWard = false, int enragedAttackBonus = 0)

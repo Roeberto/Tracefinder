@@ -22,6 +22,7 @@ namespace Tracefinder.Items
             public int HandsToAttack => Handedness == WeaponHandedness.OneHanded ? 1 : 2;
             public List<WeaponTrait> TraitList = new();
             public int? RangeIncrement; // null = broń wręcz bez cechy Thrown (nie używa mechaniki range increment)
+            public int? ReachFeet; // formy bojowe sięgają dalej niż cecha Reach
             public int ActionsToReload; // ile akcji zajmuje przeładowanie
             public List<WeaponDamageType> PossibleDamageTypes()
             {

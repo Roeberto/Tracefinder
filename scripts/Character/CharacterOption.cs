@@ -158,6 +158,12 @@ namespace Tracefinder.Character
             return JsonSerializer.Deserialize<List<T>>(stream);
         }
 
+        public static T LoadOne<T>(string name)
+        {
+            using Stream stream = Open(name);
+            return JsonSerializer.Deserialize<T>(stream);
+        }
+
         public static void Register(CharacterOption option)
         {
             ById[option.Id] = option;

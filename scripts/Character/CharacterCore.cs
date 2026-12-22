@@ -50,6 +50,9 @@ namespace Tracefinder.Character
         public List<string> ExtraLanguages = new();
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }
+        public Dictionary<int, int> CurriculumSlotsUsed = new(); // dodatkowe sloty maga na zaklęcia z programu szkoły
+        public Dictionary<int, List<string>> KnownSpells = new(); // wybrane zaklęcia według rangi miejsca, 0 to sztuczki
+        public int FocusSpent { get; set; }
 
         public int SpeedFeet
         {
@@ -173,6 +176,9 @@ namespace Tracefinder.Character
             return ProficiencyMath.AbilityModifier(GetScore(ability));
         }
 
+        // Doomed obniża próg śmierci tylko na czas walki
+        public void RestoreDyingLimit() => Health.DyingLimit = DyingLimit;
+
         private int DyingLimit => HealthTracker.MaxDying + Build(OwnClass).Flat("dyingMax");
 
         public int ComputeMaxHp(ClassStats classStats)
@@ -224,7 +230,11 @@ namespace Tracefinder.Character
 
         public int ComputeSpellAttack(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Spellcasting) + AbilityModifier(SelectedKeyAbility);
+            // Zaklęcia skupienia klas bez slotów rosną z ich własną biegłością, którą dobrze oddaje Class DC
+            ProficiencyRank rank = StatRank(classStats, ProficiencyStat.Spellcasting);
+            if (!Spellcasting.IsCaster(classStats) && StatRank(classStats, ProficiencyStat.ClassDc) is ProficiencyRank own && own > rank)
+                rank = own;
+            return ProficiencyMath.Bonus(rank, Level) + AbilityModifier(Spellcasting.Ability(this, classStats));
         }
 
         public int ComputeSpellDc(ClassStats classStats)
@@ -245,7 +255,20 @@ namespace Tracefinder.Character
 
         public int FreeSlots(int rank)
         {
-            return Math.Max(SpellSlots.SlotsAt(Level, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+        }
+
+        // Jeden dodatkowy slot na rangę na zaklęcia z programu szkoły maga
+        public int FreeCurriculumSlots(ClassStats classStats, int rank)
+        {
+            if (rank < 1 || rank >= SpellSlots.MaxRank || rank > SpellSlots.HighestRank(Level) || !Spellcasting.HasCurriculum(this, classStats))
+                return 0;
+            return Math.Max(1 - CurriculumSlotsUsed.GetValueOrDefault(rank), 0);
+        }
+
+        public int FreeFocusPoints(ClassStats classStats)
+        {
+            return Math.Max(Spellcasting.FocusPoints(this, classStats) - FocusSpent, 0);
         }
 
         public int FreeFontSlots(ClassStats classStats)
@@ -258,8 +281,7 @@ namespace Tracefinder.Character
         // Divine Font leczy albo rani, zależnie od wyboru
         public bool IsFontSpell(Spell spell)
         {
-            string chosen = Build(OwnClass).HasRoll("divine-font:harm") ? SpellList.Harm.Name : SpellList.Heal.Name;
-            return spell.Name == chosen;
+            return spell == (Build(OwnClass).HasRoll("divine-font:harm") ? SpellList.Harm : SpellList.Heal);
         }
 
         // Najwyższa wolna ranga dla zaklęcia. Zero oznacza, że nie ma czym rzucić.
@@ -278,11 +300,18 @@ namespace Tracefinder.Character
                 ranks.Add(SpellSlots.CantripRank(Level));
                 return ranks;
             }
+            if (spell.IsFocus)
+            {
+                if (FreeFocusPoints(classStats) > 0)
+                    ranks.Add(SpellSlots.CantripRank(Level));
+                return ranks;
+            }
+            bool curriculum = Spellcasting.IsCurriculum(this, classStats, spell);
             int highest = SpellSlots.HighestRank(Level);
             for (int rank = highest; rank >= spell.BaseRank; rank--)
             {
                 bool font = rank == highest && IsFontSpell(spell) && FreeFontSlots(classStats) > 0;
-                if (font || FreeSlots(rank) > 0)
+                if (font || FreeSlots(rank) > 0 || (curriculum && FreeCurriculumSlots(classStats, rank) > 0))
                     ranks.Add(rank);
             }
             return ranks;
@@ -292,9 +321,19 @@ namespace Tracefinder.Character
         {
             if (spell.IsCantrip)
                 return;
+            if (spell.IsFocus)
+            {
+                FocusSpent++;
+                return;
+            }
             if (rank == SpellSlots.HighestRank(Level) && IsFontSpell(spell) && FreeFontSlots(classStats) > 0)
             {
                 FontSlotsUsed++;
+                return;
+            }
+            if (Spellcasting.IsCurriculum(this, classStats, spell) && FreeCurriculumSlots(classStats, rank) > 0)
+            {
+                CurriculumSlotsUsed[rank] = CurriculumSlotsUsed.GetValueOrDefault(rank) + 1;
                 return;
             }
             SpellSlotsUsed[rank] = SpellSlotsUsed.GetValueOrDefault(rank) + 1;
@@ -305,7 +344,9 @@ namespace Tracefinder.Character
         {
             Health.FullRest();
             SpellSlotsUsed.Clear();
+            CurriculumSlotsUsed.Clear();
             FontSlotsUsed = 0;
+            FocusSpent = 0;
         }
 
         private int Bonus(ClassStats classStats, ProficiencyStat stat)

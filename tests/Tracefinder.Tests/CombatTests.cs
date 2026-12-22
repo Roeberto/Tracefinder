@@ -591,7 +591,7 @@ namespace Tracefinder.Tests
 
             Assert.True(e.CastSpell(SpellList.TelekineticProjectile, target).Success);
 
-            Assert.Contains(e.Log, line => line.Contains("Telekinetic Projectile") && line.Contains("Cel ma zasłonę (+2)."));
+            Assert.Contains(e.Log, line => line.Contains("Telekinetic Projectile") && line.Contains("(zasłona +2)"));
         }
 
         [Fact]

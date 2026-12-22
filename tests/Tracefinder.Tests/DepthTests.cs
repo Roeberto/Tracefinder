@@ -940,16 +940,25 @@ namespace Tracefinder.Tests
         public void ForceBarrageGainsShardEveryTwoRanksAndCantripEveryRank()
         {
             Dice.SetSeed(30);
+            CharacterCore core = Core(ClassList.Wizard, intel: 18, level: 5);
+            core.InitializeHealth(ClassList.Wizard);
+            PlayerCombatant wizard = new(core, ClassList.Wizard, new GridPos(0, 0));
+            MonsterCombatant target = Dummy(5, 0);
+            target.Health.SetMaxHp(100000);
+            target.Health.SetToMaxHp();
+            Encounter e = Fight(wizard, target);
             for (int i = 0; i < 40; i++)
             {
-                int rankOne = SpellSlots.RollEffect(SpellList.ForceBarrage, 1);
-                int rankTwo = SpellSlots.RollEffect(SpellList.ForceBarrage, 2);
-                int rankThree = SpellSlots.RollEffect(SpellList.ForceBarrage, 3);
-                Assert.InRange(rankOne, 4, 10);
-                Assert.InRange(rankTwo, 4, 10);
-                Assert.InRange(rankThree, 8, 20);
-                Assert.InRange(SpellSlots.RollEffect(SpellList.ElectricArc, 3), 4, 16);
+                foreach ((int rank, int shards) in new[] { (1, 2), (2, 2), (3, 4) })
+                {
+                    core.Rest();
+                    wizard.Actions.ResetTurn();
+                    int before = target.Health.CurrentHp;
+                    Assert.True(e.CastSpell(SpellList.ForceBarrage, target, rank).Success);
+                    Assert.InRange(before - target.Health.CurrentHp, 2 * shards, 5 * shards);
+                }
             }
+            Assert.Equal(4 * 2.5, Spellcasting.AverageDamage(SpellList.ElectricArc, 3));
         }
 
         [Fact]

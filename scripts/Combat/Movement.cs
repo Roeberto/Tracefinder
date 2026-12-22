@@ -6,6 +6,9 @@ namespace Tracefinder.Combat
     // Najtańsza ścieżka do pola: Squares zawiera pole startowe i docelowe, CostFeet jest sumą kosztów.
     public sealed record MovePath(IReadOnlyList<GridPos> Squares, int CostFeet);
 
+    // Strefy zaklęć i lot zmieniają koszt pól, a woda jest przejezdna tylko w powietrzu
+    public sealed record MoveTerrain(Func<GridPos, bool> IsDifficult, bool OverWater);
+
     public static class Movement
     {
         private static readonly (int X, int Y)[] Directions =
@@ -26,10 +29,11 @@ namespace Tracefinder.Combat
             GridPos start,
             int budgetFeet,
             Func<GridPos, bool> isBlocked,
-            Func<GridPos, bool> isOccupied)
+            Func<GridPos, bool> isOccupied,
+            MoveTerrain terrain = null)
         {
             Dictionary<GridPos, int> result = new();
-            Search(grid, start, budgetFeet, isBlocked, isOccupied, result, false);
+            Search(grid, start, budgetFeet, isBlocked, isOccupied, result, false, terrain);
             return result;
         }
 
@@ -40,12 +44,13 @@ namespace Tracefinder.Combat
             int budgetFeet,
             GridPos destination,
             Func<GridPos, bool> isBlocked,
-            Func<GridPos, bool> isOccupied)
+            Func<GridPos, bool> isOccupied,
+            MoveTerrain terrain = null)
         {
             if (destination == start || isOccupied(destination))
                 return null;
 
-            SearchResult search = Search(grid, start, budgetFeet, isBlocked, isOccupied, null, true);
+            SearchResult search = Search(grid, start, budgetFeet, isBlocked, isOccupied, null, true, terrain);
             (GridPos Pos, bool OddDiagonal)? best = null;
             int bestCost = int.MaxValue;
             foreach (bool oddDiagonal in new[] { false, true })
@@ -80,8 +85,10 @@ namespace Tracefinder.Combat
             Func<GridPos, bool> isBlocked,
             Func<GridPos, bool> isOccupied,
             Dictionary<GridPos, int> result,
-            bool trackPath)
+            bool trackPath,
+            MoveTerrain terrain)
         {
+            terrain ??= new MoveTerrain(pos => grid[pos] == TerrainType.Difficult, false);
             SearchResult search = new();
             search.Cost[(start, false)] = 0;
             PriorityQueue<(GridPos Pos, bool OddDiagonal, int Cost), int> queue = new();
@@ -99,12 +106,12 @@ namespace Tracefinder.Combat
                 foreach ((int dx, int dy) in Directions)
                 {
                     GridPos next = new(pos.X + dx, pos.Y + dy);
-                    if (!CanEnter(grid, pos, next) || isBlocked(next))
+                    if (!CanEnter(grid, pos, next, terrain.OverWater) || isBlocked(next))
                         continue;
 
                     bool diagonal = dx != 0 && dy != 0;
                     int stepCost = diagonal && oddDiagonal ? 10 : BattleGrid.FeetPerSquare;
-                    if (grid[next] == TerrainType.Difficult)
+                    if (terrain.IsDifficult(next))
                         stepCost += BattleGrid.FeetPerSquare;
 
                     int nextCost = cost + stepCost;
@@ -125,22 +132,23 @@ namespace Tracefinder.Combat
         }
 
         // Step to jedno pole, nie wolno nim wejść na trudny teren
-        public static List<GridPos> StepTargets(BattleGrid grid, GridPos start, Func<GridPos, bool> isOccupied)
+        public static List<GridPos> StepTargets(BattleGrid grid, GridPos start, Func<GridPos, bool> isOccupied, MoveTerrain terrain = null)
         {
+            terrain ??= new MoveTerrain(pos => grid[pos] == TerrainType.Difficult, false);
             List<GridPos> targets = new();
             foreach ((int dx, int dy) in Directions)
             {
                 GridPos next = new(start.X + dx, start.Y + dy);
-                if (CanEnter(grid, start, next) && grid[next] != TerrainType.Difficult && !isOccupied(next))
+                if (CanEnter(grid, start, next, terrain.OverWater) && !terrain.IsDifficult(next) && !isOccupied(next))
                     targets.Add(next);
             }
             return targets;
         }
 
         // Nie da się ściąć rogu ściany ani filara po przekątnej
-        private static bool CanEnter(BattleGrid grid, GridPos from, GridPos to)
+        private static bool CanEnter(BattleGrid grid, GridPos from, GridPos to, bool overWater)
         {
-            if (!grid.IsPassable(to))
+            if (!grid.IsPassable(to) && !(overWater && grid.InBounds(to) && grid[to] == TerrainType.Water))
                 return false;
             if (from.X == to.X || from.Y == to.Y)
                 return true;

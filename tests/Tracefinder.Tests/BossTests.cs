@@ -103,13 +103,13 @@ namespace Tracefinder.Tests
 
             public override HealthTracker Health => _health;
             public override int Level => 1;
-            public override int SpeedFeet => 25;
-            public override int ArmorClass => 10;
-            public override int Perception => -50;
+            public override int BaseSpeedFeet => 25;
+            public override int BaseArmorClass => 10;
+            public override int BasePerception => -50;
             public override IReadOnlyList<StrikeOption> Strikes => Array.Empty<StrikeOption>();
-            public override int AttackBonus(StrikeOption strike, bool thrown) => 0;
-            public override int DamageBonus(StrikeOption strike, bool thrown) => 0;
-            public override int SaveBonus(SaveType save) => save == SaveType.Reflex ? _reflex : 0;
+            public override int BaseAttackBonus(StrikeOption strike, bool thrown) => 0;
+            public override int BaseDamageBonus(StrikeOption strike, bool thrown) => 0;
+            public override int BaseSaveBonus(SaveType save) => save == SaveType.Reflex ? _reflex : 0;
         }
 
         [Fact]

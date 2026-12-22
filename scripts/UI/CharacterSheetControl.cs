@@ -192,7 +192,7 @@ namespace Tracefinder.UI
 
         private void FillSpells(VBoxContainer list)
         {
-            IReadOnlyList<Spell> spells = SpellList.For(_class);
+            List<Spell> spells = Spellcasting.FocusSpells(_character, _class).Concat(Spellcasting.Known(_character, _class)).Distinct().ToList();
             if (spells.Count == 0)
                 return;
 
@@ -201,13 +201,17 @@ namespace Tracefinder.UI
             List<string> slots = new();
             for (int rank = 1; rank <= SpellSlots.HighestRank(_character.Level); rank++)
                 slots.Add($"ranga {rank}: {_character.FreeSlots(rank)}");
+            int focus = Spellcasting.FocusPoints(_character, _class);
+            if (focus > 0)
+                slots.Add($"skupienie: {_character.FreeFocusPoints(_class)} z {focus}");
             if (_class.Name == ClassList.Cleric.Name)
                 slots.Add($"Divine Font: {_character.FreeFontSlots(_class)}");
             list.AddChild(new Label { Text = "Wolne sloty: " + string.Join(", ", slots) });
             foreach (Spell spell in spells)
             {
-                string rank = spell.IsCantrip ? "sztuczka" : $"ranga {spell.BaseRank}";
-                list.AddChild(new Label { Text = $"{spell.Name} ({rank}, {spell.Actions} akcje, {spell.RangeFeet} stóp): {spell.Summary}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                Button button = new() { Text = $"{spell.Name} ({SpellText.Rank(spell)}, {SpellText.Actions(spell)}){(spell.WorksInCombat ? "" : ", bez działania")}", Alignment = HorizontalAlignment.Left, ClipText = true };
+                button.Pressed += () => _picker.Open(spell.Name, new[] { SpellText.EntryFor(spell) }, _ => { });
+                list.AddChild(button);
             }
         }
 

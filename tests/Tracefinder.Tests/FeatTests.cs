@@ -206,7 +206,7 @@ namespace Tracefinder.Tests
                 cleric.Health.SetMaxHp(100);
                 cleric.Health.Restore(1, 0, 0, 0);
                 e.CastSpell(SpellList.Heal, cleric);
-                healed.Add(cleric.Health.CurrentHp - 1 - SpellList.Heal.Flat);
+                healed.Add(cleric.Health.CurrentHp - 1 - 8);
             }
             Assert.Equal(Enumerable.Range(1, 10), healed.OrderBy(h => h));
         }
@@ -231,9 +231,9 @@ namespace Tracefinder.Tests
         public void NewSpellsFollowRankAndVoidSparesUndead()
         {
             CharacterCore wizard = Companions.Create("Mirosława", 1);
-            Assert.Empty(wizard.CastingRanks(SpellList.SuddenBolt, ClassList.Wizard));
+            Assert.Empty(wizard.CastingRanks(SpellList.Named("Acid Grip"), ClassList.Wizard));
             wizard.Level = 3;
-            Assert.Equal(2, wizard.CastingRank(SpellList.SuddenBolt, ClassList.Wizard));
+            Assert.Equal(2, wizard.CastingRank(SpellList.Named("Acid Grip"), ClassList.Wizard));
 
             PlayerCombatant cleric = Unit("Dobrawa", 1, new GridPos(1, 1));
             MonsterCombatant ghoul = new(MonsterFactory.Create(MonsterFactory.Ghoul, 1), new GridPos(3, 1));

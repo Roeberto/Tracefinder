@@ -48,6 +48,8 @@ namespace Tracefinder.UI
         public event Action<GridPos> CellClicked;
         public Location Location { get; set; }
         public HashSet<GridPos> Highlighted { get; } = new();
+        // Pola, które obejmie zaklęcie rzucone tam, gdzie wskazuje mysz
+        public Func<GridPos, IEnumerable<GridPos>> PreviewAt { get; set; }
 
         public Encounter Encounter
         {
@@ -83,9 +85,10 @@ namespace Tracefinder.UI
 
         // ---------- animacje ----------
 
-        private void TrackUnits()
+        // Wołane też po przywołaniu istoty w trakcie walki
+        public void TrackUnits()
         {
-            foreach (Combatant unit in _encounter.Combatants)
+            foreach (Combatant unit in _encounter.Combatants.Where(c => !_shown.ContainsKey(c)))
             {
                 Queue<GridPos> path = new();
                 _shown[unit] = new Vector2(unit.Position.X, unit.Position.Y);
@@ -145,6 +148,23 @@ namespace Tracefinder.UI
                 path.Dequeue();
             }
             return true;
+        }
+
+        // Kolor strefy według obrażeń albo rodzaju: przyjazne aury na zielono
+        private static Color ZoneColor(ActiveZone zone)
+        {
+            string type = (zone.Zone?.Damage ?? zone.Spell.Damage).FirstOrDefault()?.Type;
+            Color color = type switch
+            {
+                "fire" => new Color(1f, 0.4f, 0.1f),
+                "cold" => new Color(0.5f, 0.8f, 1f),
+                "acid" or "poison" => new Color(0.5f, 0.8f, 0.2f),
+                "electricity" => new Color(0.6f, 0.6f, 1f),
+                "void" => new Color(0.4f, 0.1f, 0.5f),
+                _ when !zone.Spell.IsHostile => new Color(0.4f, 0.9f, 0.5f),
+                _ => new Color(0.7f, 0.5f, 0.8f)
+            };
+            return new Color(color, zone.AuraFeet > 0 ? 0.12f : 0.25f);
         }
 
         private void DrawFloaters(float cell, Vector2 origin)
@@ -432,11 +452,24 @@ namespace Tracefinder.UI
 
             DrawWalls(cell, origin);
 
+            foreach (ActiveZone zone in _encounter.Zones)
+            {
+                Color color = ZoneColor(zone);
+                foreach (GridPos pos in _encounter.Grid.AllCells().Where(p => zone.Covers(p) && !_encounter.Grid.IsSolid(p)))
+                    DrawRect(new Rect2(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell)), color);
+            }
+
             foreach (GridPos pos in Highlighted)
             {
                 Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
                 DrawRect(rect, Highlight);
                 DrawRect(rect, HighlightEdge, false, 1);
+            }
+
+            if (_hover is GridPos target && PreviewAt != null)
+            {
+                foreach (GridPos pos in PreviewAt(target))
+                    DrawRect(new Rect2(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell)), new Color(0.95f, 0.35f, 0.2f, 0.35f));
             }
 
             foreach (Combatant unit in _encounter.Combatants.OrderBy(c => c.IsOut ? 0 : 1))

@@ -53,6 +53,7 @@ namespace Tracefinder.UI
                 AddRow(list, "Choice_" + choice.Owner.Slug + "_" + choice.Definition.Flag, choice.Owner.Name + ChoiceSuffix(choice, choices), value, change);
             }
 
+            FillSpells(list, core, cls);
             AddHeader(list, "Featy");
             foreach ((FeatCategory category, string title) in Categories)
             {
@@ -67,6 +68,48 @@ namespace Tracefinder.UI
                 AddFeat(list, core, cls, feat, build);
             foreach (Feat feat in build.Options.OfType<Feat>().Where(f => !core.Feats.Contains(f)).Distinct())
                 AddOption(list, feat, " (nadany)", build);
+        }
+
+        // Miejsca na zaklęcia każdej rangi. Puste uzupełnia gra, a wybór można zmienić w każdej chwili.
+        private void FillSpells(VBoxContainer list, CharacterCore core, ClassStats cls)
+        {
+            List<Spell> granted = Spellcasting.Granted(core, cls).Concat(Spellcasting.FocusSpells(core, cls)).Distinct().ToList();
+            if (granted.Count == 0 && !Spellcasting.IsCaster(cls))
+                return;
+            AddHeader(list, "Zaklęcia");
+            foreach (Spell spell in granted)
+                AddRow(list, "Granted_" + spell.Id.Replace(":", "_"), $"{SpellText.Rank(spell)} (nadane)", spell.Name + (spell.WorksInCombat ? "" : ", bez działania"), () => _picker.Open(spell.Name, new[] { SpellText.EntryFor(spell) }, _ => { }));
+            List<Spell> known = Spellcasting.Known(core, cls);
+            for (int rank = 0; rank <= SpellSlots.HighestRank(core.Level); rank++)
+            {
+                List<Spell> chosen = Spellcasting.Chosen(core, cls, rank);
+                List<Spell> all = chosen.Concat(Spellcasting.AutoPick(core, cls, rank, known.Where(s => granted.Contains(s) || chosen.Contains(s)).ToList())).ToList();
+                for (int i = 0; i < Spellcasting.ChoiceCount(core, cls, rank); i++)
+                {
+                    int slot = i;
+                    int capturedRank = rank;
+                    string value = i < all.Count ? all[i].Name + (i < chosen.Count ? "" : " (domyślnie)") : "wybierz";
+                    AddRow(list, $"Spell_{rank}_{i}", rank == 0 ? "sztuczka" : $"ranga {rank}", value, () => PickSpell(core, cls, capturedRank, slot, all, granted));
+                }
+            }
+        }
+
+        private void PickSpell(CharacterCore core, ClassStats cls, int rank, int slot, List<Spell> current, List<Spell> granted)
+        {
+            IEnumerable<PickEntry> entries = Spellcasting.Options(core, cls, rank)
+                .Where(s => !granted.Contains(s) && (!current.Contains(s) || slot < current.Count && current[slot] == s))
+                .OrderByDescending(s => s.WorksInCombat).ThenByDescending(s => s.DataRank).ThenBy(s => s.Name, StringComparer.Ordinal)
+                .Select(SpellText.EntryFor);
+            _picker.Open(rank == 0 ? "Sztuczka" : $"Zaklęcie na miejsce rangi {rank}", entries, id =>
+            {
+                List<string> ids = current.Select(s => s.Id).ToList();
+                if (slot < ids.Count)
+                    ids[slot] = id;
+                else
+                    ids.Add(id);
+                core.KnownSpells[rank] = ids;
+                _onChanged();
+            });
         }
 
         private static string ChoiceSuffix(BuildChoice choice, List<BuildChoice> all)

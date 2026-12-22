@@ -10,11 +10,43 @@ namespace Tracefinder.Gameplay
         public int MainActions { get; private set; } = MaxMainAction;
         public int Reaction { get; private set; } = MaxReaction;
         public int AttacksThisTurn { get; private set; }
+        // Akcje z ograniczeniem: Haste daje Strike albo Stride, a niektóre zaklęcia skupienia sam ruch albo sam atak
+        public int HasteActions { get; private set; }
+        public int FreeMoves { get; private set; }
+        public int FreeStrikes { get; private set; }
 
         public bool CanUseMainAction(int actionCost)
         {
             return MainActions >= actionCost;
         }
+
+        public bool CanMove => MainActions > 0 || HasteActions > 0 || FreeMoves > 0;
+        public bool CanStrike => MainActions > 0 || HasteActions > 0 || FreeStrikes > 0;
+        public bool CanDoAnything => MainActions > 0 || HasteActions > 0 || FreeMoves > 0 || FreeStrikes > 0;
+
+        public void UseMove()
+        {
+            if (FreeMoves > 0)
+                FreeMoves--;
+            else if (HasteActions > 0)
+                HasteActions--;
+            else
+                UseMainAction(1);
+        }
+
+        public void UseStrike()
+        {
+            if (FreeStrikes > 0)
+                FreeStrikes--;
+            else if (HasteActions > 0)
+                HasteActions--;
+            else
+                UseMainAction(1);
+        }
+
+        public void GrantFreeMoves(int count) => FreeMoves += count;
+        public void GrantFreeStrike() => FreeStrikes++;
+        public void GrantHaste() => HasteActions = 1;
 
         public void RegisterAttack()
         {
@@ -46,7 +78,9 @@ namespace Tracefinder.Gameplay
             MainActions = MaxMainAction;
             Reaction = MaxReaction;
             AttacksThisTurn = 0;
+            HasteActions = 0;
+            FreeMoves = 0;
+            FreeStrikes = 0;
         }
-
     }
 }

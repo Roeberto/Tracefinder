@@ -47,7 +47,10 @@ namespace Tracefinder.Character
         Dictionary<string, string> Choices = null,
         Dictionary<string, int> SkillFeatsInGeneralSlots = null,
         AttributePlan AttributePlan = null,
-        List<string> ExtraLanguages = null);
+        List<string> ExtraLanguages = null,
+        Dictionary<int, int> CurriculumSlotsUsed = null,
+        Dictionary<int, List<string>> KnownSpells = null,
+        int FocusSpent = 0);
 
     public record WeaponSave(string Name, int PotencyRune, int StrikingRune);
 
@@ -157,7 +160,10 @@ namespace Tracefinder.Character
                 new Dictionary<string, string>(c.Choices),
                 new Dictionary<string, int>(c.SkillFeatsInGeneralSlots),
                 c.AttributePlan?.Copy(),
-                c.ExtraLanguages.ToList());
+                c.ExtraLanguages.ToList(),
+                new Dictionary<int, int>(c.CurriculumSlotsUsed),
+                c.KnownSpells.ToDictionary(p => p.Key, p => p.Value.ToList()),
+                c.FocusSpent);
         }
 
         public static CharacterCore FromSave(CharacterSave s)
@@ -181,6 +187,7 @@ namespace Tracefinder.Character
                 ShieldHp = s.ShieldHp,
                 Silver = s.Silver,
                 FontSlotsUsed = s.FontSlotsUsed,
+                FocusSpent = s.FocusSpent,
                 Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == s.HeritageName),
                 AttributePlan = s.AttributePlan?.Copy(),
                 Background = BackgroundList.All.FirstOrDefault(b => b.Name == s.BackgroundName),
@@ -196,6 +203,10 @@ namespace Tracefinder.Character
                 core.Potions[potion.Key] = potion.Value;
             foreach (KeyValuePair<int, int> slot in s.SpellSlotsUsed ?? new Dictionary<int, int>())
                 core.SpellSlotsUsed[slot.Key] = slot.Value;
+            foreach (KeyValuePair<int, int> slot in s.CurriculumSlotsUsed ?? new Dictionary<int, int>())
+                core.CurriculumSlotsUsed[slot.Key] = slot.Value;
+            foreach (KeyValuePair<int, List<string>> known in s.KnownSpells ?? new Dictionary<int, List<string>>())
+                core.KnownSpells[known.Key] = known.Value.ToList();
             core.ExtraTrainedSkills.AddRange(s.ExtraTrainedSkills ?? new List<SkillName>());
             core.AttributeBoosts.AddRange(s.AttributeBoosts ?? new List<AbilityScore>());
             foreach (KeyValuePair<SkillName, ProficiencyRank> increase in s.SkillIncreases ?? new Dictionary<SkillName, ProficiencyRank>())

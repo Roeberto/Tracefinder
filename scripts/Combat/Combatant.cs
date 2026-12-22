@@ -14,7 +14,11 @@ namespace Tracefinder.Combat
     }
 
     // Monster jest ustawiony tylko dla potworów, Carried tylko dla postaci gracza
-    public record StrikeOption(string Name, Equipment.Weapon Weapon, CarriedWeapon Carried, MonsterStrike Monster);
+    public record StrikeOption(string Name, Equipment.Weapon Weapon, CarriedWeapon Carried, MonsterStrike Monster, string EnergyType = null)
+    {
+        // Typ obrażeń, którego broń nie zna, np. ogień żywiołaka
+        public string DamageTypeOr(WeaponDamageType type) => EnergyType ?? type.ToString().ToLowerInvariant();
+    }
 
     // Wspólny widok jednostki w walce, dzięki czemu Encounter nie rozróżnia postaci gracza i potwora
     public abstract class Combatant
@@ -100,13 +104,187 @@ namespace Tracefinder.Combat
 
         public abstract HealthTracker Health { get; }
         public abstract int Level { get; }
-        public abstract int SpeedFeet { get; }
-        public abstract int ArmorClass { get; }
-        public abstract int Perception { get; }
         public abstract IReadOnlyList<StrikeOption> Strikes { get; }
-        public abstract int AttackBonus(StrikeOption strike, bool thrown);
-        public abstract int DamageBonus(StrikeOption strike, bool thrown);
-        public abstract int SaveBonus(SaveType save);
+
+        // Wartości z karty, bez efektów i stanów z walki
+        public abstract int BaseSpeedFeet { get; }
+        public abstract int BaseArmorClass { get; }
+        public abstract int BasePerception { get; }
+        public abstract int BaseAttackBonus(StrikeOption strike, bool thrown);
+        public abstract int BaseDamageBonus(StrikeOption strike, bool thrown);
+        public abstract int BaseSaveBonus(SaveType save);
+
+        public int SpeedFeet => Math.Max(BaseSpeedFeet + Bonus("speed"), BattleGrid.FeetPerSquare);
+        public int ArmorClass => BaseArmorClass + Bonus("ac");
+        public int Perception => BasePerception + Bonus("perception");
+
+        public int AttackBonus(StrikeOption strike, bool thrown)
+        {
+            return BaseAttackBonus(strike, thrown) + BonusWithItem(ItemAttackBonus(strike), "attack", IsRangedAttack(strike, thrown) ? "attack.ranged" : "attack.melee");
+        }
+
+        public int DamageBonus(StrikeOption strike, bool thrown)
+        {
+            return BaseDamageBonus(strike, thrown) + Bonus("damage", IsRangedAttack(strike, thrown) ? "damage.ranged" : "damage.melee");
+        }
+
+        public int SaveBonus(SaveType save, bool mental = false)
+        {
+            string name = save.ToString().ToLowerInvariant();
+            return BaseSaveBonus(save) + (mental ? Bonus("saves", name, "saves.mental") : Bonus("saves", name));
+        }
+
+        private static bool IsRangedAttack(StrikeOption strike, bool thrown) => thrown || strike.Weapon.Kind == WeaponKind.Ranged;
+
+        // Premia przedmiotu już wliczona w wartość bazową; większa z zaklęcia ją zastępuje, a nie dodaje się
+        protected virtual int ItemAttackBonus(StrikeOption strike) => 0;
+        protected virtual int ItemArmorBonus => 0;
+
+        // ---------- efekty i stany ----------
+
+        public List<ActiveEffect> Effects { get; } = new();
+        public Dictionary<string, PersistentDamage> Persistent { get; } = new();
+        private readonly Dictionary<Condition, int> _lingering = new();
+        public int TemporaryHp { get; private set; }
+        private ActiveEffect _temporaryHpSource;
+
+        // Przywołana istota znika razem z zaklęciem i nie liczy się do wyniku walki
+        public Combatant SummonedBy { get; init; }
+
+        public int ConditionValue(Condition condition)
+        {
+            int value = _lingering.GetValueOrDefault(condition);
+            foreach (ActiveEffect effect in Effects)
+                value = Math.Max(value, effect.Conditions.GetValueOrDefault(condition));
+            return value;
+        }
+
+        public bool Has(Condition condition) => ConditionValue(condition) > 0;
+
+        public int LingeringValue(Condition condition) => _lingering.GetValueOrDefault(condition);
+
+        public void SetLingering(Condition condition, int value)
+        {
+            if (value <= 0)
+                _lingering.Remove(condition);
+            else
+                _lingering[condition] = value;
+        }
+
+        // Zdejmuje stan niezależnie od źródła; pozostałe skutki tego samego efektu zostają
+        public bool ClearCondition(Condition condition)
+        {
+            bool had = Has(condition);
+            _lingering.Remove(condition);
+            foreach (ActiveEffect effect in Effects.ToList())
+            {
+                if (effect.Conditions.Remove(condition) && effect.IsEmpty)
+                    RemoveEffect(effect);
+            }
+            return had;
+        }
+
+        public void AddEffect(ActiveEffect effect)
+        {
+            foreach (ActiveEffect same in Effects.Where(e => e.Name == effect.Name && e.End == effect.End && e.Source == effect.Source && e.FromArea == effect.FromArea).ToList())
+                RemoveEffect(same);
+            Effects.Add(effect);
+            int temporary = effect.Modifiers.Where(m => m.Kind == "temp").Select(m => m.Value).DefaultIfEmpty(0).Max();
+            GainTemporaryHp(temporary, effect);
+        }
+
+        public void RemoveEffect(ActiveEffect effect)
+        {
+            Effects.Remove(effect);
+            if (_temporaryHpSource == effect)
+            {
+                TemporaryHp = 0;
+                _temporaryHpSource = null;
+            }
+        }
+
+        // Tymczasowe HP się nie sumują, zostaje większa pula
+        public void GainTemporaryHp(int amount, ActiveEffect source = null)
+        {
+            if (amount <= TemporaryHp)
+                return;
+            TemporaryHp = amount;
+            _temporaryHpSource = source;
+        }
+
+        public int AbsorbWithTemporaryHp(int amount)
+        {
+            int absorbed = Math.Min(amount, TemporaryHp);
+            TemporaryHp -= absorbed;
+            return absorbed;
+        }
+
+        public IEnumerable<EffectModifier> ModifiersOf(string kind) => Effects.SelectMany(e => e.Modifiers).Where(m => m.Kind == kind);
+        public int ModifierValue(string kind) => ModifiersOf(kind).Select(m => m.Value).DefaultIfEmpty(0).Max();
+        public bool HasModifier(string kind) => ModifiersOf(kind).Any();
+
+        // Premie i kary jednego rodzaju się nie sumują: liczy się największa premia i największa kara każdego typu
+        public int Bonus(params string[] stats) => BonusWithItem(stats.Contains("ac") ? ItemArmorBonus : 0, stats);
+
+        private int BonusWithItem(int ownItemBonus, params string[] stats)
+        {
+            List<EffectModifier> matching = ModifiersOf("mod").Where(m => m.Stats.Any(stats.Contains)).ToList();
+            int total = 0;
+            foreach (string type in new[] { "status", "circumstance", "item" })
+            {
+                List<int> values = matching.Where(m => m.BonusType == type).Select(m => m.Value).ToList();
+                int best = Math.Max(values.DefaultIfEmpty(0).Max(), 0);
+                int worst = Math.Min(values.DefaultIfEmpty(0).Min(), 0);
+                if (type == "status")
+                    worst = Math.Min(worst, -Conditions.WorstPenalty(this, stats));
+                if (type == "item")
+                    best = Math.Max(best - ownItemBonus, 0);
+                if (type == "circumstance" && stats.Contains("speed") && HasModifier("free"))
+                    worst = 0;
+                total += best + worst;
+            }
+            return total + matching.Where(m => m.BonusType == "untyped").Sum(m => m.Value);
+        }
+
+        // Efekt na jeden rzut (Guidance, Weapon Surge) kończy się po teście, do którego się liczył
+        public void SpendSingleUse(params string[] stats)
+        {
+            foreach (ActiveEffect effect in Effects.Where(e => e.SingleUse && e.Modifiers.Any(m => m.Stats.Any(stats.Contains))).ToList())
+                RemoveEffect(effect);
+        }
+
+        protected virtual IReadOnlyDictionary<string, int> OwnResistances => null;
+
+        public int Resistance(string type)
+        {
+            int own = OwnResistances?.Where(r => DamageTypes.Covers(r.Key, type)).Select(r => r.Value).DefaultIfEmpty(0).Max() ?? 0;
+            return Math.Max(own, ModifiersOf("res").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type))).Select(m => m.Value).DefaultIfEmpty(0).Max());
+        }
+
+        public int Weakness(string type)
+        {
+            return ModifiersOf("weak").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type))).Select(m => m.Value).DefaultIfEmpty(0).Max();
+        }
+
+        // Energia życia nie rani żywych, a pustka, trucizna i krwawienie nie ranią nieumarłych
+        public bool IsImmune(string type)
+        {
+            if (IsUndead ? type is "void" or "poison" or "bleed" : type == "vitality")
+                return true;
+            return ModifiersOf("imm").Any(m => m.Stats.Any(s => DamageTypes.Covers(s, type)));
+        }
+
+        // Kontrolowany walczy po stronie tego, kto go kontroluje
+        public Side EffectiveSide => Has(Condition.Controlled) ? (Side == Side.Party ? Side.Enemies : Side.Party) : Side;
+
+        public bool IsHelpless => Has(Condition.Paralyzed) || Has(Condition.Petrified) || Has(Condition.Unconscious);
+        public bool CannotMove => IsHeld || Has(Condition.Immobilized) || Has(Condition.Grabbed) || Has(Condition.Restrained);
+        public bool IsOffGuard => IsProne || IsHeld || OffGuardUntilNextTurn || IsHelpless || Has(Condition.OffGuard) || Has(Condition.Blinded)
+            || Has(Condition.Confused) || Has(Condition.Grabbed) || Has(Condition.Restrained);
+        // Tych stanów nie kontroluje gracz: jednostkę prowadzi gra
+        public bool ActsOnItsOwn => Has(Condition.Confused) || Has(Condition.Fleeing) || Has(Condition.Controlled);
+        public bool IsPacified => Effects.Any(e => e.Pacified);
+        public bool CannotReact => IsHelpless || Has(Condition.Stunned) || Effects.Any(e => e.NoReactions);
 
         public virtual string Token => "bandit";
         public virtual int InitiativeBonus => Perception;
@@ -152,14 +330,26 @@ namespace Tracefinder.Combat
         }
 
         public CharacterCore Core => _core;
+        // Jeden heks na turę; kompozycje wzmocnione przez Lingering i Fortissimo Composition
+        public bool UsedHex { get; set; }
+        public int CompositionRounds { get; set; }
+        public int CompositionBonus { get; set; }
         public ClassStats ClassStats => _classStats;
 
         public override HealthTracker Health => _core.Health;
         public override int Level => _core.Level;
-        public override int SpeedFeet => _core.SpeedFeet;
-        public override int ArmorClass => _core.ComputeMaxAc(_classStats);
-        public override int Perception => _core.ComputePerception(_classStats);
+        public FormStats Form => Effects.Select(e => e.Form).FirstOrDefault(f => f != null);
+        public override int BaseSpeedFeet => Form?.SpeedFeet ?? _core.SpeedFeet;
+        public override int BaseArmorClass => Form != null ? Form.ArmorClass + Level : _core.ComputeMaxAc(_classStats);
+        public override int BasePerception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
+        protected override int ItemAttackBonus(StrikeOption strike) => strike.Carried?.PotencyRune ?? 0;
+        protected override int ItemArmorBonus => Form != null ? 0 : _core.EquippedArmor?.AcBonus ?? 0;
+        protected override IReadOnlyDictionary<string, int> OwnResistances => _core.Build(_classStats).Resistances;
+        public int SpellAttack => _core.ComputeSpellAttack(_classStats) + Bonus("spell");
+        public int SpellDc => _core.ComputeSpellDc(_classStats) + Bonus("spell");
+        public int SkillBonus(SkillName skill, bool attackTrait = false) =>
+            _core.ComputeSkillBonus(skill, _classStats, attackTrait) + Bonus("skill", "skill." + skill.ToString().ToLowerInvariant());
         public override string Token => _classStats.Token;
         public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
@@ -189,6 +379,11 @@ namespace Tracefinder.Combat
         {
             get
             {
+                if (Form is FormStats form)
+                {
+                    return form.Strikes.Select(s => new StrikeOption(s.Name, s.Weapon, null, new MonsterStrike(s.Name, s.Attack, s.Weapon, s.Flat),
+                        Enum.TryParse(s.Type, true, out WeaponDamageType _) ? null : s.Type)).ToList();
+                }
                 List<StrikeOption> strikes = new();
                 if (_core.EquippedWeapon != null)
                     strikes.Add(new StrikeOption(_core.EquippedWeapon.Name, _core.EquippedWeapon.Template, _core.EquippedWeapon, null));
@@ -196,17 +391,25 @@ namespace Tracefinder.Combat
             }
         }
 
-        public override int AttackBonus(StrikeOption strike, bool thrown)
+        public override int BaseAttackBonus(StrikeOption strike, bool thrown)
         {
+            if (strike.Monster != null)
+                return strike.Monster.AttackBonus > 0 ? strike.Monster.AttackBonus : OwnAttackBonus();
             return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown) + DisarmPenalty(strike.Weapon);
         }
 
-        public override int DamageBonus(StrikeOption strike, bool thrown)
+        public override int BaseDamageBonus(StrikeOption strike, bool thrown)
         {
-            return _core.ComputeDamageBonus(strike.Weapon, thrown);
+            return strike.Monster?.DamageBonus ?? _core.ComputeDamageBonus(strike.Weapon, thrown);
         }
 
-        public override int SaveBonus(SaveType save)
+        private int OwnAttackBonus()
+        {
+            return _core.EquippedWeapon != null ? _core.ComputeAttackBonus(_core.EquippedWeapon, _classStats)
+                : _core.ComputeAttackBonus(BattleFormList.All[0].Ranks.Values.First().Strikes[0].Weapon, _classStats);
+        }
+
+        public override int BaseSaveBonus(SaveType save)
         {
             switch (save)
             {
@@ -226,11 +429,11 @@ namespace Tracefinder.Combat
         private readonly HealthTracker _health = new() { DiesAtZeroHp = true };
         private readonly List<StrikeOption> _strikes = new();
 
-        public MonsterCombatant(Statblock statblock, GridPos position, string name = null)
+        public MonsterCombatant(Statblock statblock, GridPos position, string name = null, Side side = Side.Enemies)
         {
             _statblock = statblock;
             Name = name ?? statblock.Name;
-            Side = Side.Enemies;
+            Side = side;
             Position = position;
             _health.SetMaxHp(statblock.MaxHp);
             _health.SetToMaxHp();
@@ -250,9 +453,9 @@ namespace Tracefinder.Combat
 
         public override HealthTracker Health => _health;
         public override int Level => _statblock.Level;
-        public override int SpeedFeet => _statblock.SpeedFeet;
-        public override int ArmorClass => _statblock.ArmorClass;
-        public override int Perception => _statblock.Perception;
+        public override int BaseSpeedFeet => _statblock.SpeedFeet;
+        public override int BaseArmorClass => _statblock.ArmorClass;
+        public override int BasePerception => _statblock.Perception;
 
         // Wytrącona broń znika z opcji ataku do czasu RecoverWeapon.
         public override IReadOnlyList<StrikeOption> Strikes =>
@@ -273,18 +476,18 @@ namespace Tracefinder.Combat
         public bool IsEnraged =>
             EnragedAttackBonus > 0 && _health.CurrentHp > 0 && _health.CurrentHp * 2 <= _health.MaxHp;
 
-        public override int AttackBonus(StrikeOption strike, bool thrown)
+        public override int BaseAttackBonus(StrikeOption strike, bool thrown)
         {
             int bonus = strike.Monster.AttackBonus + DisarmPenalty(strike.Weapon);
             return bonus + (IsEnraged ? EnragedAttackBonus : 0);
         }
 
-        public override int DamageBonus(StrikeOption strike, bool thrown)
+        public override int BaseDamageBonus(StrikeOption strike, bool thrown)
         {
             return strike.Monster.DamageBonus;
         }
 
-        public override int SaveBonus(SaveType save)
+        public override int BaseSaveBonus(SaveType save)
         {
             switch (save)
             {

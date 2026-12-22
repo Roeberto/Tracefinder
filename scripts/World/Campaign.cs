@@ -344,6 +344,7 @@ namespace Tracefinder.World
         // Po wygranej drużyna cuci nieprzytomnych. Umarłego ratują jego Hero Pointy, a bez nich czeka na wskrzeszenie w osadzie.
         private static void TendAfterVictory(CharacterCore member)
         {
+            Spellcasting.Refocus(member, ClassOf(member));
             HealthTracker health = member.Health;
             if (!health.IsUnconscious)
                 return;

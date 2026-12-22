@@ -251,6 +251,11 @@ namespace Tracefinder.Character
         // Wybory z sensownym domyślnym działaniem: tak grała dotychczasowa wersja, więc stare zapisy ich nie tracą
         private string DefaultFor(CharacterOption option, OptionChoice definition)
         {
+            if (definition.Flag == "focusSpell")
+            {
+                string harm = definition.Options.FirstOrDefault(o => o.Label == "Touch of the Void")?.Value;
+                return harm != null && Deity?.Font.Contains("heal") == false ? harm : definition.Options.FirstOrDefault()?.Value;
+            }
             switch (option.Id)
             {
                 case "class:fighter":

@@ -26,6 +26,8 @@ namespace Tracefinder.UI
         }
 
         private Encounter _encounter;
+        private OptionPicker _picker;
+        private List<Spell> _spells = new();
         private BattleGridView _grid;
         private OptionButton _strikeOption;
         private OptionButton _damageOption;
@@ -57,6 +59,7 @@ namespace Tracefinder.UI
             _log = GetNode<RichTextLabel>("%LogText");
             _message = GetNode<Label>("%MessageLabel");
 
+            _picker = OptionPicker.AddTo(this);
             CharacterCore character = GameSession.CurrentCharacter();
             ClassStats classStats = GameSession.CharacterClass;
             if (character.Health.MaxHp == 0)
@@ -83,6 +86,8 @@ namespace Tracefinder.UI
             _grid.Location = location;
             _grid.Encounter = _encounter;
             _grid.CellClicked += OnCellClicked;
+            _grid.PreviewAt = SpellPreview;
+            _encounter.CombatantsChanged += _grid.TrackUnits;
 
             GetNode<Button>("%StrideButton").Pressed += () => SetMode(Mode.Stride);
             GetNode<Button>("%StepButton").Pressed += () => SetMode(Mode.Step);
@@ -90,7 +95,12 @@ namespace Tracefinder.UI
             GetNode<Button>("%InteractButton").Pressed += OnInteract;
             GetNode<Button>("%ShieldButton").Pressed += () => Act(() => _encounter.RaiseShield());
             GetNode<Button>("%MedicineButton").Pressed += OnMedicine;
-            GetNode<Button>("%SpellButton").Pressed += () => SetMode(Mode.Spell);
+            GetNode<Button>("%SpellButton").Pressed += OnSpell;
+            GetNode<Button>("%SpellListButton").Pressed += OnSpellList;
+            GetNode<OptionButton>("%RankOption").ItemSelected += _ => { RebuildSpellChoices(); Refresh(); };
+            GetNode<OptionButton>("%ActionsOption").ItemSelected += _ => Refresh();
+            GetNode<OptionButton>("%ChoiceOption").ItemSelected += _ => Refresh();
+            GetNode<Button>("%DismissFormButton").Pressed += () => Act(() => _encounter.DismissForm());
             GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
             GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
             GetNode<Button>("%DisarmButton").Pressed += () => SetMode(Mode.Disarm);
@@ -197,7 +207,8 @@ namespace Tracefinder.UI
             return new Vector2I(_encounter.Grid.Width, _encounter.Grid.Height);
         }
 
-        private bool IsPlayerTurn => _encounter.Current?.Side == Tracefinder.Combat.Side.Party;
+        // Przywołane istoty i postacie pod wpływem stanów (np. dezorientacja) prowadzi gra
+        private bool IsPlayerTurn => _encounter.Current != null && !_encounter.IsAutomatic(_encounter.Current);
 
         // Przeciwnicy działają sami, po jednej akcji, żeby gracz widział co się dzieje
         private async void RunEnemyTurns()
@@ -206,7 +217,7 @@ namespace Tracefinder.UI
                 return;
             _enemyTurnRunning = true;
 
-            while (_encounter.Current?.Side == Tracefinder.Combat.Side.Enemies)
+            while (_encounter.Current != null && !IsPlayerTurn)
             {
                 await ToSignal(GetTree().CreateTimer(EnemyActionDelaySeconds), SceneTreeTimer.SignalName.Timeout);
                 if (!IsInstanceValid(this) || !IsInsideTree())
@@ -324,9 +335,9 @@ namespace Tracefinder.UI
         private Spell SelectedSpell()
         {
             OptionButton option = GetNode<OptionButton>("%SpellOption");
-            if (_encounter.Current is not PlayerCombatant player || option.Selected < 0)
+            if (_encounter.Current is not PlayerCombatant || option.Selected < 0 || option.Selected >= _spells.Count)
                 return null;
-            return SpellList.For(player.ClassStats)[option.Selected];
+            return _spells[option.Selected];
         }
 
         private void RebuildRanks()
@@ -338,14 +349,113 @@ namespace Tracefinder.UI
                 return;
             foreach (int rank in player.Core.CastingRanks(spell, player.ClassStats))
                 ranks.AddItem(RankText(player, spell, rank), rank);
+            RebuildSpellChoices();
+        }
+
+        // Liczba akcji i wariant pokazują się tylko przy zaklęciach, które je mają
+        private void RebuildSpellChoices()
+        {
+            OptionButton actions = GetNode<OptionButton>("%ActionsOption");
+            OptionButton choices = GetNode<OptionButton>("%ChoiceOption");
+            Spell spell = SelectedSpell();
+            string chosen = SelectedChoice();
+            actions.Clear();
+            choices.Clear();
+            if (spell != null && _encounter.Current is PlayerCombatant player)
+            {
+                for (int cost = spell.MinActions; cost <= spell.MaxActions && spell.MinActions != spell.MaxActions; cost++)
+                    actions.AddItem($"Akcje: {cost}", cost);
+                if (actions.ItemCount > 0)
+                    actions.Select(actions.GetItemIndex(spell.Actions));
+                foreach (OptionValue option in Spellcasting.ChoicesFor(player.Core, player.ClassStats, spell, SelectedRank()))
+                {
+                    choices.AddItem(option.Label ?? option.Value);
+                    choices.SetItemMetadata(choices.ItemCount - 1, option.Value);
+                    if (option.Value == chosen)
+                        choices.Select(choices.ItemCount - 1);
+                }
+            }
+            actions.Visible = actions.ItemCount > 0;
+            choices.Visible = choices.ItemCount > 0;
+        }
+
+        private int SelectedRank()
+        {
+            OptionButton ranks = GetNode<OptionButton>("%RankOption");
+            return ranks.Selected >= 0 ? ranks.GetItemId(ranks.Selected) : 1;
+        }
+
+        private int SelectedActions()
+        {
+            OptionButton actions = GetNode<OptionButton>("%ActionsOption");
+            return actions.Selected >= 0 ? actions.GetItemId(actions.Selected) : SelectedSpell()?.Actions ?? 2;
+        }
+
+        private string SelectedChoice()
+        {
+            OptionButton choices = GetNode<OptionButton>("%ChoiceOption");
+            return choices.Selected >= 0 ? choices.GetItemMetadata(choices.Selected).AsString() : null;
+        }
+
+        // Zaklęcia na siebie i wokół siebie działają od razu, pozostałe czekają na wskazanie pola
+        private void OnSpell()
+        {
+            Spell spell = SelectedSpell();
+            if (spell == null)
+                return;
+            if (Encounter.NeedsTarget(spell, SelectedRank(), SelectedActions()))
+                SetMode(Mode.Spell);
+            else
+                Act(() => _encounter.CastSpell(spell, _encounter.Current, SelectedRank(), SelectedActions(), SelectedChoice()));
+        }
+
+        private void OnSpellList()
+        {
+            _picker.Open("Zaklęcia", _spells.ConvertAll(SpellText.EntryFor), id =>
+            {
+                GetNode<OptionButton>("%SpellOption").Select(_spells.FindIndex(s => s.Id == id));
+                RebuildRanks();
+                Refresh();
+            });
+        }
+
+        private IEnumerable<GridPos> SpellPreview(GridPos pos)
+        {
+            Spell spell = _mode == Mode.Spell ? SelectedSpell() : null;
+            if (spell == null || _encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) != null)
+                return new List<GridPos>();
+            return _encounter.SpellCells(spell, pos, SelectedRank(), SelectedActions());
+        }
+
+        private void RefreshSustained(PlayerCombatant player, bool canAct)
+        {
+            VBoxContainer list = GetNode<VBoxContainer>("%SustainList");
+            foreach (Node child in list.GetChildren())
+            {
+                list.RemoveChild(child);
+                child.QueueFree();
+            }
+            if (player == null)
+                return;
+            foreach (SustainedSpell sustained in _encounter.SustainableSpells(player))
+            {
+                SustainedSpell captured = sustained;
+                Button button = new() { Text = $"Podtrzymaj: {sustained.Spell.Name}", Disabled = !canAct, ClipText = true };
+                button.Pressed += () => Act(() => _encounter.Sustain(captured));
+                list.AddChild(button);
+            }
         }
 
         private static string RankText(PlayerCombatant player, Spell spell, int rank)
         {
             if (spell.IsCantrip)
                 return "Sztuczka";
-            bool font = spell.Name == SpellList.Heal.Name && rank == SpellSlots.HighestRank(player.Level) && player.Core.FreeFontSlots(player.ClassStats) > 0;
+            if (spell.IsFocus)
+                return $"Skupienie ({player.Core.FreeFocusPoints(player.ClassStats)})";
+            bool font = player.Core.IsFontSpell(spell) && rank == SpellSlots.HighestRank(player.Level) && player.Core.FreeFontSlots(player.ClassStats) > 0;
             int free = font ? player.Core.FreeFontSlots(player.ClassStats) : player.Core.FreeSlots(rank);
+            if (!font && Spellcasting.IsCurriculum(player.Core, player.ClassStats, spell))
+                free += player.Core.FreeCurriculumSlots(player.ClassStats, rank);
             return $"Ranga {rank} ({free})";
         }
 
@@ -360,7 +470,7 @@ namespace Tracefinder.UI
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
             int chosenPotion = potions.Selected;
-            int chosenSpell = spells.Selected;
+            string chosenSpell = SelectedSpell()?.Id;
             potions.Clear();
             swap.Clear();
             spells.Clear();
@@ -381,14 +491,16 @@ namespace Tracefinder.UI
                     else if (player.DisarmedWeapon == weapon.Template)
                         swap.AddItem($"{weapon.Name} (zmiana chwytu)", i);
                 }
-                foreach (Spell spell in SpellList.For(player.ClassStats))
-                    spells.AddItem(spell.Name);
+                _spells = Spellcasting.Castable(player.Core, player.ClassStats);
+                foreach (Spell spell in _spells)
+                    spells.AddItem($"{spell.Name} ({SpellText.Rank(spell)})");
             }
 
             if (chosenPotion >= 0 && chosenPotion < potions.ItemCount)
                 potions.Select(chosenPotion);
-            if (chosenSpell >= 0 && chosenSpell < spells.ItemCount)
-                spells.Select(chosenSpell);
+            int restored = _spells.FindIndex(s => s.Id == chosenSpell);
+            if (restored >= 0)
+                spells.Select(restored);
             RebuildRanks();
         }
 
@@ -427,17 +539,11 @@ namespace Tracefinder.UI
                             GetNode<CheckBox>("%HeroPointCheck").ButtonPressed));
                     break;
                 case Mode.Spell:
-                    // Heal może ocucić leżącego sojusznika, inne zaklęcia celują w stojących
-                    Combatant spellTarget = SelectedSpell()?.Effect == SpellEffect.Heal ? _encounter.PatientAt(pos) : _encounter.UnitAt(pos);
-                    OptionButton ranks = GetNode<OptionButton>("%RankOption");
-                    if (spellTarget == null)
-                    {
-                        _message.Text = "Na tym polu nie ma celu.";
-                    }
-                    else if (SelectedSpell() != null && ranks.Selected >= 0 && Report(_encounter.CastSpell(SelectedSpell(), spellTarget, ranks.GetItemId(ranks.Selected))))
+                    if (SelectedSpell() is Spell chosen && GetNode<OptionButton>("%RankOption").ItemCount > 0
+                        && Report(_encounter.CastSpellAt(chosen, pos, SelectedRank(), SelectedActions(), SelectedChoice())))
                     {
                         _mode = Mode.None;
-                        RebuildRanks();
+                        RebuildActionLists();
                     }
                     break;
                 case Mode.Medicine:
@@ -559,28 +665,31 @@ namespace Tracefinder.UI
             // Powalenie blokuje tylko ruch; atak i manewry wciąż kosztują akcję i są dozwolone.
             bool held = active && unit.IsHeld;
             bool restrained = active && unit.IsRestrained;
-            bool stuck = prone || held;
-            if (!canAct || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
+            bool stuck = active && (prone || unit.CannotMove);
+            bool canMove = playerTurn && unit.Actions.CanMove;
+            bool canStrike = playerTurn && unit.Actions.CanStrike;
+            if ((!canAct && !(canMove && _mode is Mode.Stride) && !(canStrike && _mode is Mode.Strike)) || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
                 _mode = Mode.None;
             if (_mode == Mode.Strike)
             {
                 bool swing = GetNode<CheckBox>("%ViciousSwingCheck").ButtonPressed;
-                if (strike == null || !unit.Actions.CanUseMainAction(swing ? 2 : 1))
+                if (strike == null || (swing ? !unit.Actions.CanUseMainAction(2) : !canStrike))
                     _mode = Mode.None;
             }
             if (_mode == Mode.Spell)
             {
                 Spell spell = SelectedSpell();
-                if (spell == null || !unit.Actions.CanUseMainAction(spell.Actions) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
+                if (spell == null || !unit.Actions.CanUseMainAction(SelectedActions()) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
                     _mode = Mode.None;
             }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
-            SetButton("%StrideButton", canAct && !stuck, _mode == Mode.Stride);
-            SetButton("%StepButton", canAct && !stuck, _mode == Mode.Step);
-            SetButton("%StrikeButton", canAct && !restrained && strike != null, _mode == Mode.Strike);
+            SetButton("%StrideButton", canMove && !stuck, _mode == Mode.Stride);
+            SetButton("%StepButton", canMove && !stuck, _mode == Mode.Step);
+            SetButton("%StrikeButton", canStrike && !restrained && strike != null, _mode == Mode.Strike);
             SetButton("%GrappleButton", canAct && !restrained, _mode == Mode.Grapple);
             Button escape = GetNode<Button>("%EscapeButton");
-            escape.Visible = playerTurn && held;
+            bool snared = active && unit.CannotMove && System.Linq.Enumerable.Any(unit.Effects, e => e.Escapable);
+            escape.Visible = playerTurn && (held || snared);
             escape.Disabled = !canAct || (active && unit.EscapeBlocked);
             GetNode<Button>("%CoverButton").Disabled = !playerTurn || _encounter.TakeCoverRefusal() != null;
             SetButton("%TripButton", canAct && !restrained, _mode == Mode.Trip);
@@ -623,7 +732,7 @@ namespace Tracefinder.UI
             AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
-            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0), DamageChip);
+            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
         }
 
         private static void AddChip(HFlowContainer chips, string text, Color color)
@@ -674,10 +783,14 @@ namespace Tracefinder.UI
             GetNode<VBoxContainer>("%SpellBox").Visible = player != null && spells.ItemCount > 0;
             Spell spell = SelectedSpell();
             OptionButton ranks = GetNode<OptionButton>("%RankOption");
+            RefreshSustained(player, canAct);
+            bool transformed = player?.Form != null;
+            GetNode<Button>("%DismissFormButton").Visible = transformed;
+            GetNode<Button>("%DismissFormButton").Disabled = !canAct;
             GetNode<Label>("%SpellInfo").Text = spell == null || player == null
                 ? ""
-                : $"{spell.Actions} akcje, {_encounter.SpellRange(spell)} stóp, DC {player.Core.ComputeSpellDc(player.ClassStats)}, atak {UiText.Signed(player.Core.ComputeSpellAttack(player.ClassStats))}. {spell.Summary}";
-            SetButton("%SpellButton", spell != null && playerTurn && unit.Actions.CanUseMainAction(spell.Actions) && ranks.ItemCount > 0, _mode == Mode.Spell);
+                : $"DC {player.SpellDc}, atak {UiText.Signed(player.SpellAttack)}, {SpellText.Summary(spell, SelectedRank(), SelectedActions(), SelectedChoice())}";
+            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(SelectedActions()) && ranks.ItemCount > 0, _mode == Mode.Spell);
         }
 
         private void SetButton(string path, bool enabled, bool pressedLook)
@@ -710,6 +823,18 @@ namespace Tracefinder.UI
                 states.Add("broń nadwyrężona (-2)");
             if (unit is MonsterCombatant monster && monster.IsEnraged)
                 states.Add("furia");
+            if (unit.TemporaryHp > 0)
+                states.Add($"tymczasowe HP {unit.TemporaryHp}");
+            foreach (Condition condition in System.Enum.GetValues<Condition>())
+            {
+                int value = unit.ConditionValue(condition);
+                if (value > 0)
+                    states.Add(Conditions.DisplayName(condition) + (Conditions.HasValue(condition) ? $" {value}" : ""));
+            }
+            foreach (PersistentDamage persistent in unit.Persistent.Values)
+                states.Add($"obrażenia ciągłe ({DamageTypes.DisplayName(persistent.Type)})");
+            foreach (ActiveEffect effect in unit.Effects)
+                states.Add($"{effect.Name} ({effect.DurationText})");
             return states.Count == 0 ? "" : $"\nStany: {string.Join(", ", states)}";
         }
 
@@ -747,7 +872,7 @@ namespace Tracefinder.UI
                         break;
                     foreach (Combatant other in _encounter.Combatants)
                     {
-                        if (other.Side != unit.Side && !other.IsOut && _encounter.StrikeReach(unit, other, strike).Refusal == null)
+                        if (_encounter.CanAttack(unit, other) && _encounter.StrikeReach(unit, other, strike).Refusal == null)
                             cells.Add(other.Position);
                     }
                     break;
@@ -755,9 +880,18 @@ namespace Tracefinder.UI
                     Spell spell = SelectedSpell();
                     if (spell == null)
                         break;
+                    if (Encounter.TargetsPoint(spell, SelectedRank(), SelectedActions()))
+                    {
+                        foreach (GridPos pos in _encounter.Grid.AllCells())
+                        {
+                            if (_encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) == null)
+                                cells.Add(pos);
+                        }
+                        break;
+                    }
                     foreach (Combatant other in _encounter.Combatants)
                     {
-                        if (_encounter.SpellTargetRefusal(spell, other) == null)
+                        if (_encounter.SpellTargetRefusal(spell, other, SelectedRank(), SelectedActions()) == null)
                             cells.Add(other.Position);
                     }
                     break;
@@ -797,7 +931,7 @@ namespace Tracefinder.UI
                 string state = combatant.Health.IsDead ? "martwy" : combatant.IsOut ? "nieprzytomny" : $"{combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
                 Color color = combatant.IsOut ? new Color(0.5f, 0.5f, 0.52f) : current ? new Color(0.96f, 0.72f, 0.3f) : new Color(0.95f, 0.93f, 0.87f);
 
-                HBoxContainer row = new();
+                HBoxContainer row = new() { TooltipText = StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
                 row.AddChild(new TextureRect
                 {
                     Texture = MapArt.Token(combatant.Token),

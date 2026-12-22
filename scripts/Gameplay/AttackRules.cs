@@ -61,7 +61,7 @@ namespace Tracefinder.Gameplay
 
         public static int MeleeReachFeet(Equipment.Weapon weapon)
         {
-            return weapon.HasTrait<ReachTrait>() ? 10 : DefaultMeleeReachFeet;
+            return weapon.ReachFeet ?? (weapon.HasTrait<ReachTrait>() ? 10 : DefaultMeleeReachFeet);
         }
     }
 }

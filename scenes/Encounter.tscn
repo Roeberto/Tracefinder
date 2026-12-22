@@ -218,10 +218,32 @@ size_flags_vertical = 3
 layout_mode = 2
 theme_override_constants/separation = 6
 
-[node name="SpellOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+[node name="PickRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="SpellOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/PickRow"]
 unique_name_in_owner = true
 layout_mode = 2
 clip_text = true
+size_flags_horizontal = 3
+
+[node name="SpellListButton" type="Button" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/PickRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Opis"
+custom_minimum_size = Vector2(86, 0)
+
+[node name="ChoiceOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+clip_text = true
+visible = false
+
+[node name="ActionsOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+visible = false
 
 [node name="SpellRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 layout_mode = 2
@@ -245,6 +267,17 @@ theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
 theme_override_font_sizes/font_size = 13
 text = ""
 autowrap_mode = 2
+
+[node name="SustainList" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="DismissFormButton" type="Button" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Porzuć formę bojową"
+visible = false
 
 [node name="MessageLabel" type="Label" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
