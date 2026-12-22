@@ -51,6 +51,8 @@ namespace Tracefinder.UI
         public HashSet<GridPos> Highlighted { get; } = new();
         // Pola, które obejmie zaklęcie rzucone tam, gdzie wskazuje mysz
         public Func<GridPos, IEnumerable<GridPos>> PreviewAt { get; set; }
+        // GM widzi też zagrożenia, których drużyna nie wykryła
+        public bool ShowHidden { get; set; }
 
         public Encounter Encounter
         {
@@ -460,6 +462,9 @@ namespace Tracefinder.UI
                     DrawRect(new Rect2(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell)), color);
             }
 
+            foreach (Hazard hazard in _encounter.Hazards.Where(h => h.Found || ShowHidden))
+                DrawHazard(hazard, cell, origin);
+
             foreach (GridPos pos in Highlighted)
             {
                 Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
@@ -482,6 +487,25 @@ namespace Tracefinder.UI
             DrawFloaters(cell, origin);
             if (_hover.HasValue)
                 DrawHover(cell, origin);
+        }
+
+        // Obszar wyzwalania i znak na środku; rozbrojone są szare, a niewykryte widzi tylko GM
+        private void DrawHazard(Hazard hazard, float cell, Vector2 origin)
+        {
+            Color color = hazard.Disabled || hazard.Fired && hazard.Data.Works && hazard.Data.Effect.Recharge == 0 && !hazard.Running ? new Color(0.6f, 0.6f, 0.6f)
+                : hazard.Found ? new Color(0.95f, 0.45f, 0.1f) : new Color(0.7f, 0.35f, 0.95f);
+            foreach (GridPos pos in hazard.Cells)
+                DrawRect(new Rect2(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell)), new Color(color, 0.16f));
+            Rect2 own = new(origin + new Vector2(hazard.Position.X, hazard.Position.Y) * cell, new Vector2(cell, cell) * hazard.Width);
+            DrawRect(own.Grow(-2), new Color(color, 0.22f));
+            DrawRect(own.Grow(-2), color, false, 2);
+            Vector2 center = own.GetCenter();
+            float size = cell * 0.3f;
+            Vector2[] triangle = [center + new Vector2(0, -size), center + new Vector2(size, size * 0.8f), center + new Vector2(-size, size * 0.8f)];
+            DrawColoredPolygon(triangle, new Color(0.08f, 0.07f, 0.06f, 0.9f));
+            DrawPolyline([.. triangle, triangle[0]], color, 2, true);
+            DrawLine(center + new Vector2(0, -size * 0.35f), center + new Vector2(0, size * 0.25f), color, 2.5f);
+            DrawCircle(center + new Vector2(0, size * 0.52f), 1.8f, color);
         }
 
         private void DrawDecor(Decor decor, float cell, Vector2 origin)
@@ -596,12 +620,13 @@ namespace Tracefinder.UI
             DrawRect(rect, new Color(1, 1, 1, 0.5f), false, 1);
 
             Combatant unit = _encounter.PatientAt(pos);
-            if (unit == null)
+            Hazard hazard = unit == null && _encounter.HazardAt(pos) is { } here && (here.Found || ShowHidden) ? here : null;
+            if (unit == null && hazard == null)
                 return;
 
             Font font = GetThemeDefaultFont();
             const int fontSize = 14;
-            string text = $"{unit.Name}  {unit.Health.CurrentHp}/{unit.Health.MaxHp}";
+            string text = hazard != null ? hazard.Name + (hazard.Disabled ? " (rozbrojone)" : hazard.Found ? "" : " (ukryte)") : $"{unit.Name}  {unit.Health.CurrentHp}/{unit.Health.MaxHp}";
             Vector2 textSize = font.GetStringSize(text, HorizontalAlignment.Left, -1, fontSize);
             Vector2 place = rect.Position + new Vector2((cell - textSize.X) / 2, -8);
             DrawRect(new Rect2(place + new Vector2(-6, -textSize.Y), textSize + new Vector2(12, 6)), new Color(0.07f, 0.07f, 0.08f, 0.92f));

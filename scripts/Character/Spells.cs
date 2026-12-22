@@ -176,6 +176,7 @@ namespace Tracefinder.Character
         [JsonPropertyName("leecht")] public string LeechType { get; init; }
         [JsonPropertyName("tele")] public int TeleportFeet { get; init; }
         [JsonPropertyName("esc")] public int Escapable { get; init; }
+        [JsonPropertyName("ed")] public int EscapeDc { get; init; } // gdy wyrwać się jest łatwiej albo trudniej, niż obronić
         [JsonPropertyName("rs")] public int RepeatSave { get; init; }
         [JsonPropertyName("floor")] public int KeepsCondition { get; init; }
         [JsonPropertyName("petrify")] public int Petrifies { get; init; }

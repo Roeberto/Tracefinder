@@ -78,6 +78,8 @@ namespace Tracefinder.Combat
         public Func<ActionContext, IEnumerable<GridPos>> Cells { get; init; }
         public Func<ActionContext, ActionResult> Run { get; init; }
 
+        // Widoczna tylko, gdy drużyna wie o jakimś zagrożeniu na mapie
+        public bool OnHazard { get; init; }
         // Zdolność potwora sama pobiera akcje i pilnuje reakcji
         public bool PaysItself { get; init; }
         // Zaklęcie albo zionięcie potwora, do opisu

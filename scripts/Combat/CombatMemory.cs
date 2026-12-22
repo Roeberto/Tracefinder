@@ -13,6 +13,8 @@ namespace Tracefinder.Combat
         public bool Thrown { get; init; }
         public Check.Result Roll { get; set; }
         public int Dealt { get; set; }
+        public Consumable Ammo { get; set; } // magiczna amunicja zużyta tym strzałem
+        public SpellItem AmmoSpell { get; set; }
         public bool OffGuard { get; set; }
         public bool SneakAttack { get; set; }
         public string Summary { get; set; } = "";
@@ -103,6 +105,9 @@ namespace Tracefinder.Combat
         public int BreathCooldown { get; set; }
         public bool Delayed { get; set; }
         public bool HasCastSpells { get; set; }
+        public bool HarmedFoe { get; set; } // zranił już kogoś z przeciwnej strony (Balisse Feather)
+        public int MartyrRound { get; set; } // runda ostatniego bloku Martyr's Shield
+        public CarriedWeapon Animated { get; set; } // broń z runą Animated, która walczy sama
 
         public void StartTurn()
         {

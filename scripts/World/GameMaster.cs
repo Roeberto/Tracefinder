@@ -29,6 +29,8 @@ namespace Tracefinder.World
         public string Name { get; init; }
         public List<GmFoe> Foes { get; init; } = new();
         public GmGround Ground { get; init; }
+        // Nazwy zagrożeń z GM Core; miejsca na mapie wybiera gra
+        public List<string> Hazards { get; init; } = new();
         // Null: skarb z tabeli GM Core za trudność starcia
         public int? Silver { get; init; }
     }
@@ -51,6 +53,7 @@ namespace Tracefinder.World
     public partial class Campaign
     {
         public const int MaxGmFoes = 12;
+        public const int MaxGmHazards = 4;
 
         private readonly List<GmEncounter> _gmEncounters = new();
         private readonly List<Quest> _postedQuests = new();
@@ -75,9 +78,9 @@ namespace Tracefinder.World
                 .Take(MaxGmFoes).ToList();
         }
 
-        public EncounterRating RateEncounter(IEnumerable<GmFoe> foes)
+        public EncounterRating RateEncounter(IEnumerable<GmFoe> foes, IEnumerable<string> hazards = null)
         {
-            int total = Muster(foes).Sum(s => Rewards.ExperienceFor(PartyLevel, s.Level));
+            int total = Muster(foes).Sum(s => Rewards.ExperienceFor(PartyLevel, s.Level)) + HazardsNamed(hazards).Sum(h => Rewards.HazardExperienceFor(PartyLevel, h.Level, h.IsComplex));
             Threat? threat = null;
             foreach (Threat level in Enum.GetValues<Threat>())
             {
@@ -96,6 +99,8 @@ namespace Tracefinder.World
                 return "W starciu nie ma żadnego potwora.";
             if (encounter.Foes.Sum(f => f.Count) > MaxGmFoes)
                 return $"W starciu zmieści się najwyżej {MaxGmFoes} potworów.";
+            if (encounter.Hazards.Count > MaxGmHazards)
+                return $"W starciu zmieszczą się najwyżej {MaxGmHazards} zagrożenia.";
             _gmEncounters.RemoveAll(e => e.Name == encounter.Name);
             _gmEncounters.Add(encounter);
             return null;
@@ -108,7 +113,35 @@ namespace Tracefinder.World
             List<Statblock> foes = Muster(encounter.Foes);
             if (foes.Count == 0)
                 return null;
-            return new EncounterPlan(foes, RateEncounter(encounter.Foes).Threat ?? Threat.Low, null, quest, encounter.Ground, encounter.Silver);
+            return new EncounterPlan(foes, RateEncounter(encounter.Foes, encounter.Hazards).Threat ?? Threat.Low, null, quest, encounter.Ground, encounter.Silver, HazardsNamed(encounter.Hazards));
+        }
+
+        private static List<HazardData> HazardsNamed(IEnumerable<string> names) => (names ?? []).Select(HazardList.ByName).Where(h => h != null).Take(MaxGmHazards).ToList();
+
+        // Zagrożenia stają na drodze między drużyną a wrogami, w równych odstępach
+        private static void PlaceHazards(Encounter encounter, Location location, IReadOnlyList<HazardData> hazards)
+        {
+            if (hazards == null || hazards.Count == 0)
+                return;
+            List<GridPos> road = Movement.CheapestPath(location.Grid, location.PartySpawns[1], int.MaxValue / 2, location.EnemySpawns[0], _ => false, _ => false)?.Squares.ToList();
+            if (road == null)
+                return;
+            for (int i = 0; i < hazards.Count; i++)
+            {
+                int middle = road.Count * (i + 1) / (hazards.Count + 1);
+                foreach (GridPos pos in road.Skip(2).SkipLast(2).OrderBy(p => Math.Abs(road.IndexOf(p) - middle)))
+                {
+                    if (encounter.HazardAt(pos) == null && encounter.PlaceHazard(hazards[i], pos) != null)
+                        break;
+                }
+            }
+        }
+
+        // Jedna prosta pułapka strzeże leża i twierdzy: najwyżej poziom drużyny. Wybór jest stały dla miejsca.
+        private IReadOnlyList<HazardData> SiteHazards(Site site)
+        {
+            List<HazardData> fitting = HazardList.All.Where(h => h.Works && !h.IsComplex && h.Traits.Contains("trap") && h.Level <= PartyLevel && h.Level >= PartyLevel - 4).ToList();
+            return fitting.Count == 0 ? [] : [fitting[(site.X * 31 + site.Y) % fitting.Count]];
         }
 
         // Losowe starcie z terenu, na którym stoi drużyna
@@ -249,13 +282,23 @@ namespace Tracefinder.World
                     member.Inventory.Add(carried);
                     member.EquippedWeapon ??= carried;
                     return weapon.Name;
+                case "talisman" when ItemCatalog.FindTalisman(name) is Talisman talisman:
+                    member.Talismans[talisman.Name] = member.Talismans.GetValueOrDefault(talisman.Name) + count;
+                    return $"{talisman.Name} x{count}";
+                case "material" when WeaponMaterial.Named(name.Split('@')[0]) is WeaponMaterial material && member.EquippedWeapon is CarriedWeapon held && int.TryParse(name.Split('@')[^1], out int grade)
+                    && Shop.MaterialPrice(held, material, grade) != null:
+                    held.Material = material.Id;
+                    held.MaterialGrade = grade;
+                    return held.FullName;
                 case "armor" when ShopCatalog.Armors.FirstOrDefault(a => a.Name == name) is Armor armor && !member.OwnedArmors.Contains(armor):
-                    member.OwnedArmors.Add(armor);
+                    member.OwnArmor(armor);
                     return armor.Name;
                 case "shield" when ShopCatalog.Shields.FirstOrDefault(s => s.Name == name) is ShieldItem shield && member.Shield != shield:
-                    member.Shield = shield;
-                    member.ShieldHp = shield.MaxHp;
+                    member.TakeShield(shield);
                     return shield.Name;
+                case "goods" when ItemCatalog.FindGoods(name) is GoodsItem goods:
+                    member.Goods[goods.Name] = member.Goods.GetValueOrDefault(goods.Name) + count;
+                    return $"{goods.Name} x{count}";
                 case "worn" when ItemCatalog.File.Worn.FirstOrDefault(w => w.Name == name) is WornItem worn && Shop.WornRefusal(member, worn) == null:
                     member.Worn.Add(worn);
                     member.RefreshHealth(ClassOf(member));

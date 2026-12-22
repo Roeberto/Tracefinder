@@ -20,6 +20,10 @@ namespace Tracefinder.UI
         private SpinBox _gmAmount;
         private Label _gmMessage;
         private Button _gmMove;
+        private OptionButton _gmHazard;
+        private CheckBox _gmHidden;
+        private HazardData _gmPlacing;
+        private List<Hazard> _gmHazards = new();
         private List<Combatant> _gmUnits = new();
 
         private void BuildGmPanel()
@@ -36,6 +40,9 @@ namespace Tracefinder.UI
             {
                 _gmPanel.Visible = on;
                 _gmMove.ButtonPressed = false;
+                _gmPlacing = null;
+                _grid.ShowHidden = on;
+                _grid.QueueRedraw();
                 FillGmUnits();
             };
 
@@ -89,6 +96,20 @@ namespace Tracefinder.UI
                 GmAct(_ => _encounter.GmAdd(statblock, _gmSide.Selected == 0 ? Tracefinder.Combat.Side.Enemies : Tracefinder.Combat.Side.Party));
             }));
 
+            HFlowContainer hazards = GmRow();
+            GmButton(hazards, "GmPlaceHazard", "Dodaj zagrożenie...", () => _picker.Open("Zagrożenia z GM Core", GameMasterControl.HazardEntries(false), name =>
+            {
+                _gmPlacing = HazardList.ByName(name);
+                _gmMessage.Text = $"{name}: kliknij pole na mapie.";
+            }));
+            _gmHidden = new CheckBox { Name = "GmHidden", Text = "ukryte", ButtonPressed = true };
+            hazards.AddChild(_gmHidden);
+            _gmHazard = new OptionButton { Name = "GmHazard", ClipText = true, CustomMinimumSize = new Vector2(150, 0) };
+            hazards.AddChild(_gmHazard);
+            GmButton(hazards, "GmFireHazard", "Uruchom", () => HazardAct((h, u) => _encounter.GmFireHazard(h, u)));
+            GmButton(hazards, "GmRevealHazard", "Ujawnij", () => HazardAct((h, _) => _encounter.GmRevealHazard(h)));
+            GmButton(hazards, "GmRemoveHazard", "Usuń", () => HazardAct((h, _) => _encounter.GmRemoveHazard(h)));
+
             _gmMessage = new Label { Name = "GmMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart, Text = "Kliknij jednostkę na mapie albo wybierz ją z listy. Liczba to też wartość stanu." };
             _gmBox.AddChild(_gmMessage);
         }
@@ -123,6 +144,7 @@ namespace Tracefinder.UI
         {
             if (_gmPanel is not { Visible: true })
                 return;
+            FillGmHazards();
             Combatant chosen = GmSelected() ?? _encounter.Current;
             _gmUnits = _encounter.Combatants.ToList();
             _gmUnit.Clear();
@@ -130,6 +152,28 @@ namespace Tracefinder.UI
                 _gmUnit.AddItem($"{unit.Name}, HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}");
             if (_gmUnits.Contains(chosen))
                 _gmUnit.Select(_gmUnits.IndexOf(chosen));
+        }
+
+        private void FillGmHazards()
+        {
+            Hazard chosen = SelectedHazard();
+            _gmHazards = _encounter.Hazards.ToList();
+            _gmHazard.Clear();
+            foreach (Hazard hazard in _gmHazards)
+                _gmHazard.AddItem(hazard.Name + (hazard.Disabled ? " (rozbrojone)" : hazard.Found ? "" : " (ukryte)"));
+            if (_gmHazards.Contains(chosen))
+                _gmHazard.Select(_gmHazards.IndexOf(chosen));
+            foreach (string name in new[] { "GmFireHazard", "GmRevealHazard", "GmRemoveHazard" })
+                _gmHazard.GetParent().GetNode<Button>(name).Disabled = _gmHazards.Count == 0;
+        }
+
+        private Hazard SelectedHazard() => _gmHazard.Selected >= 0 && _gmHazard.Selected < _gmHazards.Count ? _gmHazards[_gmHazard.Selected] : null;
+
+        // Uruchomione zagrożenie działa na jednostkę wybraną na górze panelu
+        private void HazardAct(Func<Hazard, Combatant, ActionResult> change)
+        {
+            if (SelectedHazard() is Hazard hazard)
+                GmAct(unit => change(hazard, unit));
         }
 
         private Combatant GmSelected() => _gmUnit.Selected >= 0 && _gmUnit.Selected < _gmUnits.Count ? _gmUnits[_gmUnit.Selected] : null;
@@ -149,6 +193,12 @@ namespace Tracefinder.UI
         {
             if (!_gmPanel.Visible)
                 return false;
+            if (_gmPlacing is HazardData placing)
+            {
+                _gmPlacing = null;
+                GmAct(_ => _encounter.GmPlaceHazard(placing, pos, !_gmHidden.ButtonPressed));
+                return true;
+            }
             if (_gmMove.ButtonPressed)
             {
                 _gmMove.ButtonPressed = false;

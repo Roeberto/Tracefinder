@@ -30,8 +30,10 @@ namespace Tracefinder.Combat
         // ---------- obrażenia ----------
 
         // Zwraca HP naprawdę stracone przez cel, po odpornościach, słabościach i tymczasowych HP
-        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false)
+        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false, IEnumerable<string> tags = null)
         {
+            List<string> materials = tags?.ToList() ?? new List<string>();
+            int special = materials.Count > 0 && !skipResistance ? target.TagWeakness(materials) : 0;
             int total = 0;
             int cutting = 0;
             foreach (DamagePart part in parts)
@@ -39,17 +41,22 @@ namespace Tracefinder.Combat
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
                     continue;
                 InterruptRegeneration(target, part.Type);
-                int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
+                // Słabość na materiał albo świętość liczy się raz na cios i nie sumuje się ze słabością na typ
+                int weakness = Math.Max(target.Weakness(part.Type), special);
+                special = 0;
+                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), GearResistance(target, part.Type)) - target.ModifierValue("resdown"), 0);
+                int change = skipResistance ? 0 : weakness - (part.IgnoresResistance ? 0 : resistance);
                 total += Math.Max(part.Amount + change, 0);
                 if (part.Type is "piercing" or "slashing")
                     cutting += Math.Max(part.Amount + change, 0);
             }
             if (target is MonsterCombatant { Hardness: > 0 } construct)
-                total -= construct.Hardness;
+                total -= materials.Contains("adamantine") ? construct.Hardness / 2 : construct.Hardness;
             if (total <= 0)
                 return 0;
 
             total = AbsorbWithScars(target, total, critical && source != null, parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed"));
+            total = AbsorbWithSalve(target, total, parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed"));
             total = TryForceShield(target, TryChampionReaction(source, target, total));
             if (total <= 0)
                 return 0;
@@ -57,10 +64,16 @@ namespace Tracefinder.Combat
             int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
+            if (parts.Any(p => p.Type == "fire") && Wields(target, "immolation"))
+                Ignite(target, "1d10", "fire");
+            if (parts.Any(p => p.Type == "void"))
+                SproutLife(target);
             (target as MonsterCombatant)?.StrainArmor(critical);
             TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
+            if (source != null && source.Side != target.Side)
+                source.Memory.HarmedFoe = true;
 
             if (wake && target.Has(Condition.Unconscious) && !target.Effects.Any(e => e.KeepsAsleep))
             {
@@ -99,6 +112,8 @@ namespace Tracefinder.Combat
             int before = target.Health.CurrentHp;
             target.Health.HealDamage(amount);
             MakeRoom(target);
+            if (fromSpell && target.Health.CurrentHp > before)
+                SproutLife(target);
             return target.Health.CurrentHp - before;
         }
 
@@ -171,12 +186,19 @@ namespace Tracefinder.Combat
         // Płaski test, gdy celu nie widać dobrze. Zero oznacza, że test nie jest potrzebny.
         public int ConcealmentDc(Combatant attacker, Combatant target)
         {
+            if (attacker.HasModifier("truesight") && !attacker.Has(Condition.Blinded) && !target.IsHiddenFrom(attacker))
+                return attacker.Has(Condition.Dazzled) ? ConcealedDc : 0;
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość
             bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker, target) <= 30;
+            if (attacker.HasModifier(EchoKind))
+                return attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible ? ConcealedDc : 0;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
+            // Iskry Beacon Shot zdradzają niewyraźny cel
+            if (target.HasModifier(BeaconKind) && !attacker.Has(Condition.Dazzled))
+                return 0;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
                 return catEye && !attacker.Has(Condition.Dazzled) ? 0 : ConcealedDc;
             return 0;
@@ -195,6 +217,9 @@ namespace Tracefinder.Combat
             if (dc == 0)
                 return null;
             int flat = Dice.Roll(Dice.DiceSize.D20, 1);
+            // Eye of Fortune: dwa rzuty i lepszy wynik
+            if (flat < dc && Wields(attacker, "luck"))
+                flat = Math.Max(flat, Dice.Roll(Dice.DiceSize.D20, 1));
             return flat >= dc ? null : $"{attacker.Name} nie widzi dobrze celu {target.Name}: {flat} przeciw DC {dc}, atak chybia.";
         }
 
@@ -220,6 +245,7 @@ namespace Tracefinder.Combat
             if (unit.IsOut)
                 return true;
             StartTurnFeats(unit);
+            StartGearTurn(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -227,6 +253,7 @@ namespace Tracefinder.Combat
             if (unit is MonsterCombatant monster)
                 StartMonsterTurn(monster);
             EnterMonsterAuras(unit);
+            StartTurnInHazards(unit);
             TickSpiritLink(unit);
             foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "start" && z.Contains(this, unit)).ToList())
                 TriggerZone(zone, unit);
@@ -278,6 +305,9 @@ namespace Tracefinder.Combat
             RemoveWhere(unit, e => e.End == EffectEnd.TargetTurnEnd && --e.Turns <= 0);
             foreach (Combatant other in _order)
                 RemoveWhere(other, e => e.Source == unit && e.End == EffectEnd.SourceTurnEnd && --e.Turns <= 0);
+            SettleWeapons(unit);
+            if (!unit.IsOut)
+                FightOnItsOwn(unit);
             EndUnsustained(unit);
             EndDiversion(unit);
             LosePrayer(unit);
@@ -307,7 +337,7 @@ namespace Tracefinder.Combat
         {
             foreach (PersistentDamage persistent in unit.Persistent.Values.ToList())
             {
-                int amount = DiceFormula.Roll(persistent.Formula);
+                int amount = Math.Max(DiceFormula.Roll(persistent.Formula) - PersistentResistance(unit), 0);
                 int dealt = DealDamage(null, unit, amount, persistent.Type);
                 int flat = Dice.Roll(Dice.DiceSize.D20, 1);
                 bool over = flat >= PersistentRecoveryDc || dealt == 0;
@@ -426,10 +456,12 @@ namespace Tracefinder.Combat
         }
 
         // Wejście w strefę podczas ruchu
-        private void EnterZones(Combatant unit)
+        // Zwraca true, gdy zagrożenie zatrzymało jednostkę
+        private bool EnterZones(Combatant unit)
         {
             foreach (ActiveZone zone in _zones.Where(z => (z.Zone?.When == "enter" || z.Zone?.AlsoOnEnter > 0) && z.Contains(this, unit)).ToList())
                 TriggerZone(zone, unit);
+            return EnterHazards(unit);
         }
 
         private void TriggerZone(ActiveZone zone, Combatant unit)

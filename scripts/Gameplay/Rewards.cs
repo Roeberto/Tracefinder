@@ -64,5 +64,16 @@ namespace Tracefinder.Gameplay
                 return 0;
             return CreatureXp[Math.Min(difference, 4) + 4];
         }
+
+        // Złożone zagrożenie, od poziomu drużyny -4 do +4; proste daje piątą część (AoN Rules ID 2665)
+        private static readonly int[] HazardXp = { 10, 15, 20, 30, 40, 60, 80, 120, 150 };
+
+        public static int HazardExperienceFor(int partyLevel, int hazardLevel, bool complex)
+        {
+            int difference = hazardLevel - partyLevel;
+            if (difference < -4)
+                return 0;
+            return HazardXp[Math.Min(difference, 4) + 4] / (complex ? 1 : 5);
+        }
     }
 }

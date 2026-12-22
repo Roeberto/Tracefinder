@@ -22,7 +22,7 @@ namespace Tracefinder.Combat
         public List<CombatAction> KnownActions(Combatant unit)
         {
             IEnumerable<CombatAction> own = unit is MonsterCombatant monster ? MonsterActions(monster) : [];
-            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit))).ToList();
+            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)
@@ -244,10 +244,17 @@ namespace Tracefinder.Combat
 
         private ActionResult Feint(ActionContext c, bool goading)
         {
-            int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.Perception);
+            bool glamorous = RaisesShield(c.Unit, "glamorous");
+            int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0) + (glamorous ? ItemBonusOver(c.Player, SkillName.Deception, 1) : 0);
+            Check.Result roll = Charmed(c.Unit, Check.Roll(bonus, 10 + c.Target.Perception));
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            if (glamorous && roll.Degree >= DegreeOfSuccess.Success && c.Player.Core.UsedToday("dazzling-feint") == 0)
+            {
+                c.Player.Core.UseToday("dazzling-feint");
+                Afflict(c.Target, c.Unit, "Dazzling Feint", Condition.Dazzled, 1, EffectEnd.SourceTurnStart, 1);
+                text += " Tarcza olśniewa cel.";
+            }
             // Overextending Feint: przeciw odsłoniętemu celowi zwód utrudnia mu ataki
             goading |= c.Unit.Knows("Overextending Feint") && (c.Target.IsOffGuard || IsFlanked(c.Unit, c.Target));
             if (roll.Degree >= DegreeOfSuccess.Success && goading)
@@ -336,7 +343,7 @@ namespace Tracefinder.Combat
         {
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
-            int feet = unit.Knows("Swift Sneak") ? unit.SpeedFeet : unit.SpeedFeet / 2;
+            int feet = unit.Knows("Swift Sneak") || unit.HasModifier(FullSneakKind) ? unit.SpeedFeet : unit.SpeedFeet / 2;
             return ReachableFor(unit, feet).Keys.ToList();
         }
 
@@ -352,7 +359,7 @@ namespace Tracefinder.Combat
             List<string> noticed = new();
             foreach (Combatant foe in unaware.Where(f => !f.IsOut))
             {
-                int total = natural + SkillOf(unit, SkillName.Stealth, foe) + HidingBonus(unit, foe);
+                int total = natural + SkillOf(unit, SkillName.Stealth, foe) + HidingBonus(unit, foe) + CharmBonus(unit);
                 if (CanHideFrom(unit, foe) && Check.Evaluate(natural, total, 10 + foe.Perception).Degree >= DegreeOfSuccess.Success)
                     unit.HiddenFrom[foe] = false;
                 else if (unit.HiddenFrom.Remove(foe))
@@ -378,6 +385,7 @@ namespace Tracefinder.Combat
                 hidden.HiddenFrom.Remove(unit);
                 found.Add(hidden.Name);
             }
+            found.AddRange(SeekHazards(unit, natural));
             return found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.";
         }
 
@@ -404,6 +412,9 @@ namespace Tracefinder.Combat
         {
             if (unit.SpeedFeet < 15)
                 return 0;
+            // Potion of Leaping: każdy skok jak zaklęcie Jump
+            if (unit.HasModifier("leap"))
+                return 30;
             int feet = unit.SpeedFeet >= 30 ? 15 : 10;
             return feet + (unit.Knows("Powerful Leap") ? 5 : 0) + (unit.Stance?.Feat == "Crane Stance" ? 5 : 0);
         }
@@ -518,6 +529,7 @@ namespace Tracefinder.Combat
                 return (flanked ? 1000 : 0) + away;
             }).First();
             target.Position = best;
+            EnterHazards(target);
             return BattleGrid.DistanceFeet(start, best);
         }
 

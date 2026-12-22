@@ -24,7 +24,10 @@ namespace Tracefinder.Items
         int StrengthRequired = 0,
         bool Flexible = false,
         bool Noisy = false,
-        bool Bulwark = false);
+        bool Bulwark = false)
+    {
+        public ArmorData Special { get; init; } // null przy zwykłym pancerzu
+    }
 
     // Wartości i ceny odczytane z danych systemu PF2e dla Foundry VTT (pakiet equipment). Ceny w srebrnikach, 1 gp = 10 sp.
     public static class ShopCatalog
@@ -43,7 +46,7 @@ namespace Tracefinder.Items
 
         public static readonly IReadOnlyList<Armor> Armors = ItemCatalog.File.Armors.Select(a => new Armor(
             a.Name, System.Enum.Parse<ArmorCategory>(a.Category, true), a.AcBonus, a.DexCap, a.PriceSp, a.ItemLevel, a.CheckPenalty, a.SpeedPenalty, a.Strength,
-            a.Traits.Contains("flexible"), a.Traits.Contains("noisy"), a.Traits.Contains("bulwark"))).ToList();
+            a.Traits.Contains("flexible"), a.Traits.Contains("noisy"), a.Traits.Contains("bulwark")) { Special = a.IsSpecial ? a : null }).ToList();
 
         public static IReadOnlyList<ShieldItem> Shields => ItemCatalog.File.Shields;
         public static readonly ShieldItem SteelShield = Shields.First(s => s.Name == "Steel Shield");
@@ -55,9 +58,9 @@ namespace Tracefinder.Items
 
         // Zwój rangi r jest przedmiotem poziomu 2r-1, a różdżka poziomu 2r+1
         public static int ScrollPriceSp(int rank) => ItemCatalog.File.ScrollPrices[rank - 1];
-        public static int WandPriceSp(int rank) => ItemCatalog.File.WandPrices[rank - 1];
+        public static int WandPriceSp(int rank, bool widened = false) => (widened ? ItemCatalog.File.WideningPrices : ItemCatalog.File.WandPrices)[rank - 1];
         public static int ScrollLevel(int rank) => rank == 10 ? 19 : 2 * rank - 1;
-        public static int WandLevel(int rank) => 2 * rank + 1;
+        public static int WandLevel(int rank, bool widened = false) => 2 * rank + (widened ? 2 : 1);
     }
 
     // Runy na pancerzu danej postaci
@@ -66,5 +69,14 @@ namespace Tracefinder.Items
         public int Potency { get; set; }
         public int Resilient { get; set; }
         public List<Rune> Properties { get; } = new();
+        public Talisman Talisman { get; set; }
+
+        // Runy, z którymi pancerz się kupuje
+        public static ArmorRunes For(Armor armor)
+        {
+            ArmorRunes runes = new() { Potency = armor.Special?.FundamentalRunes[0] ?? 0, Resilient = armor.Special?.FundamentalRunes[1] ?? 0 };
+            runes.Properties.AddRange((armor.Special?.PropertyRunes ?? []).Select(ItemCatalog.FindRune));
+            return runes;
+        }
     }
 }

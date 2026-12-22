@@ -55,6 +55,9 @@ namespace Tracefinder.UI
                     continue;
                 string label = $"{item.Name} x{core.CountOf(item)}";
                 string details = ItemText.Describe(item, ItemText.Summary(item));
+                // Rzeczy z własną akcją są na liście akcji, w grupie przedmiotów
+                if (item.IsActivated)
+                    continue;
                 if (item.IsBomb)
                 {
                     yield return new ItemUse
@@ -62,6 +65,24 @@ namespace Tracefinder.UI
                         Key = name, Label = label, Details = details, Cost = Encounter.BombCost(player),
                         Refusal = p => _encounter.BombRefusal(item, _encounter.UnitAt(p)), Use = p => _encounter.ThrowBomb(item, _encounter.UnitAt(p), null, UsesHeroPoint())
                     };
+                }
+                else if (item.IsAmmo)
+                {
+                    foreach (CarriedWeapon weapon in new[] { core.EquippedWeapon, core.OffHandWeapon }.Where(w => w != null && item.Ammo.Fits(w.Template)))
+                    {
+                        if (item.Ammo.Rule != "spellstrike")
+                            yield return new ItemUse { Key = name + weapon.Name, Label = $"{label} do {weapon.Name}", Details = details, Cost = Encounter.AmmoCost(item), Use = _ => _encounter.LoadAmmo(item, weapon) };
+                        else
+                        {
+                            foreach (SpellItem spell in Encounter.AmmoSpells(player, item))
+                                yield return new ItemUse { Key = name + weapon.Name + spell.Key, Label = $"{label}: {spell.Spell.Name} ({spell.Rank})", Details = details, Cost = Encounter.AmmoCost(item), Use = _ => _encounter.LoadAmmo(item, weapon, spell) };
+                        }
+                    }
+                }
+                else if (item.IsSnare)
+                {
+                    if (Encounter.SnareCost(player, item) > 0)
+                        yield return new ItemUse { Key = name, Label = label, Details = details, Cost = Encounter.SnareCost(player, item), Refusal = p => _encounter.SnareRefusal(item, p), Use = p => _encounter.SetSnare(item, p) };
                 }
                 else if (item.IsPoison)
                 {
@@ -79,9 +100,11 @@ namespace Tracefinder.UI
                 }
             }
             foreach (string key in core.Scrolls.Where(s => s.Value > 0).Select(s => s.Key))
-                yield return SpellUse(player, SpellItem.Parse(key), false);
+                yield return SpellUse(player, SpellItem.Parse(key), "scroll");
             foreach (string key in core.Wands.Where(w => core.UsedToday(w) == 0))
-                yield return SpellUse(player, SpellItem.Parse(key), true);
+                yield return SpellUse(player, SpellItem.Parse(key), "wand");
+            foreach (SpellItem spell in Staff.Spells(core, player.ClassStats, Staff.Held(core)).Where(s => s.Spell.WorksInCombat && _encounter.StaffRefusal(s) == null))
+                yield return SpellUse(player, spell, "staff");
             if (!Alchemy.Knows(core))
                 yield break;
 
@@ -100,14 +123,15 @@ namespace Tracefinder.UI
                 yield return new ItemUse { Key = "make" + formula.Name, Label = $"Stwórz: {formula.Name}", Details = $"Quick Alchemy, zostało fiolek: {Alchemy.VialsLeft(core)}.\n\n{ItemText.Describe(formula, ItemText.Summary(formula))}", Use = _ => _encounter.QuickAlchemy(formula) };
         }
 
-        private ItemUse SpellUse(PlayerCombatant player, SpellItem item, bool wand)
+        private ItemUse SpellUse(PlayerCombatant player, SpellItem item, string source)
         {
             Spell spell = item.Spell;
             int cost = spell.Actions;
             string choice = Spellcasting.ChoicesFor(player.Core, player.ClassStats, spell, item.Rank).FirstOrDefault()?.Value;
             bool aimed = Encounter.NeedsTarget(spell, item.Rank, cost);
             bool atPoint = Encounter.TargetsPoint(spell, item.Rank, cost);
-            string Refuse(GridPos pos)
+            string Refuse(GridPos pos) => _encounter.AsWidened(item.Widened, () => RefusalAt(pos));
+            string RefusalAt(GridPos pos)
             {
                 if (atPoint)
                     return _encounter.SpellPointRefusal(spell, pos, item.Rank, cost);
@@ -116,13 +140,18 @@ namespace Tracefinder.UI
             }
             return new ItemUse
             {
-                Key = (wand ? "wand" : "scroll") + item.Key,
-                Label = wand ? item.WandName : $"{item.ScrollName} x{player.Core.Scrolls[item.Key]}",
+                Key = source + item.Key,
+                Label = source switch
+                {
+                    "wand" => item.WandName,
+                    "staff" => $"Laska: {spell.Name}{(spell.IsCantrip ? "" : $" ({item.Rank}), ładunki {Staff.ChargesLeft(player.Core, player.ClassStats)}")}",
+                    _ => $"{item.ScrollName} x{player.Core.Scrolls[item.Key]}"
+                },
                 Details = SpellText.EntryFor(spell).Details,
-                Cost = cost,
+                Cost = cost + (item.Widened ? 1 : 0),
                 Refusal = aimed ? Refuse : null,
-                Use = p => _encounter.CastFromItem(item, wand, p, null, choice),
-                Preview = aimed ? p => _encounter.SpellCells(spell, p, item.Rank, cost) : null
+                Use = p => source == "staff" ? _encounter.CastFromStaff(item, p, null, choice) : _encounter.CastFromItem(item, source == "wand", p, null, choice),
+                Preview = aimed ? p => _encounter.AsWidened(item.Widened, () => _encounter.SpellCells(spell, p, item.Rank, cost)) : null
             };
         }
 

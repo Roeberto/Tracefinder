@@ -86,7 +86,7 @@ namespace Tracefinder.Tests
     // Każdy przedmiot z katalogu użyty naprawdę
     public class ItemCatalogTests
     {
-        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Select(c => c.Kind).Distinct().Select(k => new object[] { k });
+        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Where(c => c.IsTaken || c.IsBomb || c.IsPoison).Select(c => c.Kind).Distinct().Select(k => new object[] { k });
 
         [Theory]
         [MemberData(nameof(Kinds))]
@@ -97,6 +97,8 @@ namespace Tracefinder.Tests
                 Dice.SetSeed(7);
                 PlayerCombatant hero = ItemSetup.Hero("Fighter", 5, new GridPos(5, 5), WeaponList.Longsword);
                 MonsterCombatant foe = ItemSetup.Foe(7, 5, 1, 5000, item.Bomb?.OnlyUndead > 0 ? MonsterFactory.Ghoul : MonsterFactory.Bandit);
+                if (item.Bomb?.OnlyTrait is string trait)
+                    foe = new MonsterCombatant(MonsterList.StatblockOf(MonsterList.All.First(m => m.Traits.Contains(trait))), new GridPos(7, 5), trait);
                 PlayerCombatant ally = ItemSetup.Hero("Fighter", 5, new GridPos(5, 6), WeaponList.Longsword);
                 Encounter e = ItemSetup.Begin(hero, foe, ally);
                 hero.Core.AddItem(item);
@@ -126,13 +128,13 @@ namespace Tracefinder.Tests
         [Fact]
         public void CatalogIsComplete()
         {
-            Assert.Equal(94, WeaponList.All.Count);
+            Assert.Equal(97, WeaponList.All.Count);
             Assert.Equal(WeaponList.All.Count, WeaponList.All.Select(w => w.Name).Distinct().Count());
-            Assert.Equal(61, ItemCatalog.File.Runes.Count);
-            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.Effect != null, c.Name));
+            Assert.Equal(77, ItemCatalog.File.Runes.Count);
+            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.IsAmmo || c.IsSnare || c.IsActivated || c.Effect != null, c.Name));
             foreach (string kind in new[] { "potency", "striking", "armor-potency", "resilient" })
                 Assert.All(Enumerable.Range(1, 3), v => Assert.NotNull(ItemCatalog.FundamentalRune(kind, v)));
-            Assert.All(ItemCatalog.File.Worn, w => Assert.True(w.Bonuses.Count > 0 || w.Apex != null, w.Name));
+            Assert.All(ItemCatalog.File.Worn, w => Assert.True(w.HasPowers || w.Apex != null, w.Name));
         }
 
         [Fact]
@@ -641,7 +643,7 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(seed);
             Random random = new(seed);
-            PlayerCombatant hero = ItemSetup.Hero(className, level, new GridPos(4, 4), WeaponList.All[random.Next(WeaponList.All.Count)], "Double Slice", "Twin Takedown", "Twin Feint", "Dual Finisher", "Sticky Bomb", "Expanded Splash");
+            PlayerCombatant hero = ItemSetup.Hero(className, level, new GridPos(4, 4), WeaponList.All[random.Next(WeaponList.All.Count)], "Double Slice", "Twin Takedown", "Twin Feint", "Dual Finisher", "Sticky Bomb", "Expanded Splash", "Snare Crafting", "Lightning Snares");
             CharacterCore core = hero.Core;
             PlayerCombatant ally = ItemSetup.Hero("Fighter", level, new GridPos(4, 5), WeaponList.Longsword);
             core.EquippedArmor = ShopCatalog.Armors[random.Next(ShopCatalog.Armors.Count)];
@@ -660,6 +662,20 @@ namespace Tracefinder.Tests
             }
             foreach (Consumable item in ItemCatalog.Consumables.OrderBy(_ => random.Next()).Take(14))
                 core.AddItem(item);
+            // Co druga walka toczy się magicznym egzemplarzem, a na wszystkim wiszą losowe talizmany
+            if (random.Next(2) == 0)
+            {
+                core.EquippedWeapon = new CarriedWeapon(WeaponList.Magic[random.Next(WeaponList.Magic.Count)]);
+                core.Inventory.Add(core.EquippedWeapon);
+                core.OffHandWeapon = null;
+                if (core.EquippedWeapon.Template.HandsToAttack == 1)
+                    core.TakeShield(ShopCatalog.Shields.Where(s => s.IsSpecial).OrderBy(_ => random.Next()).First());
+            }
+            foreach (TalismanSlot slot in Talismans.Slots(core))
+            {
+                if (ItemCatalog.Talismans.Where(slot.Fits).OrderBy(_ => random.Next()).FirstOrDefault() is Talisman talisman)
+                    slot.Set(talisman);
+            }
             foreach (int rank in Enumerable.Range(1, 9))
             {
                 List<Spell> offered = SpellItem.Offered(core, hero.ClassStats, rank);
@@ -680,13 +696,25 @@ namespace Tracefinder.Tests
                 Combatant foe = foes.FirstOrDefault(f => !f.IsOut);
                 foreach (Consumable item in ItemCatalog.Consumables.Where(c => core.CountOf(c) > 0))
                 {
-                    if (item.IsBomb && e.BombRefusal(item, foe) == null && hero.Actions.MainActions >= Encounter.BombCost(hero))
+                    if (item.IsAmmo)
+                    {
+                        SpellItem spell = item.Ammo.Rule == "spellstrike" ? Encounter.AmmoSpells(hero, item).OrderBy(_ => random.Next()).FirstOrDefault() : null;
+                        if (e.AmmoRefusal(item, core.EquippedWeapon, spell) == null && hero.Actions.MainActions >= Encounter.AmmoCost(item))
+                            moves.Add(() => e.LoadAmmo(item, core.EquippedWeapon, spell));
+                    }
+                    else if (item.IsSnare)
+                    {
+                        GridPos spot = new(hero.Position.X + 1, hero.Position.Y);
+                        if (e.SnareRefusal(item, spot) == null && hero.Actions.MainActions >= Encounter.SnareCost(hero, item))
+                            moves.Add(() => e.SetSnare(item, spot));
+                    }
+                    else if (item.IsBomb && e.BombRefusal(item, foe) == null && hero.Actions.MainActions >= Encounter.BombCost(hero))
                         moves.Add(() => e.ThrowBomb(item, foe));
                     else if (item.IsPoison && e.PoisonRefusal(item, core.EquippedWeapon) == null && hero.Actions.MainActions >= Encounter.PoisonCost(hero))
                         moves.Add(() => e.ApplyPoison(item, core.EquippedWeapon));
-                    else if (!item.IsBomb && !item.IsPoison && e.ItemRefusal(item, ally) == null)
+                    else if (item.IsTaken && e.ItemRefusal(item, ally) == null)
                         moves.Add(() => e.UseItem(item, ally));
-                    else if (!item.IsBomb && !item.IsPoison && e.ItemRefusal(item, hero) == null)
+                    else if (item.IsTaken && e.ItemRefusal(item, hero) == null)
                         moves.Add(() => e.UseItem(item));
                 }
                 foreach (CombatAction action in e.KnownActions(hero).Where(a => a.Group == ActionGroup.Item || a.Need == StrikeNeed.TwoWeapons))

@@ -152,7 +152,7 @@ namespace Tracefinder.Combat
             if (foes.Count == 0)
                 return false;
             int Distance(GridPos pos) => foes.Min(f => Encounter.FeetFrom(unit, pos, f));
-            GridPos best = encounter.StrideTargets().Keys.OrderByDescending(Distance).FirstOrDefault(unit.Position);
+            GridPos best = encounter.SafeStrideTargets(out _).Keys.OrderByDescending(Distance).FirstOrDefault(unit.Position);
             return Distance(best) > Distance(unit.Position) && encounter.Stride(best).Success;
         }
 
@@ -160,7 +160,7 @@ namespace Tracefinder.Combat
         {
             int current = BattleGrid.DistanceFeet(unit, foe);
             GridPos? best = null;
-            foreach (GridPos target in encounter.StepTargets())
+            foreach (GridPos target in encounter.StepTargets().Where(p => !encounter.IsRisky(unit, p)))
             {
                 int distance = Encounter.FeetFrom(unit, target, foe);
                 if (distance > current)
@@ -256,14 +256,22 @@ namespace Tracefinder.Combat
         private static bool MoveToward(Encounter encounter, Combatant unit, Combatant foe)
         {
             // Duży stwór szuka drogi do miejsc obok wroga, w których się zmieści
-            Dictionary<GridPos, int> toFoe = unit.Width == 1
-                ? Movement.Reachable(encounter.Grid, foe.Position, UnlimitedFeet, _ => false, _ => false)
-                : Movement.Distances(encounter.Grid, encounter.PlacesNextTo(unit, foe), UnlimitedFeet, unit.Width);
+            Dictionary<GridPos, int> DistancesToFoe(HashSet<GridPos> avoided) => unit.Width == 1
+                ? Movement.Reachable(encounter.Grid, foe.Position, UnlimitedFeet, avoided.Contains, _ => false)
+                : Movement.Distances(encounter.Grid, encounter.PlacesNextTo(unit, foe), UnlimitedFeet, unit.Width, avoided.Contains);
+            Dictionary<GridPos, int> targets = encounter.SafeStrideTargets(out HashSet<GridPos> hazards);
+            Dictionary<GridPos, int> toFoe = DistancesToFoe(hazards);
+            // Bez drogi dookoła zagrożenia zostaje tylko przejście przez nie
+            if (hazards.Count > 0 && !toFoe.ContainsKey(unit.Position))
+            {
+                targets = encounter.StrideTargets();
+                toFoe = DistancesToFoe([]);
+            }
             int current = toFoe.GetValueOrDefault(unit.Position, int.MaxValue);
 
             GridPos? best = null;
             int bestDistance = current;
-            foreach (KeyValuePair<GridPos, int> target in encounter.StrideTargets())
+            foreach (KeyValuePair<GridPos, int> target in targets)
             {
                 if (toFoe.TryGetValue(target.Key, out int distance) && distance < bestDistance)
                 {

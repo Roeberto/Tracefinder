@@ -167,7 +167,7 @@ namespace Tracefinder.Character
             Strikes = Strikes.Select(ToStrike).ToList()
         };
 
-        private static MonsterStrike ToStrike(MonsterStrikeData data)
+        internal static MonsterStrike ToStrike(MonsterStrikeData data)
         {
             string formula = data.Damage[0];
             int sign = formula.IndexOfAny(['+', '-']);

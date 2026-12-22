@@ -11,11 +11,17 @@ namespace Tracefinder.Combat
     // Opis akcji z feata jest ten sam co w oknie wyboru featów (FeatList.Summaries).
     public partial class Encounter
     {
-        public static readonly IReadOnlyList<CombatAction> AllActions = BuildActions();
+        public static IReadOnlyList<CombatAction> AllActions => ActionCatalog.All;
+
+        // Osobna klasa, bo katalog korzysta z pól statycznych z innych plików Encounter, a te muszą już być gotowe
+        private static class ActionCatalog
+        {
+            internal static readonly IReadOnlyList<CombatAction> All = BuildActions();
+        }
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions(), .. TalismanActions(), .. GearActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction
@@ -36,8 +42,9 @@ namespace Tracefinder.Combat
         [
             new()
             {
-                Name = "Seek", Summary = "Wypatrujesz ukrytych wrogów: Percepcja przeciw ich Skradaniu.",
-                Refusal = c => c.Encounter.SeekRefusal(c.Unit), Run = c => c.Encounter.Seek(c)
+                Name = "Seek", Summary = "Wypatrujesz ukrytych wrogów i zagrożeń: Percepcja przeciw ich Skradaniu.",
+                // Odmowa zdradzałaby graczowi, że nic tu nie ma
+                Refusal = c => c.Unit is PlayerCombatant ? null : c.Encounter.SeekRefusal(c.Unit), Run = c => c.Encounter.Seek(c)
             },
             new()
             {

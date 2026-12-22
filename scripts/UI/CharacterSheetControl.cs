@@ -268,7 +268,7 @@ namespace Tracefinder.UI
             if (_character.HasShield)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = $"{_character.Shield.Name}: {_character.ShieldHp} z {_character.Shield.MaxHp} HP{(_character.ShieldInHand ? "" : ", schowana")}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                row.AddChild(new Label { Text = $"{_character.Shield.Name}: {_character.ShieldHp} z {_character.ShieldMaxHp} HP{(_character.ShieldInHand ? "" : ", schowana")}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
                 Button stow = new() { Text = _character.ShieldStowed ? "Noś w ręku" : "Schowaj" };
                 stow.Pressed += () => Change(() =>
                 {
@@ -278,8 +278,11 @@ namespace Tracefinder.UI
                 row.AddChild(stow);
                 list.AddChild(row);
             }
+            GearRows.Fill(list, _character, _class, () => Change(() => CharacterStorage.SaveIfAlreadyStored(_character)));
             foreach (WornItem item in _character.Worn)
                 list.AddChild(new Label { Text = $"{item.Name}: {ItemText.Bonuses(item)}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            if (_character.Goods.Count > 0)
+                list.AddChild(new Label { Text = "Dobytek: " + string.Join(", ", _character.Goods.Select(g => $"{g.Key} x{g.Value}")), AutowrapMode = TextServer.AutowrapMode.WordSmart });
             foreach (string item in ShopControl.OwnedItems(_character))
                 list.AddChild(new Label { Text = item, AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }

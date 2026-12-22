@@ -36,7 +36,7 @@ namespace Tracefinder.Combat
         {
             if (Current is not PlayerCombatant player || player.Core.CountOf(item) <= 0)
                 return "Nie ma takiego przedmiotu.";
-            if (item.IsBomb || item.IsPoison)
+            if (!item.IsTaken)
                 return "Tego się nie pije.";
             if (player.Form != null)
                 return "W formie bojowej to niemożliwe.";
@@ -123,6 +123,8 @@ namespace Tracefinder.Combat
                 return "W formie bojowej to niemożliwe.";
             if (target != null && bomb.Bomb.OnlyUndead > 0 && !target.IsUndead)
                 return $"{bomb.Name} działa tylko na nieumarłych.";
+            if (target != null && bomb.Bomb.OnlyTrait != null && !target.HasTrait(bomb.Bomb.OnlyTrait))
+                return $"{bomb.Name} rani tylko istoty z cechą {bomb.Bomb.OnlyTrait}.";
             return StrikeRefusal(player, target, BombStrike(player, bomb, null));
         }
 
@@ -155,14 +157,15 @@ namespace Tracefinder.Combat
             StrikeOption strike = BombStrike(player, bomb, type);
             string damageType = strike.EnergyType;
             int splash = SplashOf(player, bomb);
+            bool lit = data.IgnitionDc == 0 || Dice.Roll(Dice.DiceSize.D20, 1) >= data.IgnitionDc;
             StrikeResult result = MakeStrike(player, target, strike, new StrikeSpec
             {
                 DamageModifier = bomb.FlatDamage,
-                NoDamage = data.Formula == null,
+                NoDamage = data.Formula == null || !lit,
                 Splash = new DamagePart(splash, damageType),
                 UseHeroPoint = useHeroPoint
             });
-            string extra = "";
+            string extra = lit || !result.Hit ? "" : " Oliwa się nie zapala.";
             // Rozbryzg nie działa tylko przy krytycznym pudle; bez rzutu nie było ataku
             if (result.Roll != null && result.Degree > DegreeOfSuccess.CriticalFailure && splash > 0)
                 extra += Splash(player, target, bomb, splash, damageType, result.Hit);
@@ -492,7 +495,44 @@ namespace Tracefinder.Combat
             if (SpellItemRefusal(item, wand) is string refusal)
                 return new ActionResult(false, refusal);
             Combatant target = UnitAt(point) ?? (item.Spell.Heals ? PatientAt(point) : null);
-            return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand);
+            if (!item.Widened)
+                return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand ? ItemSource.Wand : ItemSource.Scroll);
+            // Wand of Widening: dodatkowa akcja, a obszar liczy się jak po Widen Spell
+            if (Current.Actions.MainActions < item.Spell.Actions + 1)
+                return new ActionResult(false, "Za mało akcji.");
+            string before = Current.Memory.LastAction;
+            Combatant caster = Current;
+            caster.Memory.LastAction = "Widen Spell";
+            ActionResult result = CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, ItemSource.Wand);
+            if (result.Success)
+                caster.Actions.UseMainAction(1);
+            else
+                caster.Memory.LastAction = before;
+            return result;
+        }
+
+        // Podgląd różdżki Widening: obszar i zasięg liczone tak, jakby zaklęcie było już poszerzone
+        public T AsWidened<T>(bool widened, Func<T> look)
+        {
+            if (!widened || Current == null)
+                return look();
+            string before = Current.Memory.LastAction;
+            Current.Memory.LastAction = "Widen Spell";
+            T seen = look();
+            Current.Memory.LastAction = before;
+            return seen;
+        }
+
+        private enum ItemSource { Scroll, Wand, Staff }
+
+        public string StaffRefusal(SpellItem spell) => Current is PlayerCombatant player ? Staff.Refusal(player.Core, player.ClassStats, spell) : "Ta jednostka nie używa lasek.";
+
+        public ActionResult CastFromStaff(SpellItem spell, GridPos point, int? actions = null, string choice = null)
+        {
+            if (StaffRefusal(spell) is string refusal)
+                return new ActionResult(false, refusal);
+            Combatant target = UnitAt(point) ?? (spell.Spell.Heals ? PatientAt(point) : null);
+            return CastSpellAt(spell.Spell, point, target, spell.Rank, actions, choice, spell, ItemSource.Staff);
         }
 
         // ---------- druga ręka ----------
@@ -600,15 +640,21 @@ namespace Tracefinder.Combat
             Rune fortification = player.Core.ArmorProperties.FirstOrDefault(r => r.Rule == "fortification");
             if (fortification == null || Dice.Roll(Dice.DiceSize.D20, 1) < fortification.Value)
                 return roll;
+            TurnScaleViolet(player);
             extras += " Fortification: zwykłe trafienie.";
             return roll with { Degree = DegreeOfSuccess.Success };
         }
 
-        private static IEnumerable<Rune> RunesOn(StrikeOption strike) => strike.RuneSource?.PropertyRunes ?? Enumerable.Empty<Rune>();
-
-        private static IEnumerable<DamagePart> RuneDamage(StrikeOption strike, Combatant target)
+        // Hunter's Anthem gra na zdobycz łowcy jak runa Thundering
+        private static IEnumerable<Rune> RunesOn(Combatant attacker, StrikeOption strike, Combatant target)
         {
-            foreach (Rune rune in RunesOn(strike))
+            IEnumerable<Rune> runes = strike.RuneSource?.ActiveRunes ?? [];
+            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Prey == target ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
+        }
+
+        private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target, Consumable ammo = null)
+        {
+            foreach (Rune rune in RunesOn(attacker, strike, target).Where(r => ammo?.Ammo.Rule != "storm" || r.Rule != "arc"))
             {
                 if (rune.Damage != null)
                     yield return new DamagePart(DiceFormula.Roll(rune.Damage[0]), rune.Damage[1], rune.IgnoresResistance > 0);
@@ -620,10 +666,10 @@ namespace Tracefinder.Combat
         private string RunesAfterHit(Combatant attacker, Combatant target, StrikeOption strike, bool critical, StrikeResult result)
         {
             List<string> texts = new();
-            foreach (Rune rune in RunesOn(strike).ToList())
+            foreach (Rune rune in RunesOn(attacker, strike, target).ToList())
             {
                 if (rune.Rule == "shockwave")
-                    texts.AddRange(RuneWave(attacker, target, 5, int.MaxValue, _ => strike.Weapon.DiceNumber + strike.RuneSource.StrikingRune, "bludgeoning"));
+                    texts.AddRange(RuneWave(attacker, target, 5, int.MaxValue, _ => strike.Weapon.DiceNumber + strike.RuneSource.EffectiveStriking, "bludgeoning"));
                 if (critical && rune.Rule == "arc")
                     texts.AddRange(RuneWave(attacker, target, 10, 2, _ => DiceFormula.Roll(rune.Damage[0]), rune.Damage[1]));
                 if (target.IsOut)

@@ -34,6 +34,7 @@ namespace Tracefinder.UI
         private bool _ownSilver;
         private int _encounterSilver;
         private readonly List<GmFoe> _foes = new();
+        private readonly List<string> _hazards = new();
 
         private QuestKind _kind;
         private string _title = "";
@@ -278,14 +279,26 @@ namespace Tracefinder.UI
             PickEntry Entry(string kind, string label, ItemData item, string summary) => new($"{kind}:{item.Name}", $"{label}: {item.Name} ({item.ItemLevel})", ItemText.Describe(item, summary));
             foreach (Consumable item in ItemCatalog.Consumables.OrderBy(c => c.ItemLevel).ThenBy(c => c.Name))
                 yield return Entry("consumable", "Zużywalny", item, ItemText.Summary(item));
-            foreach (Equipment.Weapon weapon in WeaponList.All)
-                yield return new PickEntry("weapon:" + weapon.Name, "Broń: " + weapon.Name, ItemText.Describe(weapon));
+            foreach (Talisman talisman in ItemCatalog.Talismans.OrderBy(t => t.ItemLevel).ThenBy(t => t.Name))
+                yield return Entry("talisman", "Talizman", talisman, ItemText.Summary(talisman));
+            foreach (Equipment.Weapon weapon in WeaponList.All.Concat(WeaponList.Magic))
+                yield return new PickEntry("weapon:" + weapon.Name, weapon.Special == null ? "Broń: " + weapon.Name : $"Magiczna broń: {weapon.Name} ({weapon.ItemLevel})", ItemText.Describe(weapon));
+            foreach (WeaponMaterial material in WeaponMaterial.All)
+            {
+                for (int grade = 1; grade <= 3; grade++)
+                {
+                    if (material.Grades[grade - 1] is (int level, _))
+                        yield return new PickEntry($"material:{material.Id}@{grade}", $"Materiał broni w ręku: {material.Label}, {ShopControl.GradeText(grade)} ({level})", "Broń, którą postać trzyma, zmienia materiał.");
+                }
+            }
             foreach (Armor armor in ShopCatalog.Armors)
-                yield return new PickEntry("armor:" + armor.Name, "Pancerz: " + armor.Name, $"AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, poziom {armor.ItemLevel}");
+                yield return new PickEntry("armor:" + armor.Name, "Pancerz: " + armor.Name, $"AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, poziom {armor.ItemLevel}" + (armor.Special == null ? "" : $"\n{ItemText.Summary(armor.Special, true)}\n\n{armor.Special.Text}"));
             foreach (ShieldItem shield in ShopCatalog.Shields)
-                yield return Entry("shield", "Tarcza", shield, $"AC +{shield.AcBonus}, twardość {shield.Hardness}, {shield.MaxHp} HP");
+                yield return Entry("shield", "Tarcza", shield, $"AC +{shield.AcBonus}, twardość {shield.Hardness}, {shield.MaxHp} HP{(shield.IsSpecial ? "\n" + ItemText.Summary(shield) : "")}");
             foreach (WornItem worn in ItemCatalog.File.Worn.OrderBy(w => w.ItemLevel).ThenBy(w => w.Name))
                 yield return Entry("worn", "Noszony", worn, ItemText.Bonuses(worn));
+            foreach (GoodsItem goods in ItemCatalog.File.Goods)
+                yield return Entry("goods", goods.Kind, goods, ItemText.Summary(goods));
             foreach (Spell spell in SpellList.All.Where(s => !s.IsCantrip && !s.IsFocus && !s.IsRitual && s.WorksInCombat).OrderBy(s => s.DataRank).ThenBy(s => s.Name))
             {
                 SpellItem scroll = new(spell, spell.DataRank);
@@ -304,6 +317,15 @@ namespace Tracefinder.UI
             });
         }
 
+        // Zagrożenia bez mechaniki GM może postawić w walce jako znacznik i rozstrzygnąć sam
+        public static IEnumerable<PickEntry> HazardEntries(bool workingOnly)
+        {
+            IEnumerable<HazardData> snares = workingOnly ? [] : ItemCatalog.Consumables.Where(c => c.IsSnare).Select(c => HazardList.ByName(c.Name));
+            return HazardList.All.Where(h => h.Works || !workingOnly).Concat(snares).Select(h => new PickEntry(h.Name, $"{h.Name} ({h.Level}{(h.IsComplex ? ", złożone" : "")})",
+                $"[b]{h.Name}[/b]\n{(h.Works ? "" : "Tylko znacznik na mapie: skutki rozstrzyga GM.\n")}Wykrycie DC {h.StealthDc} ({h.StealthRank}){(h.CanBeBroken ? $", AC {h.ArmorClass}, HP {h.MaxHp}, twardość {h.Hardness}" : "")}\n"
+                + $"Rozbrajanie: {string.Join(", ", h.Disables.Select(d => $"{UiText.SkillName(d.Skill)} DC {d.Dc} ({d.Rank})"))}{(h.DisableSuccesses > 1 ? $", sukcesów: {h.DisableSuccesses}" : "")}\n{h.Description}\n{string.Join("\n", h.Texts.Select(t => $"[b]{t[0]}[/b] {t[1]}"))}"));
+        }
+
         public static readonly IReadOnlyList<(string, CreatureAdjustment)> Adjustments =
             [("zwykły", CreatureAdjustment.None), ("elite", CreatureAdjustment.Elite), ("weak", CreatureAdjustment.Weak)];
 
@@ -313,11 +335,11 @@ namespace Tracefinder.UI
             ("Osada", GmGround.Settlement), ("Sala", GmGround.Hall), ("Twierdza", GmGround.Keep)
         ];
 
-        private GmEncounter Draft() => new() { Name = _encounterName.Trim(), Foes = _foes.ToList(), Ground = _ground, Silver = _ownSilver ? _encounterSilver * ShopCatalog.SilverPerGold : null };
+        private GmEncounter Draft() => new() { Name = _encounterName.Trim(), Foes = _foes.ToList(), Hazards = _hazards.ToList(), Ground = _ground, Silver = _ownSilver ? _encounterSilver * ShopCatalog.SilverPerGold : null };
 
-        private string RatingText(IEnumerable<GmFoe> foes)
+        private string RatingText(IEnumerable<GmFoe> foes, IEnumerable<string> hazards)
         {
-            EncounterRating rating = _campaign.RateEncounter(foes);
+            EncounterRating rating = _campaign.RateEncounter(foes, hazards);
             return $"{rating.Experience} XP, {(rating.BeyondExtreme ? "ponad Extreme" : rating.Threat?.ToString() ?? "Trivial")}";
         }
 
@@ -354,6 +376,18 @@ namespace Tracefinder.UI
                 });
             }
 
+            for (int i = 0; i < _hazards.Count; i++)
+            {
+                int index = i;
+                HFlowContainer row = Row(_body);
+                row.AddChild(new Label { Text = $"Zagrożenie: {_hazards[i]}, poziom {HazardList.ByName(_hazards[i]).Level}", CustomMinimumSize = new Vector2(360, 0), SizeFlagsVertical = SizeFlags.ShrinkCenter });
+                AddButton(row, "HazardRemove" + i, "Usuń", () =>
+                {
+                    _hazards.RemoveAt(index);
+                    Refresh();
+                });
+            }
+
             _body.AddChild(new Label { Name = "RatingLabel", ThemeTypeVariation = "SideTitle" });
             ShowRating();
             HFlowContainer actions = Row(_body);
@@ -362,11 +396,22 @@ namespace Tracefinder.UI
                 _foes.Add(new GmFoe(name));
                 Refresh();
             }));
+            AddButton(actions, "AddHazard", "Dodaj zagrożenie...", () => _picker.Open("Zagrożenia z GM Core", HazardEntries(true), name =>
+            {
+                if (_hazards.Count >= Campaign.MaxGmHazards)
+                {
+                    Say($"W starciu zmieszczą się najwyżej {Campaign.MaxGmHazards} zagrożenia.");
+                    return;
+                }
+                _hazards.Add(name);
+                Refresh();
+            }));
             AddButton(actions, "SaveEncounter", "Zapisz starcie", () => Say(_campaign.SaveGmEncounter(Draft()) ?? "Starcie zapisane."));
             AddButton(actions, "FightDraft", "Walcz teraz", () => Fight(_campaign.GmPlan(Draft())));
             AddButton(actions, "ClearDraft", "Wyczyść", () =>
             {
                 _foes.Clear();
+                _hazards.Clear();
                 _encounterName = "";
                 Refresh();
             });
@@ -378,13 +423,15 @@ namespace Tracefinder.UI
             foreach (GmEncounter saved in _campaign.GmEncounters)
             {
                 HFlowContainer row = Row(_body);
-                row.AddChild(new Label { Text = $"{saved.Name}: {string.Join(", ", saved.Foes.Select(f => $"{f.Count}x {f.Name}{(f.Adjustment == CreatureAdjustment.None ? "" : f.Adjustment == CreatureAdjustment.Elite ? " elite" : " weak")}"))} ({RatingText(saved.Foes)})", SizeFlagsVertical = SizeFlags.ShrinkCenter });
+                row.AddChild(new Label { Text = $"{saved.Name}: {string.Join(", ", saved.Foes.Select(f => $"{f.Count}x {f.Name}{(f.Adjustment == CreatureAdjustment.None ? "" : f.Adjustment == CreatureAdjustment.Elite ? " elite" : " weak")}").Concat(saved.Hazards))} ({RatingText(saved.Foes, saved.Hazards)})", SizeFlagsVertical = SizeFlags.ShrinkCenter });
                 AddButton(row, "FightSaved", "Walcz teraz", () => Fight(_campaign.GmPlan(saved)));
                 AddButton(row, "EditSaved", "Edytuj", () =>
                 {
                     (_encounterName, _ground, _ownSilver, _encounterSilver) = (saved.Name, saved.Ground, saved.Silver != null, (saved.Silver ?? 0) / ShopCatalog.SilverPerGold);
                     _foes.Clear();
                     _foes.AddRange(saved.Foes);
+                    _hazards.Clear();
+                    _hazards.AddRange(saved.Hazards);
                     Refresh();
                 });
                 AddButton(row, "RemoveSaved", "Usuń", () =>
@@ -398,7 +445,7 @@ namespace Tracefinder.UI
         private void ShowRating()
         {
             int count = _foes.Sum(f => f.Count);
-            _body.GetNode<Label>("RatingLabel").Text = $"Trudność dla drużyny na poziomie {_campaign.PartyLevel}: {RatingText(_foes)}. Potworów: {count} z najwyżej {Campaign.MaxGmFoes}.";
+            _body.GetNode<Label>("RatingLabel").Text = $"Trudność dla drużyny na poziomie {_campaign.PartyLevel}: {RatingText(_foes, _hazards)}. Potworów: {count} z najwyżej {Campaign.MaxGmFoes}.";
         }
 
         private void Fight(EncounterPlan plan)

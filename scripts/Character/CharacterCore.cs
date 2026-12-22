@@ -447,7 +447,7 @@ namespace Tracefinder.Character
 
         public int ComputeAttackBonus(CarriedWeapon weapon, ClassStats classStats, bool thrown = false)
         {
-            return ComputeAttackBonus(weapon.Template, classStats, thrown) + weapon.PotencyRune;
+            return ComputeAttackBonus(weapon.Template, classStats, thrown) + weapon.EffectivePotency;
         }
 
         // Wręcz i rzut dodają SIŁ. Propulsive daje połowę dodatniej SIŁ, a ujemną w całości.

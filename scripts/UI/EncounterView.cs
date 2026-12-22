@@ -856,7 +856,7 @@ namespace Tracefinder.UI
             AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
-            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
+            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.EffectiveStriking ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
         }
 
         private static void AddChip(HFlowContainer chips, string text, Color color)
@@ -979,7 +979,7 @@ namespace Tracefinder.UI
         {
             int map = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), unit.Actions.AttacksThisTurn);
             int attack = unit.AttackBonus(strike, false);
-            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0);
+            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.EffectiveStriking ?? 0);
             if (strike.Carried != null && !strike.Carried.IsLoaded)
                 return "Broń trzeba przygotować.";
             string traits = UiText.TraitList(strike.Weapon);

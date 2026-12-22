@@ -642,7 +642,14 @@ namespace Tracefinder.Combat
             // After You: postać z wyboru rusza ostatnia
             if (unit.Knows("After You") && unit.Knows("Panache"))
                 return 0;
-            return Dice.Roll(Dice.DiceSize.D20, 1) + unit.InitiativeBonus + unit.ModifierValue("initiative") + (unit.Knows("Swaggering Initiative") ? 2 : 0);
+            int natural = Dice.Roll(Dice.DiceSize.D20, 1);
+            // Eye of Apprehension: dwa rzuty, liczy się lepszy
+            if (ReadyTalisman(unit, "eye") is Talisman eye)
+            {
+                SpendTalisman((PlayerCombatant)unit, eye);
+                natural = Math.Max(natural, Dice.Roll(Dice.DiceSize.D20, 1));
+            }
+            return natural + unit.InitiativeBonus + unit.ModifierValue("initiative") + (unit.Knows("Swaggering Initiative") ? 2 : 0);
         }
 
         private void SwaggerIn()
