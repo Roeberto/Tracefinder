@@ -19,7 +19,11 @@ public partial class MainMenu : Control
 		continueButton.Disabled = !CampaignStorage.HasSave;
 		continueButton.Pressed += OnContinue;
 		GetNode<Button>("%NewGameButton").Pressed += OnNewGame;
-		GetNode<Button>("%QuitButton").Pressed += () => GetTree().Quit();
+		Button quit = GetNode<Button>("%QuitButton");
+		CheckBox sound = new() { Name = "SoundCheck", Text = "Dźwięki walki", ButtonPressed = Sound.Enabled, SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
+		sound.Toggled += enabled => Sound.Enabled = enabled;
+		quit.AddSibling(sound);
+		quit.Pressed += () => GetTree().Quit();
 	}
 
 	private void OnContinue()

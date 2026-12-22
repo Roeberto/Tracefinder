@@ -21,7 +21,20 @@ namespace Tracefinder.Combat
     {
         public string Name { get; protected init; } = "";
         public Side Side { get; protected init; }
-        public GridPos Position { get; set; }
+        // Kolejne pola ruchu, żeby interfejs mógł pokazać drogę, a nie tylko jej koniec
+        public event Action<GridPos> Moved;
+        private GridPos _position;
+        public GridPos Position
+        {
+            get => _position;
+            set
+            {
+                if (_position == value)
+                    return;
+                _position = value;
+                Moved?.Invoke(value);
+            }
+        }
         public int Initiative { get; set; }
         public ActionTracker Actions { get; } = new();
         public bool ShieldRaised { get; set; }

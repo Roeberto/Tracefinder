@@ -34,6 +34,17 @@ namespace Tracefinder.UI
         private Encounter _encounter;
         private FastNoiseLite _patches;
 
+        // Żeton dogania prawdziwą pozycję pole po polu, a zmiana HP pokazuje liczbę nad jednostką
+        private const float TokenSpeed = 11f;
+        private const float FloaterSeconds = 1.1f;
+        private const float FlashSeconds = 0.3f;
+        private record Floater(Combatant Unit, string Text, Color Color) { public float Age { get; set; } }
+        private readonly Dictionary<Combatant, Vector2> _shown = new();
+        private readonly Dictionary<Combatant, Queue<GridPos>> _path = new();
+        private readonly Dictionary<Combatant, int> _shownHp = new();
+        private readonly Dictionary<Combatant, float> _flash = new();
+        private readonly List<Floater> _floaters = new();
+
         public event Action<GridPos> CellClicked;
         public Location Location { get; set; }
         public HashSet<GridPos> Highlighted { get; } = new();
@@ -44,6 +55,7 @@ namespace Tracefinder.UI
             set
             {
                 _encounter = value;
+                TrackUnits();
                 Build();
             }
         }
@@ -67,6 +79,92 @@ namespace Tracefinder.UI
                 _ground.Size = new Vector2(_encounter.Grid.Width, _encounter.Grid.Height) * CellSize;
             }
             QueueRedraw();
+        }
+
+        // ---------- animacje ----------
+
+        private void TrackUnits()
+        {
+            foreach (Combatant unit in _encounter.Combatants)
+            {
+                Queue<GridPos> path = new();
+                _shown[unit] = new Vector2(unit.Position.X, unit.Position.Y);
+                _path[unit] = path;
+                _shownHp[unit] = unit.Health.CurrentHp;
+                unit.Moved += path.Enqueue;
+            }
+        }
+
+        public override void _Process(double delta)
+        {
+            if (_encounter == null)
+                return;
+
+            float step = (float)delta;
+            bool changed = _floaters.Count > 0 || _flash.Count > 0;
+            foreach (Combatant unit in _encounter.Combatants)
+            {
+                changed |= MoveToken(unit, step * TokenSpeed);
+                int difference = unit.Health.CurrentHp - _shownHp[unit];
+                if (difference == 0)
+                    continue;
+                _shownHp[unit] = unit.Health.CurrentHp;
+                _floaters.Add(new Floater(unit, difference > 0 ? $"+{difference}" : difference.ToString(), difference > 0 ? PartyBar : new Color(1f, 0.36f, 0.3f)));
+                if (difference < 0)
+                    _flash[unit] = FlashSeconds;
+                changed = true;
+            }
+
+            foreach (Floater floater in _floaters)
+                floater.Age += step;
+            _floaters.RemoveAll(f => f.Age >= FloaterSeconds);
+            foreach (Combatant unit in _flash.Keys.ToList())
+            {
+                _flash[unit] -= step;
+                if (_flash[unit] <= 0)
+                    _flash.Remove(unit);
+            }
+            if (changed)
+                QueueRedraw();
+        }
+
+        private bool MoveToken(Combatant unit, float distance)
+        {
+            Queue<GridPos> path = _path[unit];
+            if (path.Count == 0)
+                return false;
+
+            while (path.Count > 0 && distance > 0)
+            {
+                Vector2 next = new(path.Peek().X, path.Peek().Y);
+                float gap = _shown[unit].DistanceTo(next);
+                _shown[unit] = _shown[unit].MoveToward(next, distance);
+                if (gap > distance)
+                    break;
+                distance -= gap;
+                path.Dequeue();
+            }
+            return true;
+        }
+
+        private void DrawFloaters(float cell, Vector2 origin)
+        {
+            Font font = GetThemeDefaultFont();
+            int fontSize = Mathf.Max((int)(cell * 0.5f), 16);
+            // Kilka liczb nad tą samą jednostką układa się jedna nad drugą
+            Dictionary<Combatant, int> stacked = new();
+            for (int i = _floaters.Count - 1; i >= 0; i--)
+            {
+                Floater floater = _floaters[i];
+                int row = stacked.GetValueOrDefault(floater.Unit);
+                stacked[floater.Unit] = row + 1;
+                float progress = floater.Age / FloaterSeconds;
+                float alpha = Mathf.Clamp((1 - progress) * 2.5f, 0, 1);
+                float width = font.GetStringSize(floater.Text, HorizontalAlignment.Left, -1, fontSize).X;
+                Vector2 place = origin + (_shown[floater.Unit] + new Vector2(0.5f, 0.1f - 0.7f * progress - 0.5f * row)) * cell - new Vector2(width / 2, 0);
+                DrawStringOutline(font, place, floater.Text, HorizontalAlignment.Left, -1, fontSize, 6, new Color(0, 0, 0, alpha));
+                DrawString(font, place, floater.Text, HorizontalAlignment.Left, -1, fontSize, new Color(floater.Color, alpha));
+            }
         }
 
         // ---------- budowa mapy ----------
@@ -347,6 +445,7 @@ namespace Tracefinder.UI
             foreach (Decor decor in _decor.Where(d => d.Above))
                 DrawDecor(decor, cell, origin);
 
+            DrawFloaters(cell, origin);
             if (_hover.HasValue)
                 DrawHover(cell, origin);
         }
@@ -395,7 +494,7 @@ namespace Tracefinder.UI
 
         private void DrawUnit(Combatant unit, float cell, Vector2 origin)
         {
-            Vector2 center = origin + new Vector2(unit.Position.X + 0.5f, unit.Position.Y + 0.5f) * cell;
+            Vector2 center = origin + (_shown[unit] + new Vector2(0.5f, 0.5f)) * cell;
             bool boss = unit.HasReactiveStrike && unit.Side == Tracefinder.Combat.Side.Enemies;
             float size = cell * (boss ? BossScale : TokenScale);
             Texture2D token = MapArt.Token(unit.Token);
@@ -415,6 +514,8 @@ namespace Tracefinder.UI
 
             bool visible = _seen[unit.Position.X, unit.Position.Y];
             Color tint = unit.IsOut ? new Color(0.42f, 0.36f, 0.36f, 0.75f) : visible ? new Color(1, 1, 1) : new Color(0.62f, 0.62f, 0.68f);
+            if (_flash.TryGetValue(unit, out float flash))
+                tint = tint.Lerp(new Color(1f, 0.25f, 0.2f, tint.A), flash / FlashSeconds);
             // Powalony żeton leży bokiem, żeby odróżnić go od stojących bez dodatkowych zasobów.
             DrawSetTransform(center, Facing(unit) + (unit.IsProne ? Mathf.Pi / 2 : 0), Vector2.One);
             DrawTextureRect(token, new Rect2(-size / 2, -size / 2, size, size), false, tint);

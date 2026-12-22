@@ -116,6 +116,10 @@ namespace Tracefinder.UI
         // Wyniki rzutów w kolorach, a początek tury jako nagłówek wpisu
         private void AddLog(string line)
         {
+            string sound = Sound.ForLogLine(line);
+            if (sound != null)
+                Sound.Play(this, sound);
+
             string text = line.Replace("[", "[lb]");
             text = DegreePattern.Replace(text, match => match.Value.Contains("sukces")
                 ? $"[color=#1b6e2e][b]{match.Value}[/b][/color]"
