@@ -36,7 +36,23 @@ namespace Tracefinder.Character
             return FeatList.All
                 .Where(f => f.Category == category && f.Source == source && f.Level <= core.Level)
                 .Where(f => core.Feats.All(owned => owned.Name != f.Name))
+                .Where(f => f.RequiredSkill == null || core.GetSkillRank(f.RequiredSkill.Value, classStats) >= f.RequiredRank)
+                .Where(f => HasSlotForLevel(core, classStats, f))
                 .ToList();
+        }
+
+        // Feat poziomu N zajmuje slot zdobyty na poziomie N albo wyższym. Sloty z Natural Ambition
+        // i General Training są poziomu 1, więc nie wystarczą na wyższy feat.
+        private static bool HasSlotForLevel(CharacterCore core, ClassStats classStats, Feat feat)
+        {
+            for (int level = 2; level <= feat.Level; level++)
+            {
+                int slots = Progression.FeatSlots(feat.Category, core.Level, classStats) - Progression.FeatSlots(feat.Category, level - 1, classStats);
+                int used = core.Feats.Count(f => f.Category == feat.Category && f.Level >= level);
+                if (used >= slots)
+                    return false;
+            }
+            return true;
         }
 
         public static bool TakeFeat(CharacterCore core, ClassStats classStats, Feat feat)

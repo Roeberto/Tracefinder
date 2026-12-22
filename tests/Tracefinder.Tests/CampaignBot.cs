@@ -352,7 +352,7 @@ namespace Tracefinder.Tests
             foreach (FeatCategory category in Enum.GetValues<FeatCategory>())
             {
                 while (LevelUp.AvailableFeatSlots(h, cls, category) > 0 && LevelUp.AvailableFeats(h, cls, category).Count > 0)
-                    LevelUp.TakeFeat(h, cls, LevelUp.AvailableFeats(h, cls, category)[0]);
+                    LevelUp.TakeFeat(h, cls, LevelUp.AvailableFeats(h, cls, category).OrderByDescending(f => f.Level).First());
             }
             foreach (AbilityScore ability in new[] { h.SelectedKeyAbility, AbilityScore.Constitution, AbilityScore.Dexterity, AbilityScore.Strength, AbilityScore.Wisdom, AbilityScore.Intelligence, AbilityScore.Charisma })
                 LevelUp.Boost(h, cls, ability);

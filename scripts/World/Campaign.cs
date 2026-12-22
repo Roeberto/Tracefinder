@@ -45,6 +45,8 @@ namespace Tracefinder.World
         public const int CampAmbushPercent = 25;
         public const int StepsBetweenAmbushes = 6;
         public const int StepsBetweenTreatments = 5;
+        // Continual Recovery: 10 minut zamiast godziny
+        public const int StepsBetweenContinualTreatments = 1;
         public const int MinimumLand = 200;
         public const int LairCount = 3;
         public const int TownCount = 4;
@@ -403,8 +405,8 @@ namespace Tracefinder.World
 
         public bool CanTreatWounds =>
             Living.Any(m => m.Health.CurrentHp < m.Health.MaxHp)
-            && StepsSinceTreatment >= StepsBetweenTreatments
-            && Medic != null;
+            && Medic != null
+            && StepsSinceTreatment >= (Medic.HasFeat(FeatList.ContinualRecovery) ? StepsBetweenContinualTreatments : StepsBetweenTreatments);
 
         // Rany opatruje najlepszy medyk w drużynie
         private CharacterCore Medic => Living

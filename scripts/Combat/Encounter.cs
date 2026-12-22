@@ -120,6 +120,7 @@ namespace Tracefinder.Combat
                 Combatant combatant = _order[_turnIndex];
                 combatant.Actions.ResetTurn();
                 combatant.ShieldRaised = false;
+                combatant.ExtraBlockReady = combatant.HasQuickShieldBlock;
                 combatant.OffGuardUntilNextTurn = false;
                 combatant.HasActed = true;
                 // Odliczanie "recharge" zdolności obszarowej na starcie tury potwora.
@@ -285,7 +286,9 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Tego pola nie da się osiągnąć w jednym ruchu.");
 
             unit.Actions.UseMainAction(1);
-            if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
+            // Mobility: krótki ruch nie wyzwala reakcji
+            bool safe = unit.HasMobility && path.CostFeet * 2 <= unit.SpeedFeet;
+            if (!safe && TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
                 return Done($"{unit.Name} pada, zanim zdąży się ruszyć.");
 
             int reached = 0;
@@ -305,7 +308,7 @@ namespace Tracefinder.Combat
                 // Ostatnie pole tylko się zajmuje, więc opuszczanie go już nie wyzwala reakcji.
                 if (i == path.Squares.Count - 1)
                     break;
-                if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
+                if (!safe && TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
                     return Done($"{unit.Name} pada w trakcie ruchu.");
             }
 
@@ -348,7 +351,9 @@ namespace Tracefinder.Combat
 
             if (weapon.Kind == WeaponKind.Melee)
             {
-                if (distance <= AttackRules.MeleeReachFeet(weapon))
+                // Lunge to osobna akcja we własnej turze, więc nie wydłuża zasięgu reakcji
+                int lunge = attacker.HasLunge && attacker == Current ? 5 : 0;
+                if (distance <= AttackRules.MeleeReachFeet(weapon) + lunge)
                     return (null, false, null);
                 if (!weapon.HasTrait<ThrownTrait>())
                     return ("Cel jest poza zasięgiem broni wręcz.", false, null);
@@ -396,6 +401,8 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Ta postać nie zna Vicious Swing.");
             if (viciousSwing && (ranged || thrown))
                 return new ActionResult(false, "Vicious Swing działa tylko wręcz.");
+            if (viciousSwing && BattleGrid.DistanceFeet(attacker.Position, target.Position) > AttackRules.MeleeReachFeet(weapon))
+                return new ActionResult(false, "Vicious Swing nie łączy się z Lunge.");
             if (strike.Carried != null && !strike.Carried.CanFire)
                 return new ActionResult(false, $"{strike.Name} nie jest gotowa do użycia.");
 
@@ -432,10 +439,39 @@ namespace Tracefinder.Combat
                 thrower?.SpendThrownAmmo();
             }
 
-            string summary = ResolveAttack(attacker, target, strike, bonus, thrown, type, viciousSwing, useHeroPoint, out _);
+            string summary = ResolveAttack(attacker, target, strike, bonus, thrown, type, viciousSwing, useHeroPoint, out DegreeOfSuccess degree);
             ActionResult result = Done(summary);
             AfterAttack(target);
+            if (degree >= DegreeOfSuccess.Success && !ranged && !thrown)
+                TriggerOpportuneBackstab(attacker, target);
             return result;
+        }
+
+        // Trafienie wręcz otwiera drogę reakcji sojusznika z Opportune Backstab
+        private void TriggerOpportuneBackstab(Combatant attacker, Combatant target)
+        {
+            foreach (Combatant ally in _order.Where(c => c.Side == attacker.Side && c != attacker && !c.IsOut && c.HasOpportuneBackstab && c.Actions.Reaction > 0).ToList())
+            {
+                if (target.IsOut || State != EncounterState.InProgress)
+                    return;
+                StrikeOption melee = ReadyMeleeStrike(ally, target);
+                if (melee == null)
+                    continue;
+
+                ally.Actions.UseReaction();
+                WeaponDamageType type = melee.Carried?.CurrentDamageType ?? melee.Weapon.DamageType;
+                Write("Opportune Backstab! " + ResolveAttack(ally, target, melee, ally.AttackBonus(melee, false), false, type, false, false, out _));
+                AfterAttack(target);
+            }
+        }
+
+        // Gotowa broń wręcz, która sięga celu bez Lunge
+        private static StrikeOption ReadyMeleeStrike(Combatant unit, Combatant target)
+        {
+            int distance = BattleGrid.DistanceFeet(unit.Position, target.Position);
+            return unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee
+                && (s.Carried == null || s.Carried.CanFire)
+                && distance <= AttackRules.MeleeReachFeet(s.Weapon));
         }
 
         private void AfterAttack(Combatant target)
@@ -544,7 +580,8 @@ namespace Tracefinder.Combat
             if (roll.Degree < DegreeOfSuccess.Success || target.Actions.Reaction <= 0 || target.IsOut)
                 return roll;
 
-            bool canShield = target.HasReactiveShield && target.HasShield && !target.ShieldRaised;
+            // Reactive Shield odpowiada tylko na Strike wręcz
+            bool canShield = target.HasReactiveShield && !thrown && strike.Weapon.Kind == WeaponKind.Melee && target.HasShield && !target.ShieldRaised;
             if (target.HasNimbleDodge || canShield)
             {
                 Check.Result withBonus = Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
@@ -579,10 +616,14 @@ namespace Tracefinder.Combat
 
         private static int TryShieldBlock(Combatant target, int amount, ref string extras)
         {
-            if (amount <= 0 || !target.ShieldRaised || !target.HasShield || !target.HasShieldBlock || target.Actions.Reaction <= 0)
+            if (amount <= 0 || !target.ShieldRaised || !target.HasShield || !target.HasShieldBlock || (target.Actions.Reaction <= 0 && !target.ExtraBlockReady))
                 return amount;
 
-            target.Actions.UseReaction();
+            // Najpierw reakcja z Quick Shield Block, bo do niczego innego się nie przyda
+            if (target.ExtraBlockReady)
+                target.ExtraBlockReady = false;
+            else
+                target.Actions.UseReaction();
             int reduced = Math.Max(amount - ShopCatalog.ShieldHardness, 0);
             if (target is PlayerCombatant player)
                 player.DamageShield(reduced);
@@ -610,6 +651,12 @@ namespace Tracefinder.Combat
         // Uproszczenie: sprawdzamy tylko geometrię sąsiednich pól, bez zasięgu i broni sojusznika.
         public bool IsFlanked(Combatant attacker, Combatant target)
         {
+            // Gang Up: wystarczy, że zbir i sojusznik sięgają celu. Korzysta każdy, kto flankuje razem ze zbirem.
+            if (ReadyMeleeStrike(attacker, target) != null
+                && _order.Any(c => c != attacker && c != target && c.Side == attacker.Side && !c.IsOut
+                    && (attacker.HasGangUp || c.HasGangUp) && ReadyMeleeStrike(c, target) != null))
+                return true;
+
             int dx = target.Position.X - attacker.Position.X;
             int dy = target.Position.Y - attacker.Position.Y;
             if (Math.Abs(dx) > 1 || Math.Abs(dy) > 1)
@@ -1190,7 +1237,8 @@ namespace Tracefinder.Combat
 
         public int SpellRange(Spell spell)
         {
-            bool reach = Current is PlayerCombatant player && player.Core.HasFeat(FeatList.ReachSpell);
+            // Reach Spell to dodatkowa akcja, więc działa tylko wtedy, gdy na nią starcza
+            bool reach = Current is PlayerCombatant player && player.Core.HasFeat(FeatList.ReachSpell) && player.Actions.CanUseMainAction(spell.Actions + 1);
             return spell.RangeFeet + (reach ? 30 : 0);
         }
 
@@ -1211,9 +1259,9 @@ namespace Tracefinder.Combat
             {
                 return "To zaklęcie rzuca się na przeciwników.";
             }
-            else if (spell == SpellList.Harm && target.IsUndead)
+            else if ((spell == SpellList.Harm || spell == SpellList.VoidWarp) && target.IsUndead)
             {
-                return "Harm nie rani nieumarłych.";
+                return $"{spell.Name} nie rani nieumarłych.";
             }
 
             int distance = BattleGrid.DistanceFeet(caster.Position, target.Position);
@@ -1242,7 +1290,8 @@ namespace Tracefinder.Combat
             if (!ranks.Contains(rank))
                 return new ActionResult(false, $"Brak wolnych slotów na {spell.Name}.");
 
-            caster.Actions.UseMainAction(spell.Actions);
+            bool reached = BattleGrid.DistanceFeet(caster.Position, target.Position) > spell.RangeFeet;
+            caster.Actions.UseMainAction(spell.Actions + (reached ? 1 : 0));
             caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
             ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(caster, manipulate: true);
             if (reaction == ReactiveStrikeOutcome.UnitFell)
@@ -1341,20 +1390,31 @@ namespace Tracefinder.Combat
 
         private string CastHeal(PlayerCombatant caster, Spell spell, int rank, Combatant target)
         {
-            int amount = SpellSlots.RollEffect(spell, rank);
-            if (caster.Core.HasFeat(FeatList.HealingHands))
-            {
-                amount += spell.Dice + spell.DicePerStep * Math.Max(rank - 1, 0);
-            }
+            Dice.DiceSize die = caster.Core.HasFeat(FeatList.HealingHands) ? Dice.DiceSize.D10 : spell.Die;
 
             if (target.IsUndead)
             {
-                int damage = SpellSlots.RollEffect(spell, rank, false);
+                int damage = SpellSlots.RollEffect(spell, rank, false, die);
                 return $"{caster.Name} rzuca {spell.Name}: {ApplySave(target, SaveType.Fortitude, caster.Core.ComputeSpellDc(caster.ClassStats), damage)}.";
             }
 
+            int amount = SpellSlots.RollEffect(spell, rank, true, die);
             target.Health.HealDamage(amount);
-            return $"{caster.Name} leczy {target.Name} o {amount} HP.";
+            string text = $"{caster.Name} leczy {target.Name} o {amount} HP.";
+            if (!caster.Core.HasFeat(FeatList.CommunalHealing))
+                return text;
+
+            // Communal Healing: gracz nie wybiera drugiej osoby, dostaje ją najbardziej potrzebujący w zasięgu
+            Combatant second = _order
+                .Where(c => c != target && c.Side == caster.Side && !c.IsUndead && !c.Health.IsDead && c.Health.CurrentHp < c.Health.MaxHp
+                    && BattleGrid.DistanceFeet(caster.Position, c.Position) <= spell.RangeFeet
+                    && (c == caster || Grid.HasLineOfSight(caster.Position, c.Position)))
+                .OrderBy(c => (double)c.Health.CurrentHp / c.Health.MaxHp)
+                .FirstOrDefault();
+            if (second == null)
+                return text;
+            second.Health.HealDamage(rank);
+            return $"{text} Communal Healing: {second.Name} +{rank} HP.";
         }
 
         private ActionResult Done(string message)

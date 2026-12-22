@@ -126,6 +126,8 @@ namespace Tracefinder.Character
             return ProficiencyMath.AbilityModifier(GetScore(ability));
         }
 
+        private int DyingLimit => HealthTracker.MaxDying + (HasFeat(FeatList.Diehard) ? 1 : 0);
+
         public int ComputeMaxHp(ClassStats classStats)
         {
             int ancestryHp = Ancestry?.HitPoints ?? 0;
@@ -361,6 +363,7 @@ namespace Tracefinder.Character
         // Po zmianie poziomu albo Kondycji: nowe maksimum, a różnica dochodzi do aktualnego HP
         public void RefreshHealth(ClassStats classStats)
         {
+            Health.DyingLimit = DyingLimit;
             int oldMax = Health.MaxHp;
             Health.SetMaxHp(ComputeMaxHp(classStats));
             Health.HealDamage(Health.MaxHp - oldMax);
@@ -369,6 +372,7 @@ namespace Tracefinder.Character
         // Ustawia pełne HP. Bez tego świeża postać ma MaxHp i CurrentHp równe 0.
         public void InitializeHealth(ClassStats classStats)
         {
+            Health.DyingLimit = DyingLimit;
             Health.SetMaxHp(ComputeMaxHp(classStats));
             Health.SetToMaxHp();
         }

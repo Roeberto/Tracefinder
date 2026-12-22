@@ -52,8 +52,15 @@ namespace Tracefinder.Character
         public static readonly Spell Heal = new("Heal", 1, 2, 30, SpellEffect.Heal, SaveType.Fortitude, 1, Gameplay.Dice.DiceSize.D8, 8, 1, 1, 8, "życiowe", 0, "Leczy sojusznika lub siebie. Nieumarłych rani, podstawowy rzut na Fortitude.");
         public static readonly Spell Harm = new("Harm", 1, 2, 30, SpellEffect.BasicSave, SaveType.Fortitude, 1, Gameplay.Dice.DiceSize.D8, 0, 1, 1, 0, "pustki", 0, "Rani żywego przeciwnika. Podstawowy rzut na Fortitude.");
 
-        public static readonly IReadOnlyList<Spell> Arcane = [TelekineticProjectile, ElectricArc, ForceBarrage, Fireball];
-        public static readonly IReadOnlyList<Spell> Divine = [DivineLance, Heal, Harm];
+        // Pominięte skutki uboczne krytycznych porażek (weakness, enfeebled) i obrażenia ciągłe Divine Immolation
+        public static readonly Spell Frostbite = new("Frostbite", 0, 2, 60, SpellEffect.BasicSave, SaveType.Fortitude, 2, Gameplay.Dice.DiceSize.D4, 0, 1, 1, 0, "od zimna", 0, "Kula mrozu. Podstawowy rzut na Fortitude.");
+        public static readonly Spell VoidWarp = new("Void Warp", 0, 2, 30, SpellEffect.BasicSave, SaveType.Fortitude, 2, Gameplay.Dice.DiceSize.D4, 0, 1, 1, 0, "pustki", 0, "Rani żywego przeciwnika. Podstawowy rzut na Fortitude.");
+        public static readonly Spell SuddenBolt = new("Sudden Bolt", 2, 2, 60, SpellEffect.BasicSave, SaveType.Reflex, 4, Gameplay.Dice.DiceSize.D12, 0, 1, 1, 0, "elektryczne", 0, "Piorun w jeden cel. Podstawowy rzut na Reflex.");
+        public static readonly Spell DivineImmolation = new("Divine Immolation", 5, 2, 120, SpellEffect.BasicSave, SaveType.Reflex, 6, Gameplay.Dice.DiceSize.D6, 0, 1, 1, 0, "od ognia", 20, "Boski ogień rani wszystkich w promieniu 20 stóp, także sojuszników. Podstawowy rzut na Reflex.");
+        public static readonly Spell SpiritBlast = new("Spirit Blast", 6, 2, 30, SpellEffect.BasicSave, SaveType.Fortitude, 16, Gameplay.Dice.DiceSize.D6, 0, 1, 2, 0, "duchowe", 0, "Uderza w ducha jednego celu. Podstawowy rzut na Fortitude.");
+
+        public static readonly IReadOnlyList<Spell> Arcane = [TelekineticProjectile, ElectricArc, Frostbite, VoidWarp, ForceBarrage, SuddenBolt, Fireball];
+        public static readonly IReadOnlyList<Spell> Divine = [DivineLance, VoidWarp, Heal, Harm, DivineImmolation, SpiritBlast];
 
         public static IReadOnlyList<Spell> For(ClassStats classStats)
         {
@@ -101,10 +108,10 @@ namespace Tracefinder.Character
         }
 
         // Siła zaklęcia po podniesieniu rangi. Sztuczka bazowo liczy się jak ranga 1.
-        public static int RollEffect(Spell spell, int rank, bool withFlat = true)
+        public static int RollEffect(Spell spell, int rank, bool withFlat = true, Dice.DiceSize? die = null)
         {
             int steps = Math.Max(rank - Math.Max(spell.BaseRank, 1), 0) / spell.HeightenStep;
-            int dice = Dice.Roll(spell.Die, spell.Dice + spell.DicePerStep * steps);
+            int dice = Dice.Roll(die ?? spell.Die, spell.Dice + spell.DicePerStep * steps);
             return withFlat ? dice + spell.Flat + spell.FlatPerStep * steps : dice;
         }
     }

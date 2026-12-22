@@ -63,6 +63,13 @@ namespace Tracefinder.Combat
         public virtual bool HasViciousSwing => false;
         public virtual bool HasNimbleDodge => false;
         public virtual bool HasReactiveShield => false;
+        public virtual bool HasLunge => false;
+        public virtual bool HasQuickShieldBlock => false;
+        public virtual bool HasMobility => false;
+        public virtual bool HasGangUp => false;
+        public virtual bool HasOpportuneBackstab => false;
+        // Dodatkowa reakcja z Quick Shield Block, odnawiana na początku tury
+        public bool ExtraBlockReady { get; set; }
         public virtual int SneakAttackDice => 0;
         // Elita potrafi używać manewrów w AI; zwykłe jednostki nie.
         public virtual bool UsesManeuvers => false;
@@ -106,6 +113,11 @@ namespace Tracefinder.Combat
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);
         public override bool HasReactiveShield => _core.HasFeat(FeatList.ReactiveShield);
+        public override bool HasLunge => _core.HasFeat(FeatList.Lunge);
+        public override bool HasQuickShieldBlock => _core.HasFeat(FeatList.QuickShieldBlock);
+        public override bool HasMobility => _core.HasFeat(FeatList.Mobility);
+        public override bool HasGangUp => _core.HasFeat(FeatList.GangUp);
+        public override bool HasOpportuneBackstab => _core.HasFeat(FeatList.OpportuneBackstab);
         public override int SneakAttackDice => _core.SneakAttackDice(_classStats);
 
         public void DamageShield(int amount)
