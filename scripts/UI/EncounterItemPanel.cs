@@ -79,9 +79,11 @@ namespace Tracefinder.UI
                 }
             }
             foreach (string key in core.Scrolls.Where(s => s.Value > 0).Select(s => s.Key))
-                yield return SpellUse(player, SpellItem.Parse(key), false);
+                yield return SpellUse(player, SpellItem.Parse(key), "scroll");
             foreach (string key in core.Wands.Where(w => core.UsedToday(w) == 0))
-                yield return SpellUse(player, SpellItem.Parse(key), true);
+                yield return SpellUse(player, SpellItem.Parse(key), "wand");
+            foreach (SpellItem spell in Staff.Spells(core, player.ClassStats, Staff.Held(core)).Where(s => s.Spell.WorksInCombat && _encounter.StaffRefusal(s) == null))
+                yield return SpellUse(player, spell, "staff");
             if (!Alchemy.Knows(core))
                 yield break;
 
@@ -100,7 +102,7 @@ namespace Tracefinder.UI
                 yield return new ItemUse { Key = "make" + formula.Name, Label = $"Stwórz: {formula.Name}", Details = $"Quick Alchemy, zostało fiolek: {Alchemy.VialsLeft(core)}.\n\n{ItemText.Describe(formula, ItemText.Summary(formula))}", Use = _ => _encounter.QuickAlchemy(formula) };
         }
 
-        private ItemUse SpellUse(PlayerCombatant player, SpellItem item, bool wand)
+        private ItemUse SpellUse(PlayerCombatant player, SpellItem item, string source)
         {
             Spell spell = item.Spell;
             int cost = spell.Actions;
@@ -116,12 +118,17 @@ namespace Tracefinder.UI
             }
             return new ItemUse
             {
-                Key = (wand ? "wand" : "scroll") + item.Key,
-                Label = wand ? item.WandName : $"{item.ScrollName} x{player.Core.Scrolls[item.Key]}",
+                Key = source + item.Key,
+                Label = source switch
+                {
+                    "wand" => item.WandName,
+                    "staff" => $"Laska: {spell.Name}{(spell.IsCantrip ? "" : $" ({item.Rank}), ładunki {Staff.ChargesLeft(player.Core, player.ClassStats)}")}",
+                    _ => $"{item.ScrollName} x{player.Core.Scrolls[item.Key]}"
+                },
                 Details = SpellText.EntryFor(spell).Details,
                 Cost = cost,
                 Refusal = aimed ? Refuse : null,
-                Use = p => _encounter.CastFromItem(item, wand, p, null, choice),
+                Use = p => source == "staff" ? _encounter.CastFromStaff(item, p, null, choice) : _encounter.CastFromItem(item, source == "wand", p, null, choice),
                 Preview = aimed ? p => _encounter.SpellCells(spell, p, item.Rank, cost) : null
             };
         }

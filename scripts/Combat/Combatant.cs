@@ -378,6 +378,12 @@ namespace Tracefinder.Combat
         public virtual bool Flies => false;
         // Odporność na stany i rodzaje efektów, np. fear-effects, precision, paralyzed
         public virtual bool HasImmunity(string name) => false;
+        public virtual bool HasTrait(string trait) => false;
+
+        // Słabość na materiał albo świętość ciosu, a nie na typ obrażeń
+        public virtual int TagWeakness(IReadOnlyCollection<string> tags) => ModifiersOf("weak").Where(m => m.Stats.Any(tags.Contains)).Select(m => m.Value).DefaultIfEmpty(0).Max();
+        // Odporność, którą niektóre materiały omijają
+        public virtual int Resistance(string type, IReadOnlyCollection<string> tags) => Resistance(type);
         protected virtual bool Shrugs(Condition condition) => false;
         protected virtual int InnateSaveBonus(IReadOnlyCollection<string> against) => 0;
 
@@ -448,7 +454,7 @@ namespace Tracefinder.Combat
             : _core.ComputeMaxAc(_classStats, ModifierValue("armor")) - (Stance?.Feat == "Mountain Stance" ? Math.Max(_core.AbilityModifier(AbilityScore.Dexterity) - (Knows("Mountain Stronghold") ? 1 : 0), 0) : 0);
         public override int BasePerception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
-        protected override int ItemAttackBonus(StrikeOption strike) => strike.RuneSource?.PotencyRune ?? 0;
+        protected override int ItemAttackBonus(StrikeOption strike) => strike.RuneSource?.EffectivePotency ?? 0;
         protected override bool UsesDexterity(StrikeOption strike, bool thrown) => strike.Monster == null && _core.AttackAbility(strike.Weapon, thrown) == AbilityScore.Dexterity;
         protected override int OwnItemBonus(string stat) => stat is "fortitude" or "reflex" or "will" ? _core.ItemBonus("saves") : _core.ItemBonus(stat);
         protected override int ItemArmorBonus => Form != null ? 0 : Math.Max(_core.ArmorItemBonus, ModifierValue("armor"));
@@ -457,7 +463,8 @@ namespace Tracefinder.Combat
             get
             {
                 Dictionary<string, int> own = _core.Build(_classStats).Resistances;
-                List<(string Type, int Value)> runes = _core.ArmorProperties.Where(r => r.Resistance != null).Select(r => r.Resistance.Value).ToList();
+                List<(string Type, int Value)> runes = _core.ArmorProperties.Where(r => r.Resistance != null).Select(r => r.Resistance.Value)
+                    .Concat(_core.ActiveGear.SelectMany(g => g.Resistances).Select(r => (r.Key, r.Value))).ToList();
                 if (runes.Count == 0)
                     return own;
                 Dictionary<string, int> all = new(own);
@@ -476,7 +483,7 @@ namespace Tracefinder.Combat
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
         public override bool HasShield => _core.ShieldUsable && _core.ShieldInHand;
         public override int ShieldAcBonus => _core.Shield?.AcBonus ?? 0;
-        public override int ShieldHardness => _core.Shield?.Hardness ?? 0;
+        public override int ShieldHardness => _core.ShieldHardness;
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);
         public override bool HasReactiveShield => _core.HasFeat(FeatList.ReactiveShield);
@@ -516,7 +523,7 @@ namespace Tracefinder.Combat
             if (strike.Monster != null)
                 return strike.Monster.AttackBonus > 0 ? strike.Monster.AttackBonus : OwnAttackBonus();
             if (strike.Carried == null)
-                return _core.ComputeAttackBonus(strike.Weapon, _classStats, thrown) + (strike.Wraps?.PotencyRune ?? 0);
+                return _core.ComputeAttackBonus(strike.Weapon, _classStats, thrown) + (strike.Wraps?.EffectivePotency ?? 0);
             return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown) + DisarmPenalty(strike.Weapon);
         }
 
@@ -625,6 +632,13 @@ namespace Tracefinder.Combat
         // ---------- odporności ----------
 
         public override bool HasImmunity(string name) => _statblock.Immunities.Contains(name);
+        public override bool HasTrait(string trait) => _statblock.Traits.Contains(trait);
+        public override int TagWeakness(IReadOnlyCollection<string> tags) => Math.Max(base.TagWeakness(tags), _statblock.Weaknesses?.Where(w => tags.Contains(w.Key)).Select(w => w.Value).DefaultIfEmpty(0).Max() ?? 0);
+        public override int Resistance(string type, IReadOnlyCollection<string> tags)
+        {
+            int own = _statblock.Resistances.Where(r => DamageTypes.Covers(r.Type, type) && !r.Except.Contains(type) && !r.Except.Any(tags.Contains)).Select(r => r.Value).DefaultIfEmpty(0).Max();
+            return Math.Max(own, base.Resistance(type));
+        }
 
         public override bool IsImmune(string type) => base.IsImmune(type) || _statblock.Immunities.Contains(type);
 

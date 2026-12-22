@@ -8,8 +8,8 @@ namespace Tracefinder.Items
     // Zwykła broń z Player Core i Player Core 2 (dane Foundry)
     public static class WeaponList
     {
-        private static readonly Dictionary<string, int> Prices = ItemCatalog.File.Weapons.ToDictionary(w => w.Name, w => w.PriceSp);
-        private static readonly Dictionary<string, Equipment.Weapon> ByName = ItemCatalog.File.Weapons.ToDictionary(w => w.Name, Build);
+        private static readonly Dictionary<string, int> Prices = ItemCatalog.File.Weapons.Concat(ItemCatalog.File.MagicWeapons).ToDictionary(w => w.Name, w => w.PriceSp);
+        private static readonly Dictionary<string, Equipment.Weapon> ByName = ItemCatalog.File.Weapons.Concat(ItemCatalog.File.MagicWeapons).ToDictionary(w => w.Name, Build);
 
         public static readonly Equipment.Weapon Longsword = ByName["Longsword"];
         public static readonly Equipment.Weapon Longbow = ByName["Longbow"];
@@ -21,7 +21,9 @@ namespace Tracefinder.Items
         // Sześć najprostszych do wyboru w kreatorze stoi na początku, dalej kategorie i alfabet
         private static readonly Equipment.Weapon[] First = [Dagger, Longsword, Longbow, Rapier, Warhammer, Shortbow];
         public static readonly IReadOnlyList<Equipment.Weapon> All =
-            [.. First, .. ByName.Values.Except(First).OrderBy(w => w.Category).ThenBy(w => w.Name)];
+            [.. First, .. ByName.Values.Except(First).Where(w => w.Special == null).OrderBy(w => w.Category).ThenBy(w => w.Name)];
+        // Magiczne egzemplarze i laski, od najniższego poziomu
+        public static readonly IReadOnlyList<Equipment.Weapon> Magic = ByName.Values.Where(w => w.Special != null).OrderBy(w => w.ItemLevel).ThenBy(w => w.Name).ToList();
 
         // Wzorzec owijek: ich runy działają na ataki bez broni
         public static readonly Equipment.Weapon Handwraps = new()
@@ -47,6 +49,9 @@ namespace Tracefinder.Items
                 Name = data.Name,
                 Text = data.Text,
                 IsCommon = data.IsCommon,
+                Special = data.IsSpecial ? data : null,
+                ItemLevel = data.ItemLevel,
+                Bulk = data.Bulk,
                 Category = Enum.Parse<WeaponCategory>(data.Category, true),
                 Group = Enum.Parse<WeaponGroup>(data.Group, true),
                 Kind = data.Ranged > 0 ? WeaponKind.Ranged : WeaponKind.Melee,
@@ -91,6 +96,7 @@ namespace Tracefinder.Items
                 "reach" => Trait.Reach,
                 "shove" => Trait.Shove,
                 "sweep" => Trait.Sweep,
+                "tethered" => Trait.Tethered,
                 "thrown" => Trait.Thrown(),
                 "trip" => Trait.Trip,
                 "twin" => Trait.Twin,

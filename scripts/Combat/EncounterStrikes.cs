@@ -89,9 +89,18 @@ namespace Tracefinder.Combat
             Equipment.Weapon weapon = strike.Weapon;
             bool ranged = weapon.Kind == WeaponKind.Ranged;
             (_, bool thrown, int? increment) = StrikeReach(attacker, target, strike);
+            if (ranged || thrown)
+            {
+                Combatant drawn = DrawnTo(attacker, target);
+                if (drawn != target && StrikeReach(attacker, drawn, strike).Refusal == null)
+                    target = drawn;
+            }
             WeaponDamageType type = damageType ?? strike.Carried?.CurrentDamageType ?? weapon.DamageType;
             int distance = BattleGrid.DistanceFeet(attacker, target);
             int before = spec.AttacksBefore ?? attacker.Actions.AttacksThisTurn;
+            ChargeWeapon(attacker, target, strike, spec, before);
+            if (weapon == ShotSpine)
+                (attacker as PlayerCombatant)?.Core.UseToday(SpinesKey);
             int bonus = attacker.AttackBonus(strike, thrown) + PenaltyFor(attacker, target, weapon.HasTrait<AgileTrait>(), before);
             if (ranged || thrown)
             {
@@ -181,6 +190,8 @@ namespace Tracefinder.Combat
         {
             foreach (Combatant unit in _order.Where(c => c.IsOut && !_reportedFallen.Contains(c)).ToList())
             {
+                if (SecondChance(unit))
+                    continue;
                 _reportedFallen.Add(unit);
                 // Nieprzytomny leży, więc po ocuceniu musi najpierw wstać
                 unit.IsProne = true;
@@ -222,7 +233,7 @@ namespace Tracefinder.Combat
             bool rangedAttack = thrown || weapon.Kind == WeaponKind.Ranged;
             bool offGuard = spec.OffGuard || IsOffGuardAgainst(attacker, target, strike, thrown);
             CoverLevel cover = EffectiveCover(attacker.Position, target, attacker, rangedAttack);
-            if (spec.IgnoresCover || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
+            if (spec.IgnoresCover || IgnoresPhysicalCover(attacker, strike, rangedAttack) || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
                 cover = CoverLevel.None;
             int coverBonus = CoverBonus(cover);
             if (weapon.Group == WeaponGroup.Bomb)
@@ -232,11 +243,13 @@ namespace Tracefinder.Combat
             if (rangedAttack)
                 armorClass += target.Bonus("ac.ranged");
             armorClass += ArmorAgainst(attacker, target);
+            if (circumstance == 0 && target.CircumstanceBonus("ac") <= 0)
+                armorClass += FiendWard(attacker, target);
             // Prone obniża wszystkie rzuty ataku, także Reactive Strike i ataki zaklęciem.
             if (attacker.IsProne)
                 bonus -= 2;
             string extras = offGuard ? " Cel jest off-guard." : "";
-            bonus += SituationalAttack(attacker, target, weapon, spec, ref extras);
+            bonus += SituationalAttack(attacker, target, strike, spec, ref extras);
 
             bool stratagem = spec.Natural == null && UsesStratagem(attacker, target, weapon, rangedAttack);
             Check.Result roll;
@@ -273,7 +286,7 @@ namespace Tracefinder.Combat
             result.Roll = roll;
             result.OffGuard = offGuard;
 
-            int strikingDice = (strike.FixedDice ? 0 : Math.Max(strike.RuneSource?.StrikingRune ?? 0, BonusWeaponDice(attacker))) + spec.ExtraDice;
+            int strikingDice = (strike.FixedDice ? 0 : Math.Max(strike.RuneSource?.EffectiveStriking ?? 0, BonusWeaponDice(attacker))) + spec.ExtraDice;
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<DamagePart> typed = new();
             int damageBonus = attacker.DamageBonus(strike, thrown) + spec.DamageModifier;
@@ -285,7 +298,7 @@ namespace Tracefinder.Combat
                 amount = 0;
             if (roll.Degree == DegreeOfSuccess.Failure)
                 amount = spec.GlancingDamage;
-            amount = TryShieldBlock(target, amount, ref extras);
+            amount = TryShieldBlock(target, amount, ref extras, attacker, !rangedAttack);
 
             attacker.SpendSingleUse("attack");
             if (roll.Degree >= DegreeOfSuccess.Success)
@@ -294,13 +307,13 @@ namespace Tracefinder.Combat
                 parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
                 AddSplash(parts, spec.Splash);
                 parts = DeflectCritical(target, parts, critical, ref extras);
-                amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance);
+                amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(strike));
                 if (!rangedAttack)
                     extras += TakeThorns(attacker, target) + (critical ? StingBack(attacker, target) : "");
             }
             else if (amount > 0)
             {
-                amount = DealDamage(attacker, target, amount, strike.DamageTypeOr(type));
+                amount = DealDamage(attacker, target, [new DamagePart(amount, strike.DamageTypeOr(type))], tags: StrikeTags(strike));
             }
             result.Dealt = amount;
             AfterResolved(attacker, target, strike, spec, critical, result, ref extras);
@@ -409,21 +422,29 @@ namespace Tracefinder.Combat
             return Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
         }
 
-        private int TryShieldBlock(Combatant struck, int amount, ref string extras)
+        private int TryShieldBlock(Combatant struck, int amount, ref string extras, Combatant attacker = null, bool melee = false)
         {
             Combatant target = amount > 0 ? BlockerFor(struck) : null;
+            Combatant martyr = amount > 0 && target == null ? MartyrFor(struck) : null;
+            int bonus = 0;
+            if (martyr != null)
+                target = martyr;
+            else if (target == null && amount > 0 && CabochonHardness(struck) is int harder && harder > 0)
+                (target, bonus) = (struck, harder);
             if (target == null)
                 return amount;
 
             // Najpierw reakcja z Quick Shield Block, bo do niczego innego się nie przyda
-            if (target.ExtraBlockReady)
+            if (martyr != null)
+                martyr.Memory.MartyrRound = Round;
+            else if (target.ExtraBlockReady)
                 target.ExtraBlockReady = false;
             else
                 target.Actions.UseReaction();
-            int reduced = Math.Max(amount - target.ShieldHardness, 0);
+            int reduced = Math.Max(amount - target.ShieldHardness - bonus, 0);
             if (target is PlayerCombatant player)
-                player.DamageShield(reduced);
-            extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń{(target == struck ? "" : $", osłaniając {struck.Name}")}.";
+                StrikeShield(player, attacker, reduced);
+            extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń{(target == struck ? "" : $", osłaniając {struck.Name}")}." + PetrifyAttacker(target, attacker, melee);
             return reduced;
         }
 
@@ -442,7 +463,7 @@ namespace Tracefinder.Combat
             if (target.Knows("Deny Advantage") && attacker.Level <= target.Level)
                 return false;
             // Niewidzialnego albo ukrytego atakującego nie widać, więc nie ma jak się bronić
-            if (!target.Knows("Blind-Fight") && (attacker.IsHiddenFrom(target) || attacker.Has(Condition.Invisible) && !target.HasModifier("see")))
+            if (!target.Knows("Blind-Fight") && !target.HasModifier(EchoKind) && (attacker.IsHiddenFrom(target) || attacker.Has(Condition.Invisible) && !target.HasModifier("see")))
                 return true;
 
             // Surprise Attack Zbira. Uproszczenie: działa zawsze w pierwszej rundzie, bez rzutu na inicjatywę z Oszustwa albo Skradania.
@@ -589,15 +610,16 @@ namespace Tracefinder.Combat
                     : move && foe.Knows("Stand Still") ? "Stand Still"
                     : prey ? "Disrupt Prey"
                     : (!concentrate || manipulate) && foe.Knows("Reflexive Courage") && foe.Effects.Any(e => e.Name == "Courageous Anthem") ? "Reflexive Courage" : null;
-                if (name == null)
+                bool fang = (move || manipulate || !concentrate) && HasViperFang(foe, mover);
+                if (name == null && !fang)
                     continue;
                 StrikeSpec guarded = move && mover.Knows("Guarded Movement") ? new StrikeSpec { IsReaction = true, AttackModifier = -4 } : null;
-                StrikeResult result = ReactionStrike(foe, mover, name, guarded);
+                StrikeResult result = fang ? ViperStrike(foe, mover) : ReactionStrike(foe, mover, name, guarded);
                 if (result == null)
                     continue;
                 if (mover.IsOut || State != EncounterState.InProgress)
                     return ReactiveStrikeOutcome.UnitFell;
-                bool stops = manipulate || concentrate && disruptive || move && name is not ("Reactive Strike" or "Reflexive Courage");
+                bool stops = manipulate || concentrate && disruptive || move && !fang && name is not ("Reactive Strike" or "Reflexive Courage");
                 if (stops && (result.Critical || disruptive && result.Hit && !move))
                     return ReactiveStrikeOutcome.ActionInterrupted;
             }

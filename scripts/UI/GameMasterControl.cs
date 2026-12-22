@@ -279,12 +279,22 @@ namespace Tracefinder.UI
             PickEntry Entry(string kind, string label, ItemData item, string summary) => new($"{kind}:{item.Name}", $"{label}: {item.Name} ({item.ItemLevel})", ItemText.Describe(item, summary));
             foreach (Consumable item in ItemCatalog.Consumables.OrderBy(c => c.ItemLevel).ThenBy(c => c.Name))
                 yield return Entry("consumable", "Zużywalny", item, ItemText.Summary(item));
-            foreach (Equipment.Weapon weapon in WeaponList.All)
-                yield return new PickEntry("weapon:" + weapon.Name, "Broń: " + weapon.Name, ItemText.Describe(weapon));
+            foreach (Talisman talisman in ItemCatalog.Talismans.OrderBy(t => t.ItemLevel).ThenBy(t => t.Name))
+                yield return Entry("talisman", "Talizman", talisman, ItemText.Summary(talisman));
+            foreach (Equipment.Weapon weapon in WeaponList.All.Concat(WeaponList.Magic))
+                yield return new PickEntry("weapon:" + weapon.Name, weapon.Special == null ? "Broń: " + weapon.Name : $"Magiczna broń: {weapon.Name} ({weapon.ItemLevel})", ItemText.Describe(weapon));
+            foreach (WeaponMaterial material in WeaponMaterial.All)
+            {
+                for (int grade = 1; grade <= 3; grade++)
+                {
+                    if (material.Grades[grade - 1] is (int level, _))
+                        yield return new PickEntry($"material:{material.Id}@{grade}", $"Materiał broni w ręku: {material.Label}, {ShopControl.GradeText(grade)} ({level})", "Broń, którą postać trzyma, zmienia materiał.");
+                }
+            }
             foreach (Armor armor in ShopCatalog.Armors)
-                yield return new PickEntry("armor:" + armor.Name, "Pancerz: " + armor.Name, $"AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, poziom {armor.ItemLevel}");
+                yield return new PickEntry("armor:" + armor.Name, "Pancerz: " + armor.Name, $"AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, poziom {armor.ItemLevel}" + (armor.Special == null ? "" : $"\n{ItemText.Summary(armor.Special, true)}\n\n{armor.Special.Text}"));
             foreach (ShieldItem shield in ShopCatalog.Shields)
-                yield return Entry("shield", "Tarcza", shield, $"AC +{shield.AcBonus}, twardość {shield.Hardness}, {shield.MaxHp} HP");
+                yield return Entry("shield", "Tarcza", shield, $"AC +{shield.AcBonus}, twardość {shield.Hardness}, {shield.MaxHp} HP{(shield.IsSpecial ? "\n" + ItemText.Summary(shield) : "")}");
             foreach (WornItem worn in ItemCatalog.File.Worn.OrderBy(w => w.ItemLevel).ThenBy(w => w.Name))
                 yield return Entry("worn", "Noszony", worn, ItemText.Bonuses(worn));
             foreach (Spell spell in SpellList.All.Where(s => !s.IsCantrip && !s.IsFocus && !s.IsRitual && s.WorksInCombat).OrderBy(s => s.DataRank).ThenBy(s => s.Name))

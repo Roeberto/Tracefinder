@@ -90,7 +90,7 @@ namespace Tracefinder.UI
         }
 
         // Rzadsza broń jest tylko w danych, nie w kreatorze
-        private static readonly List<Equipment.Weapon> StartingWeapons = WeaponList.All.Where(w => w.IsCommon).ToList();
+        private static readonly List<Equipment.Weapon> StartingWeapons = WeaponList.All.Where(w => w.ItemLevel == 0).Where(w => w.IsCommon).ToList();
 
         private void SetWeapon(int index)
         {

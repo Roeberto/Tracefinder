@@ -244,10 +244,17 @@ namespace Tracefinder.Combat
 
         private ActionResult Feint(ActionContext c, bool goading)
         {
-            int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.Perception);
+            bool glamorous = RaisesShield(c.Unit, "glamorous");
+            int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0) + (glamorous ? ItemBonusOver(c.Player, SkillName.Deception, 1) : 0);
+            Check.Result roll = Charmed(c.Unit, Check.Roll(bonus, 10 + c.Target.Perception));
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            if (glamorous && roll.Degree >= DegreeOfSuccess.Success && c.Player.Core.UsedToday("dazzling-feint") == 0)
+            {
+                c.Player.Core.UseToday("dazzling-feint");
+                Afflict(c.Target, c.Unit, "Dazzling Feint", Condition.Dazzled, 1, EffectEnd.SourceTurnStart, 1);
+                text += " Tarcza olśniewa cel.";
+            }
             // Overextending Feint: przeciw odsłoniętemu celowi zwód utrudnia mu ataki
             goading |= c.Unit.Knows("Overextending Feint") && (c.Target.IsOffGuard || IsFlanked(c.Unit, c.Target));
             if (roll.Degree >= DegreeOfSuccess.Success && goading)
@@ -336,7 +343,7 @@ namespace Tracefinder.Combat
         {
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
-            int feet = unit.Knows("Swift Sneak") ? unit.SpeedFeet : unit.SpeedFeet / 2;
+            int feet = unit.Knows("Swift Sneak") || unit.HasModifier(FullSneakKind) ? unit.SpeedFeet : unit.SpeedFeet / 2;
             return ReachableFor(unit, feet).Keys.ToList();
         }
 
@@ -352,7 +359,7 @@ namespace Tracefinder.Combat
             List<string> noticed = new();
             foreach (Combatant foe in unaware.Where(f => !f.IsOut))
             {
-                int total = natural + SkillOf(unit, SkillName.Stealth, foe) + HidingBonus(unit, foe);
+                int total = natural + SkillOf(unit, SkillName.Stealth, foe) + HidingBonus(unit, foe) + CharmBonus(unit);
                 if (CanHideFrom(unit, foe) && Check.Evaluate(natural, total, 10 + foe.Perception).Degree >= DegreeOfSuccess.Success)
                     unit.HiddenFrom[foe] = false;
                 else if (unit.HiddenFrom.Remove(foe))

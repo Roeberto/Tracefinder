@@ -193,6 +193,14 @@ namespace Tracefinder.Combat
                 ApplyHazard(hazard, effect, victim);
         }
 
+        // Savior Spike pomaga złapać się krawędzi zapadni
+        private string SaveInHazard(Hazard hazard, Cast cast, Combatant target)
+        {
+            if (!hazard.Name.Contains("Pit") || Trigger(target, "spike") is not Talisman spike)
+                return SpellSave(cast, target);
+            return WithCharm(new Charm(target, spike.Values[0], Lifts: true), () => SpellSave(cast, target));
+        }
+
         private void ApplyHazard(Hazard hazard, HazardEffect effect, Combatant victim)
         {
             GridPos center = effect.CenteredOnVictim > 0 && victim != null ? victim.Position : hazard.Position;
@@ -219,10 +227,10 @@ namespace Tracefinder.Combat
                     if (effect.PushFeet > 0)
                         PushAway(hazard.Body, target, effect.PushFeet);
                     if (cast != null && (effect.OnHit == 1 || effect.OnHit == 2 && hit.Critical))
-                        Write($"{hazard.Name} (DC {effect.Dc}): {SpellSave(cast, target)}.");
+                        Write($"{hazard.Name} (DC {effect.Dc}): {SaveInHazard(hazard, cast, target)}.");
                 }
                 if (cast != null && effect.OnHit == 0)
-                    Write($"{hazard.Name} (DC {effect.Dc}): {SpellSave(cast, target)}.");
+                    Write($"{hazard.Name} (DC {effect.Dc}): {SaveInHazard(hazard, cast, target)}.");
             }
             ReportFallen();
         }

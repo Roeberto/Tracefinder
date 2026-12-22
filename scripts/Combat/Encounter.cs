@@ -180,7 +180,7 @@ namespace Tracefinder.Combat
                 {
                     Check.Result recovery = combatant.Health.RecoveryCheck();
                     Write($"{combatant.Name} walczy o życie: {recovery.Natural} przeciw DC {recovery.Dc}, Dying {combatant.Health.Dying}");
-                    if (combatant.Health.IsDead)
+                    if (combatant.Health.IsDead && !SecondChance(combatant))
                         Write($"{combatant.Name} ginie.");
                 }
                 AdvanceTurn();
@@ -218,6 +218,7 @@ namespace Tracefinder.Combat
                 player.DisarmedWeapon = null;
                 player.DisarmedWeaponDropped = false;
                 player.DisarmedCarriedWeapon = null;
+                ResetGear(player);
 
                 foreach (CarriedWeapon weapon in player.Core.Inventory)
                     weapon.Reload();
@@ -396,8 +397,10 @@ namespace Tracefinder.Combat
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
         private MoveTerrain TerrainFor(Combatant unit)
         {
+            bool overWater = unit.HasModifier(WaterWalkKind);
             return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
-                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, false);
+                : unit.HasModifier(NimbleKind) ? new MoveTerrain(_ => false, overWater)
+                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, overWater);
         }
 
         public List<GridPos> StepTargets()
@@ -835,7 +838,7 @@ namespace Tracefinder.Combat
                 {
                     return new ManeuverSetup(
                         player.Core.ComputeSkillBonus(SkillName.Athletics, player.ClassStats, attackTrait: true),
-                        equipped.PotencyRune,
+                        equipped.EffectivePotency,
                         equipped.Template.HasTrait<AgileTrait>(),
                         AttackRules.MeleeReachFeet(equipped.Template),
                         null);
@@ -1001,6 +1004,8 @@ namespace Tracefinder.Combat
             bool harder = attacker.Knows("The Harder They Fall") && (target.IsOffGuard || IsFlanked(attacker, target));
             Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Reflex));
             string extras = Bravado(attacker, "Trip", roll.Degree);
+            if (roll.Degree >= DegreeOfSuccess.Success && attacker is PlayerCombatant biter && biter.Core.AbilityModifier(AbilityScore.Strength) > 0 && Trigger(attacker, "wolf") != null)
+                extras += $" Wolf Fang: {DealDamage(attacker, target, biter.Core.AbilityModifier(AbilityScore.Strength), "bludgeoning")} obrażeń.";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess || harder && roll.Degree == DegreeOfSuccess.Success)
             {
                 target.IsProne = true;
@@ -1026,16 +1031,19 @@ namespace Tracefinder.Combat
 
         // Grapple przeciw Fortitude: sukces chwyta, krytyczny krępuje, porażka puszcza trzymany cel.
         // Uproszczenia: po krytycznej porażce cel zawsze przewraca atakującego (zasady dają mu wybór), a rozmiarów nie ma.
-        public ActionResult Grapple(Combatant target)
+        public ActionResult Grapple(Combatant target) => Grapple(target, false);
+
+        private ActionResult Grapple(Combatant target, bool free)
         {
-            string refusal = ManeuverRefusal(ManeuverType.Grapple, target);
+            string refusal = free ? FreeManeuverRefusal(ManeuverType.Grapple, target, true) : ManeuverRefusal(ManeuverType.Grapple, target);
             if (refusal != null)
                 return new ActionResult(false, refusal);
 
             Combatant attacker = Current;
-            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Grapple, target.HeldBy == attacker);
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Grapple, free || target.HeldBy == attacker);
             int bonus = ManeuverBonus(ManeuverType.Grapple, attacker, target, setup);
-            attacker.Actions.UseMainAction(1);
+            if (!free)
+                attacker.Actions.UseMainAction(1);
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
@@ -1098,9 +1106,11 @@ namespace Tracefinder.Combat
             return 10 + target.SaveBonus(save) + (target.Stance?.Feat == "Mountain Stance" ? 2 : 0);
         }
 
-        public ActionResult Escape()
+        public ActionResult Escape() => Escape(false);
+
+        private ActionResult Escape(bool free)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckCanAct(free ? 0 : 1);
             if (refused != null)
                 return refused;
 
@@ -1111,19 +1121,20 @@ namespace Tracefinder.Combat
             if (unit.EscapeBlocked)
                 return new ActionResult(false, "Kolejna próba dopiero w następnej turze.");
 
-            int bonus = EscapeBonus(unit);
+            int bonus = _charm?.ByAcrobatics == true && unit is PlayerCombatant slippery ? slippery.SkillBonus(SkillName.Acrobatics) + CharmBonus(unit) : EscapeBonus(unit);
             bonus += AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, false);
             if (unit.IsProne)
                 bonus -= 2;
             Combatant holder = unit.Holder;
             bool swallowed = unit.HeldBy == null && unit.SwallowedBy != null;
-            unit.Actions.UseMainAction(1);
+            if (!free)
+                unit.Actions.UseMainAction(1);
             RegisterAttack(unit);
 
             // Unieruchomienie z zaklęcia: test przeciw DC zaklęcia
             if (!unit.IsHeld)
             {
-                Check.Result escape = Check.Roll(bonus, snare.Dc);
+                Check.Result escape = Charmed(unit, Check.Roll(bonus, snare.Dc));
                 if (escape.Degree >= DegreeOfSuccess.Success)
                     unit.RemoveEffect(snare);
                 else if (escape.Degree == DegreeOfSuccess.CriticalFailure)
@@ -1131,7 +1142,7 @@ namespace Tracefinder.Combat
                 return Done($"{unit.Name} wyrywa się z {snare.Name}: {escape.Total} przeciw DC {escape.Dc}, {DegreeName(escape.Degree)}.");
             }
 
-            Check.Result roll = Check.Roll(bonus, GrappleDc(holder));
+            Check.Result roll = Charmed(unit, Check.Roll(bonus, GrappleDc(holder)));
             string extras = "";
             if (roll.Degree >= DegreeOfSuccess.Success && swallowed)
                 Disgorge(unit);
@@ -1195,7 +1206,8 @@ namespace Tracefinder.Combat
 
             Combatant attacker = Current;
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Shove, free && WieldsTwoHanded(attacker));
-            int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup);
+            int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup) + CharmBonus(attacker);
+            int distance = _charm?.ShoveFeet > 0 ? _charm.ShoveFeet : 5;
             if (!free)
                 attacker.Actions.UseMainAction(1);
             RegisterAttack(attacker);
@@ -1205,9 +1217,9 @@ namespace Tracefinder.Combat
             string extras = Bravado(attacker, "Shove", roll.Degree);
             attacker.Memory.Shoved = roll.Degree >= DegreeOfSuccess.Success ? target : null;
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
-                extras += $" Odepchnięcie: {PushAway(attacker, target, 10)} stóp.";
+                extras += $" Odepchnięcie: {PushAway(attacker, target, distance * 2)} stóp.";
             else if (roll.Degree == DegreeOfSuccess.Success)
-                extras += $" Odepchnięcie: {PushAway(attacker, target, 5)} stóp.";
+                extras += $" Odepchnięcie: {PushAway(attacker, target, distance)} stóp.";
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
             {
                 attacker.IsProne = true;

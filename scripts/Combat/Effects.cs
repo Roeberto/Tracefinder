@@ -228,6 +228,13 @@ namespace Tracefinder.Combat
                 "spirit" => "duchowe",
                 "vitality" => "życiowe",
                 "void" => "pustki",
+                "cold-iron" => "zimne żelazo",
+                "silver" => "srebro",
+                "adamantine" => "adamantyt",
+                "holy" => "święte",
+                "unholy" => "nieświęte",
+                "ghost-touch" => "ghost touch",
+                "physical" => "fizyczne",
                 _ => "bez typu"
             };
         }

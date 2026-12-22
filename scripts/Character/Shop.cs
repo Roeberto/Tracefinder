@@ -28,10 +28,10 @@ namespace Tracefinder.Character
 
         public static bool BuyArmor(CharacterCore core, Armor armor)
         {
-            if (core.OwnedArmors.Contains(armor) || !IsAvailable(armor.ItemLevel, core) || !Pay(core, armor.PriceSp))
+            if (core.OwnedArmors.Contains(armor) || armor.Special is { IsCommon: false } || !IsAvailable(armor.ItemLevel, core) || !Pay(core, armor.PriceSp))
                 return false;
 
-            core.OwnedArmors.Add(armor);
+            core.OwnArmor(armor);
             core.EquippedArmor = armor;
             return true;
         }
@@ -39,7 +39,7 @@ namespace Tracefinder.Character
         // Dwa egzemplarze wystarczą do walki dwiema takimi samymi brońmi
         public static bool BuyWeapon(CharacterCore core, Equipment.Weapon weapon)
         {
-            if (core.Inventory.Count(w => w.Template == weapon) >= CopiesPerWeapon || !Pay(core, ShopCatalog.WeaponPriceSp(weapon)))
+            if (core.Inventory.Count(w => w.Name == weapon.Name) >= CopiesPerWeapon || !IsAvailable(weapon.ItemLevel, core) || weapon.Special is { IsCommon: false } || !Pay(core, ShopCatalog.WeaponPriceSp(weapon)))
                 return false;
 
             CarriedWeapon carried = new(weapon);
@@ -54,11 +54,10 @@ namespace Tracefinder.Character
         public static bool BuyShield(CharacterCore core, ShieldItem shield = null)
         {
             shield ??= ShopCatalog.SteelShield;
-            if (core.Shield == shield || !IsAvailable(shield.ItemLevel, core) || !Pay(core, ShieldPriceFor(core, shield)))
+            if (core.Shield == shield || !shield.IsCommon || !IsAvailable(shield.ItemLevel, core) || !Pay(core, ShieldPriceFor(core, shield)))
                 return false;
 
-            core.Shield = shield;
-            core.ShieldHp = shield.MaxHp;
+            core.TakeShield(shield);
             return true;
         }
 
@@ -142,7 +141,7 @@ namespace Tracefinder.Character
 
         public static bool BuyPotencyRune(CharacterCore core, CarriedWeapon weapon)
         {
-            if (weapon == null || !BuyNext(core, "potency", weapon.PotencyRune))
+            if (weapon == null || !HoldsNext(weapon, "potency", weapon.PotencyRune) || !BuyNext(core, "potency", weapon.PotencyRune))
                 return false;
             weapon.PotencyRune++;
             return true;
@@ -151,9 +150,66 @@ namespace Tracefinder.Character
         // Runa striking wymaga wcześniej runy potency
         public static bool BuyStrikingRune(CharacterCore core, CarriedWeapon weapon)
         {
-            if (weapon == null || weapon.PotencyRune == 0 || !BuyNext(core, "striking", weapon.StrikingRune))
+            if (weapon == null || weapon.PotencyRune == 0 || !HoldsNext(weapon, "striking", weapon.StrikingRune) || !BuyNext(core, "striking", weapon.StrikingRune))
                 return false;
             weapon.StrikingRune++;
+            return true;
+        }
+
+        // ---------- materiał broni ----------
+
+        private static int MaxRuneLevel(CarriedWeapon weapon) => weapon.Material == null ? int.MaxValue : WeaponMaterial.MaxRuneLevel(weapon.MaterialGrade);
+
+        private static bool HoldsNext(CarriedWeapon weapon, string kind, int current) => ItemCatalog.FundamentalRune(kind, current + 1) is Rune next && next.ItemLevel <= MaxRuneLevel(weapon);
+
+        // Cena przekucia; wyższy stopień tego samego materiału kosztuje różnicę. Uproszczenie: materiał zmienia się w gotowej broni, a nie przy jej wyrobie.
+        public static int? MaterialPrice(CarriedWeapon weapon, WeaponMaterial material, int grade)
+        {
+            if (weapon.Special is { IsStaff: false } || weapon.Template == WeaponList.Handwraps || weapon.Template.Group is WeaponGroup.Bow or WeaponGroup.Sling or WeaponGroup.Crossbow || material.Grades[grade - 1] == null)
+                return null;
+            int paid = weapon.Material == material.Id ? material.PriceSp(weapon.MaterialGrade, weapon.Template.Bulk) : 0;
+            return weapon.Material == material.Id && weapon.MaterialGrade >= grade || weapon.Material != null && weapon.Material != material.Id ? null : material.PriceSp(grade, weapon.Template.Bulk) - paid;
+        }
+
+        public static string MaterialRefusal(CharacterCore core, CarriedWeapon weapon, WeaponMaterial material, int grade)
+        {
+            if (MaterialPrice(weapon, material, grade) == null)
+                return "Tej broni nie da się tak przekuć.";
+            int highest = weapon.PropertyRunes.Select(r => r.ItemLevel).Append(ItemCatalog.FundamentalRune("potency", weapon.PotencyRune)?.ItemLevel ?? 0).Append(ItemCatalog.FundamentalRune("striking", weapon.StrikingRune)?.ItemLevel ?? 0).Max();
+            if (highest > WeaponMaterial.MaxRuneLevel(grade))
+                return "Runy tej broni są za silne na ten stopień materiału.";
+            return material.Common && IsAvailable(material.Grades[grade - 1].Value.Level, core) ? null : "Sprzedawca tego nie ma.";
+        }
+
+        public static bool BuyMaterial(CharacterCore core, CarriedWeapon weapon, WeaponMaterial material, int grade)
+        {
+            if (weapon == null || MaterialRefusal(core, weapon, material, grade) != null || !Pay(core, MaterialPrice(weapon, material, grade).Value))
+                return false;
+            weapon.Material = material.Id;
+            weapon.MaterialGrade = grade;
+            return true;
+        }
+
+        // ---------- talizmany i runa tarczy ----------
+
+        public static bool BuyTalisman(CharacterCore core, Talisman talisman)
+        {
+            if (talisman == null || !IsOffered(talisman, core) || !Pay(core, talisman.PriceSp))
+                return false;
+            core.ReturnTalisman(talisman);
+            return true;
+        }
+
+        // Runy wzmacniające idą tylko na zwykłe tarcze: Sturdy i magiczne mają już swoją wytrzymałość
+        public static bool TakesReinforcement(CharacterCore core) => core.Shield is { IsSpecial: false } shield && !shield.Name.Contains("Sturdy");
+
+        public static bool BuyReinforcement(CharacterCore core)
+        {
+            if (!TakesReinforcement(core) || !BuyNext(core, "reinforcing", core.ShieldRune))
+                return false;
+            int missing = core.ShieldMaxHp - core.ShieldHp;
+            core.ShieldRune++;
+            core.ShieldHp = core.ShieldMaxHp - missing;
             return true;
         }
 
@@ -172,6 +228,10 @@ namespace Tracefinder.Character
             if (weapon == null || rune.Kind != "weapon")
                 return "Ta runa nie pasuje do broni.";
             Equipment.Weapon w = weapon.Template;
+            if (!weapon.TakesPropertyRunes)
+                return "Magiczny egzemplarz ma własne moce i nie przyjmuje run właściwości.";
+            if (rune.ItemLevel > MaxRuneLevel(weapon))
+                return "Ten stopień materiału nie utrzyma tak silnej runy.";
             bool melee = w.Kind == WeaponKind.Melee && w != WeaponList.Handwraps;
             bool sharp = w.PossibleDamageTypes().Any(t => t != WeaponDamageType.Bludgeoning);
             bool fits = rune.Rule switch
@@ -180,7 +240,8 @@ namespace Tracefinder.Character
                 "vorpal" => melee && w.CanDeal(WeaponDamageType.Slashing),
                 "shockwave" => melee && w.CanDeal(WeaponDamageType.Bludgeoning),
                 "returning" => w.HasTrait<ThrownTrait>(),
-                "extending" or "quickstrike" => melee,
+                "extending" or "quickstrike" or "shifting" or "animated" => melee,
+                "reservoir" => w != WeaponList.Handwraps,
                 _ => rune.Persistent == null || melee && sharp
             };
             if (!fits)
@@ -196,6 +257,8 @@ namespace Tracefinder.Character
                 return "Najpierw załóż pancerz.";
             if (rune.Rule == "fortification" && core.EquippedArmor.Category is not (ArmorCategory.Medium or ArmorCategory.Heavy))
                 return "Ta runa wymaga średniego albo ciężkiego pancerza.";
+            if (core.EquippedArmor.Special is { HasPowers: true })
+                return "Magiczny egzemplarz ma własne moce i nie przyjmuje run właściwości.";
             ArmorRunes runes = core.EquippedArmorRunes;
             return RoomRefusal(runes?.Properties ?? new List<Rune>(), rune, runes?.Potency ?? 0);
         }
@@ -266,7 +329,7 @@ namespace Tracefinder.Character
 
         public static bool TransferRunes(CharacterCore core, CarriedWeapon from, CarriedWeapon to)
         {
-            if (from == null || to == null || from == to || from.PotencyRune == 0 || to.PotencyRune > 0 || !Pay(core, TransferPrice(from)))
+            if (from == null || to == null || from == to || !from.TakesPropertyRunes || !to.TakesPropertyRunes || from.PotencyRune == 0 || to.PotencyRune > 0 || !Pay(core, TransferPrice(from)))
                 return false;
             to.PotencyRune = from.PotencyRune;
             to.StrikingRune = from.StrikingRune;

@@ -31,6 +31,8 @@ namespace Tracefinder.Combat
             public bool InArea { get; set; }
             public SpellZone Zone { get; init; }
             public int LargestHit { get; set; }
+            public Check.Result Struck { get; init; } // zaklęcie z broni: rozstrzygnął je już rzut ataku
+            public bool Reflected { get; set; }
             public bool LastSaveCritical { get; set; }
             private readonly Dictionary<string, int> _rolled = new();
 
@@ -311,7 +313,7 @@ namespace Tracefinder.Combat
             return UnitAt(point) ?? (spell.Heals ? PatientAt(point) : null);
         }
 
-        private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice, SpellItem item = null, bool wand = false)
+        private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice, SpellItem item = null, ItemSource source = ItemSource.Scroll)
         {
             int cost = actions ?? spell.Actions;
             bool hurried = cost > 1 && Current?.Memory.LastAction == "Quickened Casting";
@@ -368,7 +370,9 @@ namespace Tracefinder.Combat
             caster.Actions.UseMainAction(cost - saved + (reached ? 1 : 0));
             if (item == null)
                 caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
-            else if (wand)
+            else if (source == ItemSource.Staff)
+                Staff.Spend(caster.Core, item);
+            else if (source == ItemSource.Wand)
                 caster.Core.UseToday(item.Key);
             else
                 caster.Core.Scrolls[item.Key]--;
@@ -398,6 +402,7 @@ namespace Tracefinder.Combat
             _casting = trace;
             string summary = Resolve(cast, target);
             _casting = null;
+            ChargeCudgel(caster, spell, cost);
             summary += ApplySpellshape(caster, shape, spell, trace) + AfterCasting(caster, spell, trace) + (spell.IsHex ? PatronFamiliar(caster, target) : "");
             // Lingering i Fortissimo Composition wzmacniają tylko następną kompozycję
             if (spell.IsComposition && spell.Script is not ("lingering" or "fortissimo"))
@@ -488,6 +493,11 @@ namespace Tracefinder.Combat
         private string Affect(Cast cast, Combatant unit, int attacksBefore)
         {
             Spell spell = cast.Spell;
+            if (Reflects(cast, unit))
+            {
+                cast.Reflected = true;
+                unit = cast.Caster;
+            }
             if (spell.Heals && HealsTarget(spell, unit) && (unit.Side == cast.Caster.Side || cast.InArea))
                 return HealWithSpell(cast, unit);
             if (spell.Cures.Count > 0)
@@ -530,6 +540,8 @@ namespace Tracefinder.Combat
         private (Check.Result Roll, string Text) RollSpellAttack(Cast cast, Combatant unit, int attacksBefore)
         {
             Combatant caster = cast.Caster;
+            if (cast.Struck != null)
+                return (cast.Struck, $"{unit.Name}: {DegreeName(cast.Struck.Degree)}");
             string unseen = FailsConcealment(caster, unit);
             if (unseen != null)
                 return (null, unseen.TrimEnd('.'));
@@ -566,8 +578,9 @@ namespace Tracefinder.Combat
             List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
             if (spell?.Basic > 0 && save == SaveType.Reflex)
                 bonus += BulwarkBonus(unit);
-            bonus += SpellSaveModifier(unit, spell);
-            Check.Result roll = Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus, dc);
+            bonus += SpellSaveModifier(unit, spell) + GearSaveBonus(unit, save, spell);
+            Talisman medallion = BraceAgainstFear(unit, save, against.Contains("fear"));
+            Check.Result roll = Charmed(unit, Steadied(medallion, Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus + CharmBonus(unit), dc)));
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = TrySaveReaction(unit, roll, spell != null, save);
             roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
@@ -649,7 +662,8 @@ namespace Tracefinder.Combat
             // Klątwa wojownika śmiertelnika: słabość na obrażenia z zaklęć
             if (unit.HasModifier("spellweak"))
                 parts[0] = parts[0] with { Amount = parts[0].Amount + unit.ModifierValue("spellweak") };
-            int dealt = DealDamage(cast.Caster, unit, parts, critical);
+            BlockSpell(unit, cast.Spell, parts, texts);
+            int dealt = DealDamage(cast.Caster, unit, parts, critical, tags: cast.Spell.Traits.Where(t => t is "holy" or "unholy"));
             if (cast.Spell.LeechType == null || parts.Any(p => p.Type == cast.Spell.LeechType))
                 cast.LargestHit = Math.Max(cast.LargestHit, cast.Spell.LeechType == null ? dealt : Math.Min(dealt, parts.Where(p => p.Type == cast.Spell.LeechType).Sum(p => p.Amount)));
             texts.Add($"obrażenia: {dealt} ({string.Join(", ", parts.Select(p => DamageTypes.DisplayName(p.Type)).Distinct())})");
@@ -914,6 +928,13 @@ namespace Tracefinder.Combat
                 "dull" => $"-{modifier.Value} obrażeń za kość broni",
                 "breath" => $"zionięcie {modifier.Value}k6 ({DamageTypes.DisplayName(modifier.Type)})",
                 "fortune" => "dwa rzuty na następny atak",
+                "echo" => "wyczuwa ukrytych",
+                "waterwalk" => "chodzi po wodzie",
+                "nimble" => "nie zważa na trudny teren",
+                "fullsneak" => "skrada się z pełną szybkością",
+                "resdown" => $"odporności mniejsze o {modifier.Value}",
+                "ethereal" => "strzały mijają zasłonę",
+                "chalice" => "krytyki palą niegodziwych",
                 _ => modifier.Kind
             };
         }

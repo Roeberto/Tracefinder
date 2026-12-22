@@ -142,7 +142,9 @@ namespace Tracefinder.Combat
                 if (c.Unit.IsOut || StrikeRefusal(c.Unit, c.Target, c.Strike, true) != null)
                     return Done(stopped ?? text.Trim());
             }
-            StrikeResult result = MakeStrike(c.Unit, c.Target, c.Strike, StrikeSpec.Plain);
+            // Onslaught Hide wzmacnia cios z Sudden Charge
+            StrikeSpec spec = strides == 2 && Wields(c.Unit, "onslaught") ? new StrikeSpec { DamageModifier = Dice.Roll(Dice.DiceSize.D8, 1) } : StrikeSpec.Plain;
+            StrikeResult result = MakeStrike(c.Unit, c.Target, c.Strike, spec);
             result.Summary = text + result.Summary;
             return FinishStrike(c.Unit, result);
         }
@@ -218,7 +220,7 @@ namespace Tracefinder.Combat
             return exposed && c.Unit.Knows("Exemplary Finisher") && c.Unit.Knows("Gymnast") ? 2 * DiceOf(c.Strike) : 0;
         }
 
-        private static int DiceOf(StrikeOption strike) => strike.Weapon.DiceNumber + (strike.Carried?.StrikingRune ?? 0);
+        private static int DiceOf(StrikeOption strike) => strike.Weapon.DiceNumber + (strike.Carried?.EffectiveStriking ?? 0);
 
         private ActionResult Finisher(ActionContext c, Func<StrikeResult, string> after = null, bool halfOnMiss = false)
         {

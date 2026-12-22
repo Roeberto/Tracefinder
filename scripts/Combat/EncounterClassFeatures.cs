@@ -52,8 +52,10 @@ namespace Tracefinder.Combat
         // Rzut obronny przeciw zdolności, a nie zaklęciu. Incapacitation chroni cele o wyższym poziomie niż używający.
         private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
         {
-            Check.Result roll = Check.Roll(target.SaveBonus(save, against), dc);
+            Talisman medallion = BraceAgainstFear(target, save, against.Contains("fear"));
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
+            roll = Steadied(medallion, roll);
             roll = UpgradeSave(target, save, roll, false);
             if (incapacitation && target.Level > source.Level)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
@@ -112,6 +114,7 @@ namespace Tracefinder.Combat
         private void UseInitiativeFeatures()
         {
             ApplyArmorRunes();
+            UseOpeningTalismans();
             foreach (Combatant unit in _order.ToList())
             {
                 if (unit.Knows("Vivacious Speed"))
@@ -275,10 +278,11 @@ namespace Tracefinder.Combat
         // ---------- premie do ataku i obrażeń ----------
 
         // Premie sytuacyjne nie sumują się ze sobą ani z tymi z efektów, kary dodają się osobno
-        private int SituationalAttack(Combatant attacker, Combatant target, Equipment.Weapon weapon, StrikeSpec spec, ref string extras)
+        private int SituationalAttack(Combatant attacker, Combatant target, StrikeOption strike, StrikeSpec spec, ref string extras)
         {
+            Equipment.Weapon weapon = strike.Weapon;
             int best = Math.Max(spec.AttackModifier, 0);
-            if (weapon.HasTrait<SweepTrait>() && attacker.Memory.AttackedThisTurn.Any(t => t != target))
+            if ((weapon.HasTrait<SweepTrait>() || strike.RuneSource?.HasTigerGrip == true) && attacker.Memory.AttackedThisTurn.Any(t => t != target))
                 best = Math.Max(best, 1);
             if (weapon.HasTrait<BackswingTrait>() && attacker.Memory.MissedWith == weapon)
                 best = Math.Max(best, 1);
@@ -317,13 +321,14 @@ namespace Tracefinder.Combat
             }
             bonus += ExtraPrecision(attacker, target, weapon, result, ref extras);
             if (weapon.HasTrait<BackstabberTrait>() && result.OffGuard)
-                bonus += (strike.RuneSource?.PotencyRune ?? 0) >= 3 ? 2 : 1;
-            if (weapon.HasTrait<ForcefulTrait>() && !spec.IsReaction)
+                bonus += (strike.RuneSource?.EffectivePotency ?? 0) >= 3 ? 2 : 1;
+            if ((weapon.HasTrait<ForcefulTrait>() || strike.RuneSource?.HasTigerGrip == true) && !spec.IsReaction)
                 bonus += Math.Min(attacksBefore, 2) * weaponDice;
             // Twin: druga taka sama broń w tej samej turze bije mocniej
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
-            typed.AddRange(RuneDamage(strike, target));
+            typed.AddRange(RuneDamage(attacker, strike, target));
+            bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
                 bonus += MonsterStrikeDamage(monster, target, strike, result, typed, ref extras);
 
@@ -387,12 +392,13 @@ namespace Tracefinder.Combat
             if (attacker is MonsterCombatant monster && strike.Monster != null)
                 extras += MonsterStrikeEffects(monster, target, strike, result);
             if (result.Hit)
-                extras += RunesAfterHit(attacker, target, strike, critical, result);
+                extras += RunesAfterHit(attacker, target, strike, critical, result) + GearAfterHit(attacker, target, strike, critical, result) + TalismansAfterHit(attacker, target, strike, result);
             attacker.Memory.MissedWith = result.Hit ? null : strike.Weapon;
             bool melee = strike.Weapon.Kind == WeaponKind.Melee && !result.Thrown;
 
             if (!result.Hit)
             {
+                TalismansAfterMiss(target);
                 OfferSidestep(attacker, target, strike, spec);
                 if (target.Knows("Extravagant Parry") && target.Effects.Any(e => e.Name == "Extravagant Parry"))
                     GainPanache(target, true);
@@ -424,7 +430,7 @@ namespace Tracefinder.Combat
             }
             if (critical && strike.Weapon.Name == "Tiger Claw")
                 Bleed(target, "1d4");
-            if (critical && HasCriticalSpecialization(attacker, target, strike, result))
+            if (critical && (HasCriticalSpecialization(attacker, target, strike, result) || strike.RuneSource != null && Trigger(attacker, "claw", strike.RuneSource) != null))
                 extras += CriticalSpecialization(attacker, target, strike, result);
             if (result.OffGuard && attacker is PlayerCombatant rogue)
                 extras += Debilitate(rogue, target);
@@ -515,48 +521,53 @@ namespace Tracefinder.Combat
         private string CriticalSpecialization(Combatant attacker, Combatant target, StrikeOption strike, StrikeResult result)
         {
             int dc = DcOf(attacker);
-            int dice = strike.Weapon.DiceNumber + (strike.Carried?.StrikingRune ?? 0);
-            bool Fails(SaveType save) => AbilitySave(attacker, target, save, dc).Degree <= DegreeOfSuccess.Failure;
+            int dice = strike.Weapon.DiceNumber + (strike.Carried?.EffectiveStriking ?? 0);
+            // Grievous wzmacnia efekt zależnie od grupy broni
+            bool grievous = strike.RuneSource?.HasRune("grievous") == true;
+            bool Fails(SaveType save, int harder = 0) => AbilitySave(attacker, target, save, dc + harder).Degree <= DegreeOfSuccess.Failure;
             switch (strike.Weapon.Group)
             {
                 case WeaponGroup.Sword:
-                    Afflict(target, attacker, "Specjalizacja: miecz", Condition.OffGuard, 1, EffectEnd.SourceTurnStart, 1);
+                    Afflict(target, attacker, "Specjalizacja: miecz", Condition.OffGuard, 1, grievous ? EffectEnd.SourceTurnEnd : EffectEnd.SourceTurnStart, grievous ? UntilNextTurnEnd(attacker) : 1);
                     return $" {target.Name} traci równowagę.";
                 case WeaponGroup.Spear:
-                    Afflict(target, attacker, "Specjalizacja: włócznia", Condition.Clumsy, 1, EffectEnd.SourceTurnStart, 1);
+                    Afflict(target, attacker, "Specjalizacja: włócznia", Condition.Clumsy, 1, EffectEnd.SourceTurnStart, grievous ? 2 : 1);
                     return $" {target.Name}: niezdarność 1.";
                 // Noże, rzutki, kusze i kilofy z pamięci modelu: tych grup nie ma w opisach Foundry
                 case WeaponGroup.Knife:
                 case WeaponGroup.Dart:
                 case WeaponGroup.Crossbow:
-                    int item = strike.Carried?.PotencyRune ?? 0;
-                    string die = strike.Weapon.Group == WeaponGroup.Crossbow ? "1d8" : "1d6";
+                    int item = strike.Carried?.EffectivePotency ?? 0;
+                    string die = strike.Weapon.Group == WeaponGroup.Crossbow ? "1d8" : grievous && strike.Weapon.Group == WeaponGroup.Dart ? "2d6" : "1d6";
+                    if (grievous && strike.Weapon.Group == WeaponGroup.Knife)
+                        AddModifier(target, attacker, BleedDazzleName, EffectEnd.Never, 0, "speed", -5, "status");
+                    if (grievous && strike.Weapon.Group == WeaponGroup.Crossbow && IsNextToSurface(target.Position))
+                        Afflict(target, attacker, "Przygwożdżenie bełtem", Condition.Immobilized, 1, EffectEnd.SourceTurnStart, 1);
                     Bleed(target, item > 0 ? $"{die}+{item}" : die);
                     return $" {target.Name} krwawi.";
                 case WeaponGroup.Pick:
-                    return $" Ostrze wchodzi głęboko: {DealDamage(attacker, target, 2 * dice, strike.DamageTypeOr(strike.Weapon.DamageType))} dodatkowych obrażeń.";
+                    return $" Ostrze wchodzi głęboko: {DealDamage(attacker, target, (grievous ? 4 : 2) * dice, strike.DamageTypeOr(strike.Weapon.DamageType))} dodatkowych obrażeń.";
                 case WeaponGroup.Club:
-                    return PushText(attacker, target, 10);
+                    return PushText(attacker, target, grievous ? 15 : 10);
                 case WeaponGroup.Shield:
                 case WeaponGroup.Polearm:
-                    return PushText(attacker, target, 5);
+                    return PushText(attacker, target, grievous ? 10 : 5);
                 case WeaponGroup.Hammer when Fails(SaveType.Fortitude):
                 case WeaponGroup.Flail when Fails(SaveType.Reflex):
                     target.IsProne = true;
-                    return $" {target.Name} pada na ziemię.";
-                case WeaponGroup.Brawling when Fails(SaveType.Fortitude):
+                    return $" {target.Name} pada na ziemię.{(grievous ? PushText(attacker, target, 5) : "")}";
+                case WeaponGroup.Brawling when Fails(SaveType.Fortitude, grievous ? 4 : 0):
                     Afflict(target, attacker, "Specjalizacja: pięści", Condition.Slowed, 1, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(attacker));
                     return $" {target.Name}: spowolnienie 1.";
                 case WeaponGroup.Sling when Fails(SaveType.Fortitude):
                     Inflict(target, Condition.Stunned, 1);
+                    if (grievous)
+                        AddModifier(target, attacker, "Grievous", EffectEnd.SourceTurnStart, 1, "speed", -10, "status");
                     return $" {target.Name}: ogłuszenie 1.";
                 case WeaponGroup.Axe:
-                    Combatant second = _order.FirstOrDefault(c => c != target && c.Side == target.Side && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= 5
-                        && BattleGrid.DistanceFeet(c, attacker) <= AttackRules.MeleeReachFeet(strike.Weapon) && c.ArmorClass < result.Roll.Total);
-                    if (second == null)
-                        return "";
-                    int dealt = DealDamage(attacker, second, Dice.Roll(strike.Weapon.DamageDice, dice), strike.DamageTypeOr(strike.Weapon.DamageType));
-                    return $" Ostrze sięga też {second.Name}: {dealt} obrażeń.";
+                    List<Combatant> near = _order.Where(c => c != target && c.Side == target.Side && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= 5
+                        && BattleGrid.DistanceFeet(c, attacker) <= AttackRules.MeleeReachFeet(strike.Weapon) && c.ArmorClass < result.Roll.Total).Take(grievous ? 2 : 1).ToList();
+                    return string.Concat(near.Select(c => $" Ostrze sięga też {c.Name}: {DealDamage(attacker, c, Dice.Roll(strike.Weapon.DamageDice, dice), strike.DamageTypeOr(strike.Weapon.DamageType))} obrażeń."));
                 case WeaponGroup.Bow when IsNextToSurface(target.Position):
                     ActiveEffect pinned = new() { Name = "Przygwożdżenie strzałą", Source = attacker, End = EffectEnd.Never, Escapable = true, Dc = 10 };
                     pinned.Conditions[Condition.Immobilized] = 1;

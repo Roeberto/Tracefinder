@@ -282,12 +282,19 @@ namespace Tracefinder.World
                     member.Inventory.Add(carried);
                     member.EquippedWeapon ??= carried;
                     return weapon.Name;
+                case "talisman" when ItemCatalog.FindTalisman(name) is Talisman talisman:
+                    member.Talismans[talisman.Name] = member.Talismans.GetValueOrDefault(talisman.Name) + count;
+                    return $"{talisman.Name} x{count}";
+                case "material" when WeaponMaterial.Named(name.Split('@')[0]) is WeaponMaterial material && member.EquippedWeapon is CarriedWeapon held && int.TryParse(name.Split('@')[^1], out int grade)
+                    && Shop.MaterialPrice(held, material, grade) != null:
+                    held.Material = material.Id;
+                    held.MaterialGrade = grade;
+                    return held.FullName;
                 case "armor" when ShopCatalog.Armors.FirstOrDefault(a => a.Name == name) is Armor armor && !member.OwnedArmors.Contains(armor):
-                    member.OwnedArmors.Add(armor);
+                    member.OwnArmor(armor);
                     return armor.Name;
                 case "shield" when ShopCatalog.Shields.FirstOrDefault(s => s.Name == name) is ShieldItem shield && member.Shield != shield:
-                    member.Shield = shield;
-                    member.ShieldHp = shield.MaxHp;
+                    member.TakeShield(shield);
                     return shield.Name;
                 case "worn" when ItemCatalog.File.Worn.FirstOrDefault(w => w.Name == name) is WornItem worn && Shop.WornRefusal(member, worn) == null:
                     member.Worn.Add(worn);

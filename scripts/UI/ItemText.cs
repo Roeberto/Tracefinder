@@ -32,6 +32,8 @@ namespace Tracefinder.UI
                     parts.Add($"głuchota (Fortitude DC {bomb.DeafeningDc})");
                 if (bomb.OnlyUndead > 0)
                     parts.Add("tylko na nieumarłych");
+                if (bomb.OnlyTrait != null)
+                    parts.Add($"tylko na istoty {bomb.OnlyTrait}");
                 return $"Bomba, atak {UiText.Signed(bomb.AttackBonus)}: {string.Join(", ", parts)}.";
             }
             if (item.IsPoison)
@@ -88,7 +90,63 @@ namespace Tracefinder.UI
             string hands = weapon.Handedness switch { WeaponHandedness.TwoHanded => "dwuręczna", WeaponHandedness.OneHanded => "jednoręczna", _ => "jedna ręka do noszenia, dwie do strzału" };
             string range = weapon.RangeIncrement.HasValue ? $", zasięg {weapon.RangeIncrement} stóp" : "";
             return $"[b]{Escape(weapon.Name)}[/b]  {UiText.Money(ShopCatalog.WeaponPriceSp(weapon))}\n[i]{weapon.Category}, {weapon.Group}, {hands}{range}[/i]\n"
-                + $"Obrażenia {UiText.DamageText(weapon, 0)} ({weapon.DamageType})\nCechy: {UiText.TraitList(weapon)}\n\n{Escape(weapon.Text)}";
+                + $"Obrażenia {UiText.DamageText(weapon, 0)} ({weapon.DamageType})\nCechy: {UiText.TraitList(weapon)}\n{(weapon.Special == null ? "" : $"\nPoziom {weapon.ItemLevel}. {Escape(Summary(weapon.Special))}\n")}\n{Escape(weapon.Text)}";
+        }
+
+        // Talizmany z wyzwalaczem nie mają akcji, więc ich opis jest tutaj; v to liczby z danych
+        private static string TriggerText(Talisman t) => t.Rule switch
+        {
+            "potency" => $"Pierwszy atak w turze: broń ma do końca tury premię +{t.Values[0]} i {t.Values[0] + 1} kości, jeśli jej runy są słabsze.",
+            "claw" => "Krytyczne trafienie dostaje specjalizację krytyczną broni.",
+            "wolf" => "Udany Trip zadaje obrażenia równe modyfikatorowi Siły.",
+            "bane" => "Trafienie przez ukrytego wroga zdradza, gdzie jest.",
+            "spike" => $"Rzut na złapanie się krawędzi zapadni: +{t.Values[0]}, a sukces jest krytyczny.",
+            "beak" => $"Trafienie celu off-guard: +{t.Values[0]}k4 precyzyjnych, a po Sneak Attack także krwawienie.",
+            "menuki" => "Od drugiego ataku w turze broń ma do końca walki cechy forceful i sweep.",
+            "knot" => "Zraniony cel off-guard krwawi 1k6 i zostaje off-guard, dopóki krwawi.",
+            "cabochon" => $"Reakcja: Shield Block niepodniesioną tarczą, twardość +{t.Values[0]}.",
+            "basilisk" => $"Blok ataku wręcz: atakujący Fortitude DC {t.Values[0]} albo spowolnienie 1 na minutę.",
+            "iron-medallion" => $"Rzut przeciw strachowi: +{t.Values[0]}, a porażka staje się sukcesem.",
+            "coin" => "Początek walki: niewidzialność do końca pierwszej tury albo do ataku.",
+            "eye" => "Rzut na inicjatywę: dwa razy, liczy się lepszy.",
+            "balisse" => $"Zraniony niegodziwiec albo ktoś, kto już ranił drużynę: Wola DC {t.Values[0]} albo -2 do AC i rzutów i odporności mniejsze o {t.Values[1]}.",
+            "fade" => "Reakcja po pudle wroga: niewidzialność do pierwszego ataku.",
+            "mending" => "Cios, który zepsułby tarczę, nic jej nie robi, a tarcza jest naprawiona.",
+            "coil" => $"Zraniony cel off-guard: Wola DC {t.Values[0]} albo ogłuszenie.",
+            "viper" => $"Reakcja na ruch, manipulate albo strzał w zasięgu: Strike wręcz i jad (Fortitude DC {t.Values[0]}). Wymaga rangi Master.",
+            "dispel" => $"Zraniony cel traci swoje najsilniejsze zaklęcie, jeśli uda się rozproszenie (+{t.Values[0]}, ranga {t.Values[1]}).",
+            _ => ""
+        };
+
+        public static string Summary(Talisman talisman)
+        {
+            string place = talisman.AffixedTo switch { "armor" => "pancerz", "shield" => "tarcza", "shield-or-weapon" => "tarcza albo broń", "melee-weapon" => "broń wręcz", "metal-weapon" => "metalowa broń", _ => "broń" };
+            string skill = talisman.Skill == null ? "" : $" Wymaga: {talisman.Skill[0]} ({talisman.Skill[1]}).";
+            string effect = !talisman.WorksInCombat ? "Działa poza walką; skutek rozstrzyga GM." : talisman.IsTriggered || talisman.Cost < 0 ? TriggerText(talisman)
+                : talisman.Rule == "orb" ? $"Akcja: broń do końca walki liczy się jako {(talisman.Values[1] > 0 ? "zimne żelazo, srebro, adamantyt albo dawnsilver" : "zimne żelazo albo srebro")}{(talisman.Values[0] > 0 ? $" (broń do poziomu {talisman.Values[0]})" : "")}."
+                : Encounter.ActionNamed(talisman.Name)?.Summary;
+            return $"Miejsce: {place}.{skill} {effect}";
+        }
+
+        // Runy, materiały i moce magicznego egzemplarza
+        public static string Summary(SpecialItem item, bool armor = false)
+        {
+            List<string> lines = new();
+            List<string> runes = new();
+            if (item.FundamentalRunes[0] > 0)
+                runes.Add($"+{item.FundamentalRunes[0]}");
+            if (item.FundamentalRunes[1] > 0)
+                runes.Add($"{(armor ? "resilient" : "striking")} {item.FundamentalRunes[1]}");
+            runes.AddRange(item.PropertyRunes);
+            runes.AddRange(item.Materials.Select(m => WeaponMaterial.Named(m)?.Label ?? m));
+            if (runes.Count > 0)
+                lines.Add(string.Join(", ", runes) + ".");
+            lines.AddRange(item.Bonuses.Select(b => Encounter.ModifierText(new EffectModifier("mod", [b.Key], b.Value)) + "."));
+            lines.AddRange(item.Resistances.Select(r => $"Odporność {r.Value} ({DamageTypes.DisplayName(r.Key)})."));
+            lines.AddRange(item.Activations.Select(a => $"{a.Name}: {Encounter.ActionNamed($"{a.Name} ({item.Name})")?.Summary}"));
+            if (item is WeaponData { IsStaff: true } staff)
+                lines.AddRange(staff.StaffSpells.OrderBy(s => s.Key).Select(s => $"{(s.Key == 0 ? "Sztuczki" : $"Ranga {s.Key}")}: {string.Join(", ", s.Value.Select(id => SpellList.Find(id)?.Name).Where(n => n != null))}."));
+            return string.Join("\n", lines);
         }
 
         public static string Bonuses(WornItem item)

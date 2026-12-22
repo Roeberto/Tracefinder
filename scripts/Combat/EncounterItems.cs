@@ -123,6 +123,8 @@ namespace Tracefinder.Combat
                 return "W formie bojowej to niemożliwe.";
             if (target != null && bomb.Bomb.OnlyUndead > 0 && !target.IsUndead)
                 return $"{bomb.Name} działa tylko na nieumarłych.";
+            if (target != null && bomb.Bomb.OnlyTrait != null && !target.HasTrait(bomb.Bomb.OnlyTrait))
+                return $"{bomb.Name} rani tylko istoty z cechą {bomb.Bomb.OnlyTrait}.";
             return StrikeRefusal(player, target, BombStrike(player, bomb, null));
         }
 
@@ -492,7 +494,19 @@ namespace Tracefinder.Combat
             if (SpellItemRefusal(item, wand) is string refusal)
                 return new ActionResult(false, refusal);
             Combatant target = UnitAt(point) ?? (item.Spell.Heals ? PatientAt(point) : null);
-            return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand);
+            return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand ? ItemSource.Wand : ItemSource.Scroll);
+        }
+
+        private enum ItemSource { Scroll, Wand, Staff }
+
+        public string StaffRefusal(SpellItem spell) => Current is PlayerCombatant player ? Staff.Refusal(player.Core, player.ClassStats, spell) : "Ta jednostka nie używa lasek.";
+
+        public ActionResult CastFromStaff(SpellItem spell, GridPos point, int? actions = null, string choice = null)
+        {
+            if (StaffRefusal(spell) is string refusal)
+                return new ActionResult(false, refusal);
+            Combatant target = UnitAt(point) ?? (spell.Spell.Heals ? PatientAt(point) : null);
+            return CastSpellAt(spell.Spell, point, target, spell.Rank, actions, choice, spell, ItemSource.Staff);
         }
 
         // ---------- druga ręka ----------
@@ -600,15 +614,21 @@ namespace Tracefinder.Combat
             Rune fortification = player.Core.ArmorProperties.FirstOrDefault(r => r.Rule == "fortification");
             if (fortification == null || Dice.Roll(Dice.DiceSize.D20, 1) < fortification.Value)
                 return roll;
+            TurnScaleViolet(player);
             extras += " Fortification: zwykłe trafienie.";
             return roll with { Degree = DegreeOfSuccess.Success };
         }
 
-        private static IEnumerable<Rune> RunesOn(StrikeOption strike) => strike.RuneSource?.PropertyRunes ?? Enumerable.Empty<Rune>();
-
-        private static IEnumerable<DamagePart> RuneDamage(StrikeOption strike, Combatant target)
+        // Hunter's Anthem gra na zdobycz łowcy jak runa Thundering
+        private static IEnumerable<Rune> RunesOn(Combatant attacker, StrikeOption strike, Combatant target)
         {
-            foreach (Rune rune in RunesOn(strike))
+            IEnumerable<Rune> runes = strike.RuneSource?.ActiveRunes ?? [];
+            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Prey == target ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
+        }
+
+        private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target)
+        {
+            foreach (Rune rune in RunesOn(attacker, strike, target))
             {
                 if (rune.Damage != null)
                     yield return new DamagePart(DiceFormula.Roll(rune.Damage[0]), rune.Damage[1], rune.IgnoresResistance > 0);
@@ -620,10 +640,10 @@ namespace Tracefinder.Combat
         private string RunesAfterHit(Combatant attacker, Combatant target, StrikeOption strike, bool critical, StrikeResult result)
         {
             List<string> texts = new();
-            foreach (Rune rune in RunesOn(strike).ToList())
+            foreach (Rune rune in RunesOn(attacker, strike, target).ToList())
             {
                 if (rune.Rule == "shockwave")
-                    texts.AddRange(RuneWave(attacker, target, 5, int.MaxValue, _ => strike.Weapon.DiceNumber + strike.RuneSource.StrikingRune, "bludgeoning"));
+                    texts.AddRange(RuneWave(attacker, target, 5, int.MaxValue, _ => strike.Weapon.DiceNumber + strike.RuneSource.EffectiveStriking, "bludgeoning"));
                 if (critical && rune.Rule == "arc")
                     texts.AddRange(RuneWave(attacker, target, 10, 2, _ => DiceFormula.Roll(rune.Damage[0]), rune.Damage[1]));
                 if (target.IsOut)

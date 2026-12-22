@@ -6,7 +6,11 @@ namespace Tracefinder.Items
     // Konkretny egzemplarz broni. Equipment.Weapon to wspólny wzorzec i nie zmienia się w trakcie gry.
     public class CarriedWeapon
     {
-        public Equipment.Weapon Template { get; }
+        private readonly Equipment.Weapon _original;
+        private Equipment.Weapon _shape;
+        // Kształt z runy Shifting i podobnych trwa do końca walki; runy, materiał i nazwa zostają
+        public Equipment.Weapon Template => _shape ?? _original;
+        public bool IsReshaped => _shape != null;
         public int PotencyRune { get; set; }
         public int StrikingRune { get; set; }
         // Runy właściwości, najwyżej tyle, ile wynosi potency
@@ -20,12 +24,71 @@ namespace Tracefinder.Items
 
         public CarriedWeapon(Equipment.Weapon template)
         {
-            Template = template;
+            _original = template;
             CurrentDamageType = template.DamageType;
+            if (template.Special == null)
+                return;
+            PotencyRune = template.Special.FundamentalRunes[0];
+            StrikingRune = template.Special.FundamentalRunes[1];
+            PropertyRunes.AddRange(template.Special.PropertyRunes.Select(ItemCatalog.FindRune));
         }
 
-        public string Name => Template.Name;
+        public string Name => _original.Name;
+        public WeaponData Special => _original.Special;
+        public bool Follows(string rule) => Special?.Follows(rule) == true;
+        // Magiczny egzemplarz ma swoje moce zamiast miejsc na runy właściwości; laska działa jak zwykła broń
+        public bool TakesPropertyRunes => Special == null || Special.IsStaff;
         public bool HasRune(string rule) => PropertyRunes.Any(r => r.Rule == rule);
+
+        // ---------- talizman, materiał i stany na czas walki ----------
+
+        public Talisman Talisman { get; set; }
+        public string Material { get; set; } // kupiony materiał, np. cold-iron
+        public int MaterialGrade { get; set; } // 1 low, 2 standard, 3 high
+        public string StoredSpell { get; set; } // zaklęcie w runie Spell Reservoir, klucz SpellItem
+        public int BoostedRunes { get; set; } // Potency Crystal i Gloom Blade
+        public bool HasTigerGrip { get; set; }
+        public string BorrowedMaterial { get; set; } // Alloy Orb
+        public string ActiveGem { get; set; } // Four-Ways Dogslicer
+
+        public int EffectivePotency => System.Math.Max(PotencyRune, BoostedRunes);
+        public int EffectiveStriking => System.Math.Max(StrikingRune, BoostedRunes);
+        public bool HasForceful => HasTigerGrip || Template.HasTrait<ForcefulTrait>();
+        public bool HasSweep => HasTigerGrip || Template.HasTrait<SweepTrait>();
+        public IEnumerable<Rune> ActiveRunes => ActiveGem == null ? PropertyRunes : PropertyRunes.Append(ItemCatalog.FindRune(ActiveGem));
+
+        // Czym broń jest dla słabości i odporności. Dawnsilver liczy się jako srebro.
+        public IEnumerable<string> DamageTags
+        {
+            get
+            {
+                IEnumerable<string> materials = BorrowedMaterial != null ? [BorrowedMaterial] : (Special?.Materials ?? []).Append(Material);
+                foreach (string material in materials.Where(m => m != null))
+                    yield return material == "dawnsilver" ? "silver" : material;
+                foreach (Rune rune in ActiveRunes)
+                {
+                    if (rune.Rule == "ghost-touch" || rune.Family == "Astral")
+                        yield return "ghost-touch";
+                    if (rune.Name is "Holy" or "Unholy")
+                        yield return rune.Name.ToLowerInvariant();
+                }
+            }
+        }
+
+        public void Reshape(Equipment.Weapon shape)
+        {
+            _shape = shape == _original ? null : shape;
+            CurrentDamageType = Template.DamageType;
+        }
+
+        public void ResetAfterFight()
+        {
+            if (_shape != null)
+                Reshape(_original);
+            BoostedRunes = 0;
+            HasTigerGrip = false;
+            BorrowedMaterial = ActiveGem = null;
+        }
 
         // Pełna nazwa z runami, np. +1 Striking Flaming Longsword
         public string FullName
@@ -34,7 +97,8 @@ namespace Tracefinder.Items
             {
                 string text = PotencyRune > 0 ? $"+{PotencyRune} " : "";
                 text += StrikingRune switch { 1 => "Striking ", 2 => "Greater Striking ", 3 => "Major Striking ", _ => "" };
-                return text + string.Concat(PropertyRunes.Select(r => r.Name + " ")) + Name;
+                string material = Material == null ? "" : WeaponMaterial.Named(Material).Label + " ";
+                return text + string.Concat(PropertyRunes.Select(r => r.Name + " ")) + material + Name;
             }
         }
 
@@ -87,5 +151,24 @@ namespace Tracefinder.Items
         {
             IsLoaded = true;
         }
+    }
+
+    // Materiał broni i jego stopnie. Ceny za stopień plus dopłata za Bulk. Źródło: Archives of Nethys, Equipment ID 2860 (srebro), 375 (zimne żelazo)
+    // oraz wpisy adamantytu i dawnsilver. Zwykły adamantyt (1400 gp, poziom 11) tylko z cytatu na forum Paizo.
+    // Duskwood i orichalcum pominięte, bo ich cen nie udało się potwierdzić.
+    public sealed record WeaponMaterial(string Id, string Label, bool Common, params (int Level, int PriceGp)?[] Grades)
+    {
+        public static readonly WeaponMaterial[] All =
+        [
+            new("cold-iron", "Cold Iron", true, (2, 40), (10, 880), (16, 9000)),
+            new("silver", "Silver", true, (2, 40), (10, 880), (16, 9000)),
+            new("adamantine", "Adamantine", false, null, (11, 1400), (17, 13500)),
+            new("dawnsilver", "Dawnsilver", false, null, (11, 1400), (17, 13500))
+        ];
+
+        public static WeaponMaterial Named(string id) => All.FirstOrDefault(m => m.Id == id);
+        // Najwyższy poziom run dla stopnia; te same progi podaje opis Alloy Orb
+        public static int MaxRuneLevel(int grade) => grade switch { 1 => 8, 2 => 15, _ => 99 };
+        public int PriceSp(int grade, int bulk) => Grades[grade - 1] is (_, int gold) ? (gold * 10 + gold * bulk) : 0;
     }
 }

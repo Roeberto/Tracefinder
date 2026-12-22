@@ -425,7 +425,7 @@ namespace Tracefinder.World
             {
                 member.Rest();
                 if (member.HasShield)
-                    member.ShieldHp = member.Shield.MaxHp;
+                    member.ShieldHp = member.ShieldMaxHp;
             }
         }
 

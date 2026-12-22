@@ -97,6 +97,8 @@ namespace Tracefinder.Tests
                 Dice.SetSeed(7);
                 PlayerCombatant hero = ItemSetup.Hero("Fighter", 5, new GridPos(5, 5), WeaponList.Longsword);
                 MonsterCombatant foe = ItemSetup.Foe(7, 5, 1, 5000, item.Bomb?.OnlyUndead > 0 ? MonsterFactory.Ghoul : MonsterFactory.Bandit);
+                if (item.Bomb?.OnlyTrait is string trait)
+                    foe = new MonsterCombatant(MonsterList.StatblockOf(MonsterList.All.First(m => m.Traits.Contains(trait))), new GridPos(7, 5), trait);
                 PlayerCombatant ally = ItemSetup.Hero("Fighter", 5, new GridPos(5, 6), WeaponList.Longsword);
                 Encounter e = ItemSetup.Begin(hero, foe, ally);
                 hero.Core.AddItem(item);
@@ -126,9 +128,9 @@ namespace Tracefinder.Tests
         [Fact]
         public void CatalogIsComplete()
         {
-            Assert.Equal(94, WeaponList.All.Count);
+            Assert.Equal(97, WeaponList.All.Count);
             Assert.Equal(WeaponList.All.Count, WeaponList.All.Select(w => w.Name).Distinct().Count());
-            Assert.Equal(61, ItemCatalog.File.Runes.Count);
+            Assert.Equal(77, ItemCatalog.File.Runes.Count);
             Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.Effect != null, c.Name));
             foreach (string kind in new[] { "potency", "striking", "armor-potency", "resilient" })
                 Assert.All(Enumerable.Range(1, 3), v => Assert.NotNull(ItemCatalog.FundamentalRune(kind, v)));
@@ -660,6 +662,20 @@ namespace Tracefinder.Tests
             }
             foreach (Consumable item in ItemCatalog.Consumables.OrderBy(_ => random.Next()).Take(14))
                 core.AddItem(item);
+            // Co druga walka toczy się magicznym egzemplarzem, a na wszystkim wiszą losowe talizmany
+            if (random.Next(2) == 0)
+            {
+                core.EquippedWeapon = new CarriedWeapon(WeaponList.Magic[random.Next(WeaponList.Magic.Count)]);
+                core.Inventory.Add(core.EquippedWeapon);
+                core.OffHandWeapon = null;
+                if (core.EquippedWeapon.Template.HandsToAttack == 1)
+                    core.TakeShield(ShopCatalog.Shields.Where(s => s.IsSpecial).OrderBy(_ => random.Next()).First());
+            }
+            foreach (TalismanSlot slot in Talismans.Slots(core))
+            {
+                if (ItemCatalog.Talismans.Where(slot.Fits).OrderBy(_ => random.Next()).FirstOrDefault() is Talisman talisman)
+                    slot.Set(talisman);
+            }
             foreach (int rank in Enumerable.Range(1, 9))
             {
                 List<Spell> offered = SpellItem.Offered(core, hero.ClassStats, rank);

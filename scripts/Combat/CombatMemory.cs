@@ -103,6 +103,9 @@ namespace Tracefinder.Combat
         public int BreathCooldown { get; set; }
         public bool Delayed { get; set; }
         public bool HasCastSpells { get; set; }
+        public bool HarmedFoe { get; set; } // zranił już kogoś z przeciwnej strony (Balisse Feather)
+        public int MartyrRound { get; set; } // runda ostatniego bloku Martyr's Shield
+        public CarriedWeapon Animated { get; set; } // broń z runą Animated, która walczy sama
 
         public void StartTurn()
         {

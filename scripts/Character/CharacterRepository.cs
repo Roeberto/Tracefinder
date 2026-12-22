@@ -63,10 +63,14 @@ namespace Tracefinder.Character
         List<string> Wands = null,
         Dictionary<string, int> DailyUses = null,
         int Cursebound = 0,
-        bool CompanionDown = false);
+        bool CompanionDown = false,
+        Dictionary<string, int> Talismans = null,
+        string ShieldTalisman = null,
+        int ShieldRune = 0,
+        bool TalismansHeld = false);
 
-    public record WeaponSave(string Name, int PotencyRune, int StrikingRune, List<string> Runes = null);
-    public record ArmorRuneSave(int Potency, int Resilient, List<string> Properties);
+    public record WeaponSave(string Name, int PotencyRune, int StrikingRune, List<string> Runes = null, string Talisman = null, string Material = null, int MaterialGrade = 0, string StoredSpell = null);
+    public record ArmorRuneSave(int Potency, int Resilient, List<string> Properties, string Talisman = null);
 
     // Zapis postaci jako pliki JSON. Starsze pliki bez ekwipunku i HP wczytują się jako postać w pełni sił.
     public class CharacterRepository
@@ -183,24 +187,34 @@ namespace Tracefinder.Character
                 c.ShieldStowed,
                 c.Inventory.IndexOf(c.OffHandWeapon),
                 c.Handwraps == null ? null : ToSave(c.Handwraps),
-                c.ArmorRuneSets.ToDictionary(p => p.Key, p => new ArmorRuneSave(p.Value.Potency, p.Value.Resilient, p.Value.Properties.Select(r => r.Name).ToList())),
+                c.ArmorRuneSets.ToDictionary(p => p.Key, p => new ArmorRuneSave(p.Value.Potency, p.Value.Resilient, p.Value.Properties.Select(r => r.Name).ToList(), p.Value.Talisman?.Name)),
                 c.Worn.Select(w => w.Name).ToList(),
                 new Dictionary<string, int>(c.Infused),
                 new Dictionary<string, int>(c.Scrolls),
                 c.Wands.ToList(),
                 new Dictionary<string, int>(c.DailyUses),
                 c.Cursebound,
-                c.CompanionDown);
+                c.CompanionDown,
+                new Dictionary<string, int>(c.Talismans),
+                c.ShieldTalisman?.Name,
+                c.ShieldRune,
+                c.TalismansHeld);
         }
 
         private static WeaponSave ToSave(CarriedWeapon weapon)
         {
-            return new WeaponSave(weapon.Name, weapon.PotencyRune, weapon.StrikingRune, weapon.PropertyRunes.Select(r => r.Name).ToList());
+            return new WeaponSave(weapon.Name, weapon.PotencyRune, weapon.StrikingRune, weapon.PropertyRunes.Select(r => r.Name).ToList(), weapon.Talisman?.Name, weapon.Material, weapon.MaterialGrade, weapon.StoredSpell);
         }
 
         private static CarriedWeapon FromSave(WeaponSave saved, Equipment.Weapon template)
         {
-            CarriedWeapon weapon = new(template) { PotencyRune = saved.PotencyRune, StrikingRune = saved.StrikingRune };
+            CarriedWeapon weapon = new(template)
+            {
+                PotencyRune = saved.PotencyRune, StrikingRune = saved.StrikingRune, Talisman = ItemCatalog.FindTalisman(saved.Talisman),
+                Material = WeaponMaterial.Named(saved.Material)?.Id, MaterialGrade = saved.MaterialGrade, StoredSpell = SpellItem.Parse(saved.StoredSpell)?.Key
+            };
+            // Magiczny egzemplarz dostaje swoje runy już przy tworzeniu
+            weapon.PropertyRunes.Clear();
             weapon.PropertyRunes.AddRange((saved.Runes ?? new List<string>()).Select(ItemCatalog.FindRune).Where(r => r != null));
             return weapon;
         }
@@ -208,11 +222,15 @@ namespace Tracefinder.Character
         private static void LoadGear(CharacterCore core, CharacterSave s)
         {
             core.ShieldStowed = s.ShieldStowed;
+            core.ShieldTalisman = ItemCatalog.FindTalisman(s.ShieldTalisman);
+            core.TalismansHeld = s.TalismansHeld;
+            foreach (KeyValuePair<string, int> talisman in (s.Talismans ?? new Dictionary<string, int>()).Where(t => ItemCatalog.FindTalisman(t.Key) != null))
+                core.Talismans[talisman.Key] = talisman.Value;
             if (s.Handwraps != null)
                 core.Handwraps = FromSave(s.Handwraps, WeaponList.Handwraps);
             foreach (KeyValuePair<string, ArmorRuneSave> saved in s.ArmorRunes ?? new Dictionary<string, ArmorRuneSave>())
             {
-                ArmorRunes runes = new() { Potency = saved.Value.Potency, Resilient = saved.Value.Resilient };
+                ArmorRunes runes = new() { Potency = saved.Value.Potency, Resilient = saved.Value.Resilient, Talisman = ItemCatalog.FindTalisman(saved.Value.Talisman) };
                 runes.Properties.AddRange((saved.Value.Properties ?? new List<string>()).Select(ItemCatalog.FindRune).Where(r => r != null));
                 core.ArmorRuneSets[saved.Key] = runes;
             }
@@ -245,6 +263,7 @@ namespace Tracefinder.Character
                 SkillIncreasesUsed = s.SkillIncreasesUsed,
                 // Starsze zapisy znały tylko stalową tarczę
                 Shield = s.HasShield ? ShopCatalog.Shields.FirstOrDefault(i => i.Name == s.ShieldName) ?? ShopCatalog.SteelShield : null,
+                ShieldRune = s.ShieldRune,
                 ShieldHp = s.ShieldHp,
                 Silver = s.Silver,
                 FontSlotsUsed = s.FontSlotsUsed,

@@ -338,7 +338,7 @@ namespace Tracefinder.Combat
             if (roll == null || roll.Degree < DegreeOfSuccess.Success)
                 return text;
             int ability = cast.Hero.Core.AbilityModifier(Spellcasting.Ability(cast.Hero.Core, cast.Hero.ClassStats));
-            int amount = Damage.Roll(weapon.Template, ability, roll.Degree, weapon.StrikingRune);
+            int amount = Damage.Roll(weapon.Template, ability, roll.Degree, weapon.EffectiveStriking);
             string type = weapon.CurrentDamageType.ToString().ToLowerInvariant();
             return $"{text}, obrażenia: {DealDamage(cast.Caster, target, amount, type, roll.Degree == DegreeOfSuccess.CriticalSuccess)} ({DamageTypes.DisplayName(type)})";
         }

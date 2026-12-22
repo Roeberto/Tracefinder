@@ -116,6 +116,7 @@ namespace Tracefinder.Combat
                 foreach (CarriedWeapon held in new[] { weapon, unit.Core.OffHandWeapon }.Where(w => w != null))
                     strikes.Add(new StrikeOption(held.Name, held.Template, held, null));
             }
+            strikes.AddRange(Encounter.GearStrikes(unit));
             // Bestial Mutagen: jego kości nie rosną od runy striking
             foreach (Consumable mutagen in unit.Effects.Where(e => e.Item != null).Select(e => e.Item))
                 strikes.AddRange(mutagen.Attacks.Select(w => Unarmed(unit, w) with { FixedDice = true }));

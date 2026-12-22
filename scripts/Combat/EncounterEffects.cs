@@ -30,8 +30,10 @@ namespace Tracefinder.Combat
         // ---------- obrażenia ----------
 
         // Zwraca HP naprawdę stracone przez cel, po odpornościach, słabościach i tymczasowych HP
-        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false)
+        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false, IEnumerable<string> tags = null)
         {
+            List<string> materials = tags?.ToList() ?? new List<string>();
+            int special = materials.Count > 0 && !skipResistance ? target.TagWeakness(materials) : 0;
             int total = 0;
             int cutting = 0;
             foreach (DamagePart part in parts)
@@ -39,13 +41,17 @@ namespace Tracefinder.Combat
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
                     continue;
                 InterruptRegeneration(target, part.Type);
-                int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
+                // Słabość na materiał albo świętość liczy się raz na cios i nie sumuje się ze słabością na typ
+                int weakness = Math.Max(target.Weakness(part.Type), special);
+                special = 0;
+                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), GearResistance(target, part.Type)) - target.ModifierValue("resdown"), 0);
+                int change = skipResistance ? 0 : weakness - (part.IgnoresResistance ? 0 : resistance);
                 total += Math.Max(part.Amount + change, 0);
                 if (part.Type is "piercing" or "slashing")
                     cutting += Math.Max(part.Amount + change, 0);
             }
             if (target is MonsterCombatant { Hardness: > 0 } construct)
-                total -= construct.Hardness;
+                total -= materials.Contains("adamantine") ? construct.Hardness / 2 : construct.Hardness;
             if (total <= 0)
                 return 0;
 
@@ -61,6 +67,8 @@ namespace Tracefinder.Combat
             TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
+            if (source != null && source.Side != target.Side)
+                source.Memory.HarmedFoe = true;
 
             if (wake && target.Has(Condition.Unconscious) && !target.Effects.Any(e => e.KeepsAsleep))
             {
@@ -175,6 +183,8 @@ namespace Tracefinder.Combat
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość
             bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker, target) <= 30;
+            if (attacker.HasModifier(EchoKind))
+                return attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible ? ConcealedDc : 0;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
@@ -220,6 +230,7 @@ namespace Tracefinder.Combat
             if (unit.IsOut)
                 return true;
             StartTurnFeats(unit);
+            StartGearTurn(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -279,6 +290,9 @@ namespace Tracefinder.Combat
             RemoveWhere(unit, e => e.End == EffectEnd.TargetTurnEnd && --e.Turns <= 0);
             foreach (Combatant other in _order)
                 RemoveWhere(other, e => e.Source == unit && e.End == EffectEnd.SourceTurnEnd && --e.Turns <= 0);
+            SettleWeapons(unit);
+            if (!unit.IsOut)
+                FightOnItsOwn(unit);
             EndUnsustained(unit);
             EndDiversion(unit);
             LosePrayer(unit);

@@ -101,7 +101,7 @@ namespace Tracefinder.UI
                 return true;
             }));
 
-            foreach (Armor armor in ShopCatalog.Armors)
+            foreach (Armor armor in ShopCatalog.Armors.Where(a => a.Special == null || _hero.OwnedArmors.Contains(a)))
             {
                 Armor captured = armor;
                 ProficiencyRank rank = _class.ArmorRankAt(armor.Category, _hero.Level);
@@ -122,6 +122,9 @@ namespace Tracefinder.UI
                     AddRow(list, text, "Kup", _hero.Silver >= armor.PriceSp, () => Apply(() => Shop.BuyArmor(_hero, captured)), nodeName);
                 }
             }
+            AddCatalog(list, "Magiczne pancerze...", "BuyMagicArmor",
+                () => ShopCatalog.Armors.Where(a => a.Special != null && !_hero.OwnedArmors.Contains(a) && Shop.IsOffered(a.Special, _hero)).Select(a => Entry(a.Special, $"AC +{a.AcBonus}, limit ZRĘ {a.DexCap}, {ArmorPenalties(a)}\n{ItemText.Summary(a.Special, true)}")),
+                name => Shop.BuyArmor(_hero, ShopCatalog.Armors.First(a => a.Name == name)));
             FillArmorRunes(list);
         }
 
@@ -164,7 +167,10 @@ namespace Tracefinder.UI
             VBoxContainer list = GetNode<VBoxContainer>("%WeaponList");
             Clear(list);
             AddCatalog(list, "Kup broń...", "BuyWeapon",
-                () => WeaponList.All.Where(w => w.IsCommon).Select(w => new PickEntry(w.Name, WeaponLabel(w), ItemText.Describe(w))),
+                () => WeaponList.All.Where(w => w.IsCommon && Shop.IsAvailable(w.ItemLevel, _hero)).Select(w => new PickEntry(w.Name, WeaponLabel(w), ItemText.Describe(w))),
+                name => Shop.BuyWeapon(_hero, WeaponList.Named(name)));
+            AddCatalog(list, "Magiczna broń i laski...", "BuyMagicWeapon",
+                () => WeaponList.Magic.Where(w => Shop.IsOffered(w.Special, _hero)).Select(w => new PickEntry(w.Name, WeaponLabel(w), ItemText.Describe(w))),
                 name => Shop.BuyWeapon(_hero, WeaponList.Named(name)));
             foreach (CarriedWeapon weapon in _hero.Inventory)
             {
@@ -198,14 +204,24 @@ namespace Tracefinder.UI
         private string WeaponLabel(Equipment.Weapon weapon)
         {
             string note = _hero.Build(_class).WeaponRank(weapon) == ProficiencyRank.Untrained ? ", brak biegłości" : "";
-            return Priced($"{weapon.Name} {UiText.DamageText(weapon, 0)}{note}", 0, ShopCatalog.WeaponPriceSp(weapon));
+            return Priced($"{weapon.Name} {UiText.DamageText(weapon, 0, weapon.Special?.FundamentalRunes[1] ?? 0)}{note}", weapon.ItemLevel, ShopCatalog.WeaponPriceSp(weapon));
         }
+
+        public static string GradeText(int grade) => grade switch { 1 => "low-grade", 2 => "standard-grade", _ => "high-grade" };
+
+        private static string MaterialText(int grade) => "Broń z tego materiału trafia w słabości i omija część odporności potworów." + (grade < 3 ? $" Ten stopień utrzyma runy do poziomu {WeaponMaterial.MaxRuneLevel(grade)}." : "");
 
         private void FillWeaponRunes(VBoxContainer list, CarriedWeapon weapon, string suffix)
         {
             AddHeading(list, $"Runy: {weapon.FullName}");
             AddUpgrade(list, "potency", weapon.PotencyRune, "premia do ataku i miejsce na runę", true, () => Shop.BuyPotencyRune(_hero, weapon), "RunePotency" + suffix);
             AddUpgrade(list, "striking", weapon.StrikingRune, "dodatkowa kość obrażeń", weapon.PotencyRune > 0, () => Shop.BuyStrikingRune(_hero, weapon), "RuneStriking" + suffix);
+            AddCatalog(list, "Materiał broni...", "Material" + suffix,
+                () => WeaponMaterial.All.SelectMany(m => Enumerable.Range(1, 3).Select(g => (Material: m, Grade: g))).Where(o => Shop.MaterialPrice(weapon, o.Material, o.Grade) != null && Shop.MaterialRefusal(_hero, weapon, o.Material, o.Grade) == null)
+                    .Select(o => new PickEntry($"{o.Material.Id}@{o.Grade}", Priced($"{o.Material.Label}, {GradeText(o.Grade)}", o.Material.Grades[o.Grade - 1].Value.Level, Shop.MaterialPrice(weapon, o.Material, o.Grade).Value), MaterialText(o.Grade))),
+                key => Shop.BuyMaterial(_hero, weapon, WeaponMaterial.Named(key.Split('@')[0]), int.Parse(key.Split('@')[1])));
+            if (weapon.PotencyRune > 0 && !weapon.TakesPropertyRunes)
+                return;
             if (weapon.PotencyRune > 0)
             {
                 AddCatalog(list, "Runa właściwości...", "Properties" + suffix,
@@ -238,6 +254,9 @@ namespace Tracefinder.UI
                 AddCatalog(list, "Różdżki...", "BuyWand", () => SpellItems(true), key => Shop.BuyWand(_hero, SpellItem.Parse(key)));
             }
 
+            AddCatalog(list, "Talizmany...", "BuyTalisman", () => ItemCatalog.Talismans.Where(t => Shop.IsOffered(t, _hero)).OrderBy(t => t.ItemLevel).ThenBy(t => t.Name).Select(t => Entry(t, ItemText.Summary(t))), name => Shop.BuyTalisman(_hero, ItemCatalog.FindTalisman(name)));
+            GearRows.Fill(list, _hero, _class, () => Apply(() => true));
+
             FillShields(list);
             FillWorn(list);
             FillBag(list);
@@ -269,7 +288,9 @@ namespace Tracefinder.UI
             if (_hero.HasShield)
             {
                 string state = !_hero.ShieldUsable ? "uszkodzona, odpoczynek w osadzie ją naprawi" : _hero.ShieldInHand ? "sprawna" : "nie w ręku, bo obie są zajęte";
-                AddNote(list, $"{_hero.Shield.Name}: AC +{_hero.Shield.AcBonus}, twardość {_hero.Shield.Hardness}, {_hero.ShieldHp} z {_hero.Shield.MaxHp} HP, {state}");
+                AddNote(list, $"{_hero.Shield.Name}: AC +{_hero.Shield.AcBonus}, twardość {_hero.ShieldHardness}, {_hero.ShieldHp} z {_hero.ShieldMaxHp} HP, {state}");
+                if (Shop.TakesReinforcement(_hero))
+                    AddUpgrade(list, "reinforcing", _hero.ShieldRune, "twardsza tarcza", true, () => Shop.BuyReinforcement(_hero), "ReinforceShield");
             }
             else
             {
@@ -277,7 +298,7 @@ namespace Tracefinder.UI
                 AddRow(list, $"{steel.Name}: AC +{steel.AcBonus} po podniesieniu, {UiText.Money(steel.PriceSp)}", "Kup", _hero.Silver >= steel.PriceSp, () => Apply(() => Shop.BuyShield(_hero)), "BuyShield");
             }
             AddCatalog(list, "Inne tarcze...", "BuyOtherShield",
-                () => ShopCatalog.Shields.Where(s => s != _hero.Shield && Shop.IsOffered(s, _hero)).Select(s => Entry(s, $"AC +{s.AcBonus}, twardość {s.Hardness}, {s.MaxHp} HP. Stara tarcza idzie w rozliczeniu za pół ceny.", Shop.ShieldPriceFor(_hero, s))),
+                () => ShopCatalog.Shields.Where(s => s != _hero.Shield && Shop.IsOffered(s, _hero)).Select(s => Entry(s, $"AC +{s.AcBonus}, twardość {s.Hardness}, {s.MaxHp} HP. Stara tarcza idzie w rozliczeniu za pół ceny.{(s.IsSpecial ? "\n" + ItemText.Summary(s) : "")}", Shop.ShieldPriceFor(_hero, s))),
                 name => Shop.BuyShield(_hero, ShopCatalog.Shields.First(s => s.Name == name)));
         }
 
