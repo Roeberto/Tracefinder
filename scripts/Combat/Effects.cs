@@ -81,8 +81,19 @@ namespace Tracefinder.Combat
         public bool FromArea { get; init; }
         // Forma bojowa zastępuje AC, szybkość i ataki
         public FormStats Form { get; init; }
+        public Stance Stance { get; set; }
+        // Cel jest off-guard tylko wobec tej jednostki (Feint, Tumble Behind)
+        public Combatant OffGuardTo { get; init; }
+        public bool OffGuardInMeleeOnly { get; init; }
+        // Mija po pierwszym ataku tego, kto efekt wywołał
+        public bool EndsWhenStruck { get; init; }
+        // Kara do ataków tylko przeciw źródłu efektu (Goading Feint)
+        public int AttackPenaltyToSource { get; init; }
+        public bool EndsAfterOwnStrike { get; init; }
+        // Premia do obrażeń źródła przeciw temu celowi (reakcje championa, Smite)
+        public (int Amount, string Type) SourceDamage { get; set; }
 
-        public bool IsEmpty => Modifiers.Count == 0 && Conditions.Count == 0 && !NoReactions && !Pacified && Form == null;
+        public bool IsEmpty => Modifiers.Count == 0 && Conditions.Count == 0 && !NoReactions && !Pacified && Form == null && Stance == null && OffGuardTo == null && AttackPenaltyToSource == 0 && SourceDamage.Amount == 0;
 
         public string DurationText => End switch
         {
@@ -90,7 +101,7 @@ namespace Tracefinder.Combat
             _ when FromArea => "w obszarze",
             EffectEnd.SourceTurnStart when Turns > 100 => "do końca walki",
             EffectEnd.SourceTurnStart => $"rundy: {Turns}",
-            EffectEnd.SourceTurnEnd => "do końca tury rzucającego",
+            EffectEnd.SourceTurnEnd => $"do końca tury: {Source?.Name}",
             EffectEnd.TargetTurnStart => "do początku tury",
             _ => "do końca tury"
         };

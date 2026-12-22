@@ -1,0 +1,587 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Tracefinder.Character;
+using Tracefinder.Gameplay;
+using Tracefinder.Items;
+
+namespace Tracefinder.Combat
+{
+    // Ataki bronią i bez broni: rzut, premie z sytuacji, obrażenia, reakcje obrońcy i to, co dzieje się po trafieniu
+    public partial class Encounter
+    {
+        private const string AfterFinisher = "Po finiszerze nie można już atakować w tej turze.";
+
+        // ---------- Strike ----------
+
+        public ActionResult Strike(
+            Combatant target,
+            StrikeOption strike,
+            WeaponDamageType? damageType = null,
+            bool viciousSwing = false,
+            bool useHeroPoint = false)
+        {
+            int cost = viciousSwing ? 2 : 1;
+            bool extra = cost == 1 && Current?.Actions is { MainActions: 0, CanStrike: true } && !Current.IsOut && !Current.IsRestrained;
+            ActionResult refused = extra ? null : CheckHands(cost);
+            if (refused != null)
+                return refused;
+
+            Combatant attacker = Current;
+            if (viciousSwing && !attacker.HasViciousSwing)
+                return new ActionResult(false, "Ta postać nie zna Vicious Swing.");
+            string refusal = StrikeRefusal(attacker, target, strike, viciousSwing, damageType);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            if (cost == 1)
+                attacker.Actions.UseStrike();
+            else
+                attacker.Actions.UseMainAction(cost);
+            StrikeSpec spec = new() { ExtraDice = viciousSwing ? ViciousSwingDice(attacker.Level) : 0, UseHeroPoint = useHeroPoint };
+            StrikeResult result = MakeStrike(attacker, target, strike, spec, damageType);
+            if (viciousSwing)
+                RegisterAttack(attacker);
+            attacker.Memory.LastAction = "Strike";
+            return FinishStrike(attacker, result);
+        }
+
+        // Null oznacza, że Strike jest możliwy, pomijając koszt akcji
+        private string StrikeRefusal(Combatant attacker, Combatant target, StrikeOption strike, bool meleeOnly = false, WeaponDamageType? damageType = null)
+        {
+            if (target == null)
+                return "Na tym polu nie ma celu.";
+            if (strike == null)
+                return "Brak broni, którą dałoby się to zrobić.";
+            if (target.IsOut)
+                return "Ten cel już nie walczy.";
+            if (!CanAttack(attacker, target))
+                return "Można atakować tylko przeciwników.";
+            if (attacker.IsPacified || attacker.Has(Condition.Fleeing))
+                return $"{attacker.Name} nie może teraz atakować.";
+            if (attacker.Memory.UsedFinisher)
+                return AfterFinisher;
+
+            (string refusal, bool thrown, _) = StrikeReach(attacker, target, strike);
+            if (refusal != null)
+                return refusal;
+            // Potwory mają ograniczoną liczbę rzutów bronią; gracze nie używają tego licznika.
+            if (thrown && attacker is MonsterCombatant { ThrownAmmoLeft: <= 0 })
+                return "Potwór nie ma już amunicji do rzutu.";
+            if (meleeOnly && (strike.Weapon.Kind == WeaponKind.Ranged || thrown))
+                return "Ta akcja działa tylko wręcz.";
+            if (meleeOnly && BattleGrid.DistanceFeet(attacker.Position, target.Position) > AttackRules.MeleeReachFeet(strike.Weapon) + attacker.ModifierValue("reach"))
+                return "Ta akcja nie łączy się z Lunge.";
+            if (strike.Carried != null && !strike.Carried.CanFire)
+                return $"{strike.Name} nie jest gotowa do użycia.";
+            if (damageType.HasValue)
+            {
+                bool allowed = strike.Carried != null ? strike.Carried.CanStrikeWith(damageType.Value) : strike.Weapon.CanDeal(damageType.Value);
+                if (!allowed)
+                    return $"{strike.Name} nie zadaje teraz tego typu obrażeń.";
+            }
+            return null;
+        }
+
+        // Sam atak po opłaceniu akcji: kara MAP, zasięg, amunicja i rzut. Wpis do dziennika robi wywołujący.
+        private StrikeResult MakeStrike(Combatant attacker, Combatant target, StrikeOption strike, StrikeSpec spec, WeaponDamageType? damageType = null)
+        {
+            Equipment.Weapon weapon = strike.Weapon;
+            bool ranged = weapon.Kind == WeaponKind.Ranged;
+            (_, bool thrown, int? increment) = StrikeReach(attacker, target, strike);
+            WeaponDamageType type = damageType ?? strike.Carried?.CurrentDamageType ?? weapon.DamageType;
+            int distance = BattleGrid.DistanceFeet(attacker.Position, target.Position);
+            int before = spec.AttacksBefore ?? attacker.Actions.AttacksThisTurn;
+            int bonus = attacker.AttackBonus(strike, thrown) + PenaltyFor(attacker, target, weapon.HasTrait<AgileTrait>(), before);
+            if (ranged || thrown)
+            {
+                // Hunt Prey: strzał w drugim przedziale zasięgu bez kary
+                int range = AttackRules.RangePenalty(increment, distance);
+                if (attacker.Memory.Prey == target && range == -2)
+                    range = 0;
+                bonus += range + (attacker.Stance?.Feat == "Point Blank Stance" ? 0 : AttackRules.VolleyPenalty(weapon, distance));
+            }
+
+            if (spec.CountsForPenalty)
+                RegisterAttack(attacker);
+            StrikeResult result = new() { Target = target, Strike = strike, Thrown = thrown };
+            // Strzał w zasięgu wroga prowokuje Reactive Strike, ale krytyk go nie przerywa
+            if ((ranged || thrown) && !spec.IsReaction && TriggerReactiveStrikes(attacker) == ReactiveStrikeOutcome.UnitFell)
+            {
+                result.Summary = $"{attacker.Name} pada, zanim zdąży zaatakować.";
+                return result;
+            }
+
+            if (ranged)
+                strike.Carried?.Fire();
+            else if (thrown)
+            {
+                strike.Carried?.MarkThrown();
+                // Rzut zużywa amunicję niezależnie od tego, czy trafił.
+                (attacker as MonsterCombatant)?.SpendThrownAmmo();
+            }
+
+            string prevented = FailsSanctuary(attacker, target) ?? (spec.SeesConcealed ? null : FailsConcealment(attacker, target));
+            if (prevented != null)
+            {
+                result.Summary = prevented;
+                return result;
+            }
+
+            ResolveAttack(attacker, target, strike, bonus, before, type, spec, result);
+            ActsHostile(attacker);
+            return result;
+        }
+
+        private ActionResult FinishStrike(Combatant attacker, StrikeResult result, string extra = "", bool stealthy = false)
+        {
+            ActionResult done = Done(result.Summary + extra, stealthy);
+            AfterAttack();
+            if (result.Hit && !result.Thrown && result.Strike.Weapon.Kind == WeaponKind.Melee)
+                TriggerOpportuneBackstab(attacker, result.Target);
+            return done;
+        }
+
+        // Trafienie wręcz otwiera drogę reakcji sojusznika z Opportune Backstab
+        private void TriggerOpportuneBackstab(Combatant attacker, Combatant target)
+        {
+            foreach (Combatant ally in _order.Where(c => c.Side == attacker.Side && c != attacker && c.HasOpportuneBackstab && CanReact(c)).ToList())
+                ReactionStrike(ally, target, "Opportune Backstab");
+        }
+
+        // Gotowa broń wręcz, która sięga celu bez Lunge
+        private static StrikeOption ReadyMeleeStrike(Combatant unit, Combatant target)
+        {
+            int distance = BattleGrid.DistanceFeet(unit.Position, target.Position);
+            return unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee
+                && (s.Carried == null || s.Carried.CanFire)
+                && distance <= AttackRules.MeleeReachFeet(s.Weapon));
+        }
+
+        private void AfterAttack()
+        {
+            ReportFallen();
+            RunPendingReactions();
+            CheckVictory();
+        }
+
+        private void ReportFallen()
+        {
+            foreach (Combatant unit in _order.Where(c => c.IsOut && !_reportedFallen.Contains(c)).ToList())
+            {
+                _reportedFallen.Add(unit);
+                // Nieprzytomny leży, więc po ocuceniu musi najpierw wstać
+                unit.IsProne = true;
+                unit.TakingCover = false;
+                unit.HiddenFrom.Clear();
+                unit.Held?.BreakHold();
+                unit.BreakHold();
+                RemoveWhere(unit, e => e.Stance != null || e.Name == Combatant.RageName);
+                DropSustained(unit);
+                Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
+            }
+            _reportedFallen.RemoveWhere(c => !c.IsOut);
+            ReportEnraged();
+        }
+
+        // Furia jest sprawdzana po każdej zmianie HP, ale dziennik dostaje tylko pierwszy wpis.
+        private void ReportEnraged()
+        {
+            foreach (Combatant unit in _order)
+            {
+                if (unit is MonsterCombatant monster && monster.IsEnraged && _reportedEnraged.Add(unit))
+                    Write($"{unit.Name} wpada w furię!");
+            }
+        }
+
+        // ---------- rozstrzygnięcie ataku ----------
+
+        // Rzut, reakcje obrońcy, obrażenia i opis wyniku do dziennika
+        private void ResolveAttack(
+            Combatant attacker, Combatant target, StrikeOption strike, int bonus, int attacksBefore,
+            WeaponDamageType type, StrikeSpec spec, StrikeResult result)
+        {
+            Equipment.Weapon weapon = strike.Weapon;
+            bool thrown = result.Thrown;
+            bool rangedAttack = thrown || weapon.Kind == WeaponKind.Ranged;
+            bool offGuard = spec.OffGuard || IsOffGuardAgainst(attacker, target, strike, thrown);
+            CoverLevel cover = EffectiveCover(attacker.Position, target, attacker, rangedAttack);
+            if (spec.IgnoresCover || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
+                cover = CoverLevel.None;
+            int coverBonus = CoverBonus(cover);
+            int circumstance = CircumstanceArmor(target, coverBonus);
+            int armorClass = target.ArmorClass + circumstance - (offGuard ? 2 : 0);
+            if (rangedAttack)
+                armorClass += target.Bonus("ac.ranged");
+            armorClass += ArmorAgainst(attacker, target);
+            // Prone obniża wszystkie rzuty ataku, także Reactive Strike i ataki zaklęciem.
+            if (attacker.IsProne)
+                bonus -= 2;
+            string extras = offGuard ? " Cel jest off-guard." : "";
+            bonus += SituationalAttack(attacker, target, weapon, spec, ref extras);
+
+            bool stratagem = spec.Natural == null && UsesStratagem(attacker, target, weapon, rangedAttack);
+            Check.Result roll;
+            if (spec.Natural is int same)
+                roll = Check.Evaluate(same, same + bonus, armorClass);
+            else             if (stratagem)
+            {
+                bonus += StratagemBonus((PlayerCombatant)attacker, weapon, thrown);
+                int natural = attacker.Memory.StratagemRoll;
+                roll = Check.Evaluate(natural, natural + bonus, armorClass);
+                attacker.Memory.StratagemTarget = null;
+                extras += " Wynik z Devise a Stratagem.";
+            }
+            else
+            {
+                roll = RollAttack(attacker, bonus, armorClass);
+            }
+            if (coverBonus > 0)
+                extras += $" Cel ma zasłonę (+{coverBonus}).";
+
+            if (spec.UseHeroPoint && roll.Degree <= DegreeOfSuccess.Failure && attacker.Health.HeroPoints > 0)
+            {
+                attacker.Health.SpendHeroPoint();
+                roll = Check.Roll(bonus, armorClass);
+                extras += " Hero Point: przerzut.";
+            }
+
+            roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
+            result.Roll = roll;
+            result.OffGuard = offGuard;
+
+            int strikingDice = Math.Max(strike.Carried?.StrikingRune ?? 0, BonusWeaponDice(attacker)) + spec.ExtraDice;
+            bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            List<DamagePart> typed = new();
+            int damageBonus = attacker.DamageBonus(strike, thrown) + spec.DamageModifier;
+            if (roll.Degree >= DegreeOfSuccess.Success)
+                damageBonus += StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref extras);
+            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : weapon, damageBonus, roll.Degree, strikingDice);
+            if (roll.Degree == DegreeOfSuccess.Failure)
+                amount = spec.GlancingDamage;
+            amount = TryShieldBlock(target, amount, ref extras);
+
+            attacker.SpendSingleUse("attack");
+            if (roll.Degree >= DegreeOfSuccess.Success)
+            {
+                List<DamagePart> parts = StrikeDamage(attacker, target, amount, strike.DamageTypeOr(type), critical);
+                parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
+                amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance);
+                if (!rangedAttack)
+                    extras += TakeThorns(attacker, target);
+            }
+            else if (amount > 0)
+            {
+                amount = DealDamage(attacker, target, amount, strike.DamageTypeOr(type));
+            }
+            result.Dealt = amount;
+            AfterResolved(attacker, target, strike, spec, critical, result, ref extras);
+
+            string sign = bonus >= 0 ? "+" : "-";
+            string summary = $"{attacker.Name} atakuje {target.Name} ({strike.Name}): {roll.Natural} {sign} {Math.Abs(bonus)} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
+            if (amount > 0)
+                summary += $", obrażenia: {amount} ({(strike.EnergyType != null ? DamageTypes.DisplayName(strike.EnergyType) : DamageTypeName(type))})";
+            result.Summary = summary + "." + extras;
+        }
+
+        // Dwie kości od poziomu 10, trzy od 18
+        private static int ViciousSwingDice(int level)
+        {
+            if (level >= 18)
+                return 3;
+            return level >= 10 ? 2 : 1;
+        }
+
+        // Tarcza, zasłona i premie sytuacyjne z efektów nie sumują się: liczy się największa. Zwraca nadwyżkę ponad to, co już jest w AC.
+        private static int CircumstanceArmor(Combatant target, int coverBonus)
+        {
+            int own = target.CircumstanceBonus("ac");
+            int shield = target.ShieldRaised && target.HasShield ? ShopCatalog.ShieldAcBonus : 0;
+            return Math.Max(Math.Max(shield, coverBonus), own) - own;
+        }
+
+        // Kara za kolejne ataki w turze, z wyjątkami rangera i featów
+        public static int PenaltyFor(Combatant attacker, Combatant target, bool agile, int attacksBefore)
+        {
+            if (attacksBefore <= 0)
+                return 0;
+            int step = Math.Min(attacksBefore, 2);
+            if (target != null && attacker.Memory.Prey == target && attacker.Knows("Flurry"))
+            {
+                if (attacker.Knows("Masterful Hunter (Flurry)"))
+                    return agile ? -step : -2 * step;
+                return agile ? -2 * step : -3 * step;
+            }
+            if (agile && attacker.Knows("Agile Grace"))
+                return -3 * step;
+            return AttackRules.MultipleAttackPenalty(attacksBefore, agile);
+        }
+
+        // Reakcje, które dają premię do AC, zużywają się tylko wtedy, gdy zmienia to trafienie w pudło.
+        // Popielna Osłona zużywa reakcję przy każdym trafieniu wręcz i zawsze odpycha atakującego.
+        private Check.Result TryDefensiveReaction(
+            Combatant attacker, Combatant target, StrikeOption strike, bool thrown, Check.Result roll, int circumstance, ref string extras)
+        {
+            if (roll.Degree < DegreeOfSuccess.Success || !CanReact(target, evenRestrained: true))
+                return roll;
+
+            bool ranged = thrown || strike.Weapon.Kind == WeaponKind.Ranged;
+            // Reactive Shield odpowiada tylko na Strike wręcz
+            bool canShield = target.HasReactiveShield && !ranged && target.HasShield && !target.ShieldRaised;
+            (string Name, int Bonus, bool Usable)[] options =
+            [
+                ("Nimble Dodge", 2, target.HasNimbleDodge),
+                ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
+                ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
+                ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
+                ("tarcza", 2, canShield)
+            ];
+            foreach ((string name, int bonus, bool usable) in options)
+            {
+                // Premie sytuacyjne się nie sumują, więc unik daje tylko to, co przewyższa tarczę albo zasłonę
+                int gained = bonus - circumstance;
+                if (!usable || gained <= 0)
+                    continue;
+                Check.Result withBonus = Check.Evaluate(roll.Natural, roll.Total, roll.Dc + gained);
+                if (withBonus.Degree >= DegreeOfSuccess.Success)
+                    continue;
+                target.Actions.UseReaction();
+                if (name == "tarcza")
+                {
+                    target.ShieldRaised = true;
+                    extras += $" {target.Name} zasłania się tarczą.";
+                    return withBonus;
+                }
+                extras += $" {target.Name} unika dzięki {name}.";
+                if (name == "Flashy Dodge")
+                    GainPanache(target, true);
+                if (name == "Crane Flutter")
+                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Crane Flutter", new StrikeSpec { AttackModifier = -2 }, free: true));
+                return withBonus;
+            }
+
+            // Popielna Osłona: tylko atak wręcz, nie broń rzucana.
+            if (!target.HasAshWard || ranged)
+                return roll;
+
+            target.Actions.UseReaction();
+            int pushed = PushAway(target, attacker, 5);
+            extras += $" {target.Name} osłania się popiołem";
+            if (pushed > 0)
+                extras += $" i odrzuca {attacker.Name} o {pushed} stóp";
+            extras += ".";
+            return Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
+        }
+
+        private static int TryShieldBlock(Combatant target, int amount, ref string extras)
+        {
+            if (amount <= 0 || !target.ShieldRaised || !target.HasShield || !target.HasShieldBlock || target.CannotReact || (target.Actions.Reaction <= 0 && !target.ExtraBlockReady))
+                return amount;
+
+            // Najpierw reakcja z Quick Shield Block, bo do niczego innego się nie przyda
+            if (target.ExtraBlockReady)
+                target.ExtraBlockReady = false;
+            else
+                target.Actions.UseReaction();
+            int reduced = Math.Max(amount - ShopCatalog.ShieldHardness, 0);
+            if (target is PlayerCombatant player)
+                player.DamageShield(reduced);
+            extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń.";
+            return reduced;
+        }
+
+        // ---------- off-guard ----------
+
+        public bool IsOffGuardAgainst(Combatant attacker, Combatant target, StrikeOption strike, bool thrown)
+        {
+            bool ranged = strike.Weapon.Kind == WeaponKind.Ranged || thrown;
+            // Off-guard nie kumuluje się: wystarczy jedno źródło
+            if (target.IsOffGuard || IsOffGuardOnlyTo(attacker, target, ranged))
+                return true;
+            if (attacker.Knows("Dread Striker") && target.Has(Condition.Frightened) || attacker.Knows("Nature's Edge") && IsDifficult(target.Position))
+                return true;
+
+            // Deny Advantage: zaskoczenie, flankowanie i ukrycie nie działają od kogoś, kto nie jest wyższego poziomu
+            if (target.Knows("Deny Advantage") && attacker.Level <= target.Level)
+                return false;
+            // Niewidzialnego albo ukrytego atakującego nie widać, więc nie ma jak się bronić
+            if (attacker.IsHiddenFrom(target) || attacker.Has(Condition.Invisible) && !target.HasModifier("see"))
+                return true;
+
+            // Surprise Attack Zbira. Uproszczenie: działa zawsze w pierwszej rundzie, bez rzutu na inicjatywę z Oszustwa albo Skradania.
+            if (Round == 1 && !target.HasActed && attacker.SneakAttackDice > 0)
+                return true;
+            return !ranged && IsFlanked(attacker, target);
+        }
+
+        private static bool IsOffGuardOnlyTo(Combatant attacker, Combatant target, bool ranged)
+        {
+            return target.Effects.Any(e => e.OffGuardTo == attacker && !(e.OffGuardInMeleeOnly && ranged));
+        }
+
+        // Sojusznik atakującego stoi naprzeciwko niego, po drugiej stronie celu: linia między środkami
+        // pól przechodzi przez przeciwległe boki albo rogi pola celu (Player Core s. 425, AoN Rules ID=2375).
+        // Uproszczenie: sprawdzamy tylko geometrię sąsiednich pól, bez zasięgu i broni sojusznika.
+        public bool IsFlanked(Combatant attacker, Combatant target)
+        {
+            // Gang Up: wystarczy, że zbir i sojusznik sięgają celu. Korzysta każdy, kto flankuje razem ze zbirem.
+            if (ReadyMeleeStrike(attacker, target) != null
+                && _order.Any(c => c != attacker && c != target && c.Side == attacker.Side && !c.IsOut
+                    && (attacker.HasGangUp || c.HasGangUp) && ReadyMeleeStrike(c, target) != null))
+                return true;
+            return IsFlankedFrom(attacker.Position, attacker, target);
+        }
+
+        private bool IsFlankedFrom(GridPos from, Combatant attacker, Combatant target)
+        {
+            int dx = target.Position.X - from.X;
+            int dy = target.Position.Y - from.Y;
+            if (Math.Abs(dx) > 1 || Math.Abs(dy) > 1)
+                return false;
+
+            GridPos opposite = new(target.Position.X + dx, target.Position.Y + dy);
+            Combatant ally = UnitAt(opposite);
+            return ally != null && ally != attacker && ally.Side == attacker.Side;
+        }
+
+        private static bool QualifiesForSneakAttack(Combatant attacker, Equipment.Weapon weapon)
+        {
+            if (attacker.SneakAttackDice <= 0)
+                return false;
+            if (weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>())
+                return true;
+            return IsRuffianWeapon(attacker, weapon);
+        }
+
+        // Ruffian: broń prosta do k8 i żołnierska do k6
+        private static bool IsRuffianWeapon(Combatant attacker, Equipment.Weapon weapon)
+        {
+            return attacker.Knows("Ruffian") && weapon.DamageDice <= (weapon.Category is WeaponCategory.Simple or WeaponCategory.Unarmed ? Dice.DiceSize.D8 : Dice.DiceSize.D6);
+        }
+
+        // ---------- reakcje atakiem ----------
+
+        private readonly Queue<Action> _pending = new();
+        private bool _runningPending;
+
+        // Reakcje wywołane w środku cudzej akcji czekają na wpis o niej w dzienniku
+        private void RunPendingReactions()
+        {
+            if (_runningPending)
+                return;
+            _runningPending = true;
+            while (_pending.Count > 0)
+            {
+                Action reaction = _pending.Dequeue();
+                if (State == EncounterState.InProgress)
+                    reaction();
+            }
+            _runningPending = false;
+        }
+
+        private static bool CanReact(Combatant unit, bool evenRestrained = false)
+        {
+            return !unit.IsOut && (evenRestrained || !unit.IsRestrained) && !unit.CannotReact && !unit.IsPacified && !unit.Memory.Delayed && unit.Actions.Reaction > 0;
+        }
+
+        // Strike wręcz w ramach reakcji: bez MAP i bez wpływu na nią. free: reakcja jest już zużyta albo niepotrzebna.
+        private StrikeResult ReactionStrike(Combatant unit, Combatant foe, string name, StrikeSpec spec = null, bool free = false)
+        {
+            if (foe.IsOut || unit.IsOut || State != EncounterState.InProgress || !free && !CanReact(unit))
+                return null;
+            StrikeOption melee = ReadyMeleeStrike(unit, foe);
+            if (melee == null)
+                return null;
+            if (!free)
+                unit.Actions.UseReaction();
+            WeaponDamageType type = melee.Carried?.CurrentDamageType ?? melee.Weapon.DamageType;
+            StrikeResult result = new() { Target = foe, Strike = melee };
+            ResolveAttack(unit, foe, melee, unit.AttackBonus(melee, false), 0, type, spec ?? ReactionSpec, result);
+            Write($"{name}! {result.Summary}");
+            AfterAttack();
+            return result;
+        }
+
+        private static readonly StrikeSpec ReactionSpec = new() { IsReaction = true };
+
+        // Reakcje na ruch, strzał albo akcję manipulate w zasięgu: Reactive Strike, Stand Still i Disrupt Prey.
+        // Krytyk przerywa manipulate, a przy Stand Still i Disrupt Prey także ruch.
+        private ReactiveStrikeOutcome TriggerReactiveStrikes(Combatant mover, bool manipulate = false, bool move = false, bool concentrate = false)
+        {
+            foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c) && !mover.IsHiddenFrom(c)).ToList())
+            {
+                bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;
+                bool prey = foe.Memory.Prey == mover && foe.Knows("Disrupt Prey") && (move || manipulate);
+                string name = foe.HasReactiveStrike && (!concentrate || manipulate || disruptive) ? "Reactive Strike"
+                    : move && foe.Knows("Stand Still") ? "Stand Still"
+                    : prey ? "Disrupt Prey" : null;
+                if (name == null)
+                    continue;
+                StrikeResult result = ReactionStrike(foe, mover, name);
+                if (result == null)
+                    continue;
+                if (mover.IsOut || State != EncounterState.InProgress)
+                    return ReactiveStrikeOutcome.UnitFell;
+                bool stops = manipulate || concentrate && disruptive || move && name != "Reactive Strike";
+                if (stops && (result.Critical || disruptive && result.Hit && !move))
+                    return ReactiveStrikeOutcome.ActionInterrupted;
+            }
+
+            // Grabbed: akcja manipulate wymaga płaskiego testu DC 5, po wydaniu akcji, a przed jej skutkiem
+            if (manipulate && mover.IsHeld)
+            {
+                int flat = Dice.Roll(Dice.DiceSize.D20, 1);
+                Write($"{mover.Name} działa w chwycie: {flat} przeciw DC {GrabbedManipulateDc}.");
+                if (flat < GrabbedManipulateDc)
+                    return ReactiveStrikeOutcome.ActionInterrupted;
+            }
+            return ReactiveStrikeOutcome.ActionContinues;
+        }
+
+        // Ready: przygotowany Strike odpala, gdy wróg wejdzie w zasięg. Kara MAP zostaje z chwili przygotowania.
+        private void TriggerReadiedStrikes(Combatant mover)
+        {
+            foreach (Combatant unit in _order.Where(c => c.Memory.ReadiedStrike != null && c.Side != mover.EffectiveSide && CanReact(c) && !mover.IsHiddenFrom(c)).ToList())
+            {
+                StrikeOption strike = unit.Memory.ReadiedStrike;
+                int reach = strike.Weapon.Kind == WeaponKind.Melee ? AttackRules.MeleeReachFeet(strike.Weapon) : Math.Min(strike.Weapon.RangeIncrement ?? 0, 30);
+                if (mover.IsOut || BattleGrid.DistanceFeet(unit.Position, mover.Position) > reach || StrikeRefusal(unit, mover, strike) != null)
+                    continue;
+                unit.Memory.ReadiedStrike = null;
+                unit.Actions.UseReaction();
+                StrikeResult result = MakeStrike(unit, mover, strike, new StrikeSpec { IsReaction = true, CountsForPenalty = false, AttacksBefore = unit.Memory.ReadiedPenaltyAttacks });
+                Write("Ready! " + result.Summary);
+                AfterAttack();
+            }
+        }
+
+        // No Escape i Reactive Pursuit: ruszają za wrogiem, który odszedł z sąsiedniego pola
+        private void FollowRunner(Combatant runner, GridPos start)
+        {
+            foreach (Combatant unit in _order.Where(c => c.Side != runner.EffectiveSide && CanReact(c) && !c.IsProne && !c.CannotMove
+                && (c.Knows("No Escape") && c.IsRaging || c.Knows("Reactive Pursuit"))).ToList())
+            {
+                if (runner.IsOut || runner.IsHiddenFrom(unit) || BattleGrid.DistanceFeet(unit.Position, start) > 5 || BattleGrid.DistanceFeet(unit.Position, runner.Position) <= 5)
+                    continue;
+                MovePath path = PathNextTo(unit, runner, unit.SpeedFeet);
+                if (path == null)
+                    continue;
+                unit.Actions.UseReaction();
+                string stopped = MoveAlong(unit, path.Squares, unit.Knows("Reactive Pursuit"));
+                Write(stopped ?? $"{unit.Name} rusza za {runner.Name}: {path.CostFeet} stóp.");
+                RefreshAreas();
+            }
+        }
+
+        // Najkrótsza droga na wolne pole obok celu
+        private MovePath PathNextTo(Combatant unit, Combatant target, int feet, int reachFeet = 5)
+        {
+            MoveTerrain terrain = TerrainFor(unit);
+            bool Blocked(GridPos pos) => UnitAt(pos) is Combatant other && other.Side != unit.Side;
+            bool Occupied(GridPos pos) => UnitAt(pos) != null;
+            Dictionary<GridPos, int> reachable = Movement.Reachable(Grid, unit.Position, feet, Blocked, Occupied, terrain);
+            List<GridPos> near = reachable.Where(r => BattleGrid.DistanceFeet(r.Key, target.Position) <= reachFeet).OrderBy(r => r.Value).Select(r => r.Key).ToList();
+            return near.Count == 0 ? null : Movement.CheapestPath(Grid, unit.Position, feet, near[0], Blocked, Occupied, terrain);
+        }
+    }
+}

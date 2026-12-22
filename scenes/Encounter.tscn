@@ -184,6 +184,69 @@ layout_mode = 2
 text = "Wypij"
 custom_minimum_size = Vector2(86, 0)
 
+[node name="TechniqueBox" type="VBoxContainer" parent="Root/ActionPanel/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="TechniqueSection" type="PanelContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox"]
+layout_mode = 2
+theme_type_variation = &"Section"
+
+[node name="Stack" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="Bar" type="PanelContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack"]
+layout_mode = 2
+theme_type_variation = &"RedBar"
+
+[node name="Title" type="Label" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Bar"]
+layout_mode = 2
+theme_type_variation = &"BarLabel"
+text = "AKCJE"
+
+[node name="Body" type="MarginContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack"]
+layout_mode = 2
+theme_override_constants/margin_left = 8
+theme_override_constants/margin_top = 8
+theme_override_constants/margin_right = 8
+theme_override_constants/margin_bottom = 8
+size_flags_vertical = 3
+
+[node name="Box" type="VBoxContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TechniqueOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+clip_text = true
+
+[node name="TechniqueRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="TechniqueListButton" type="Button" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box/TechniqueRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Opis i lista"
+size_flags_horizontal = 3
+
+[node name="TechniqueButton" type="Button" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box/TechniqueRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Użyj"
+custom_minimum_size = Vector2(86, 0)
+
+[node name="TechniqueInfo" type="Label" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
+theme_override_font_sizes/font_size = 13
+text = ""
+autowrap_mode = 2
+
 [node name="SpellBox" type="VBoxContainer" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2

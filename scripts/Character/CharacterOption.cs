@@ -152,6 +152,8 @@ namespace Tracefinder.Character
                 Register(option);
         }
 
+        public static IEnumerable<ClassFeature> ClassFeatures => ById.Values.OfType<ClassFeature>();
+
         public static List<T> Load<T>(string name)
         {
             using Stream stream = Open(name);

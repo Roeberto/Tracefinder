@@ -22,6 +22,7 @@ namespace Tracefinder.UI
             Shove,
             Disarm,
             Medicine,
+            Technique,
             Grapple
         }
 
@@ -101,6 +102,9 @@ namespace Tracefinder.UI
             GetNode<OptionButton>("%ActionsOption").ItemSelected += _ => Refresh();
             GetNode<OptionButton>("%ChoiceOption").ItemSelected += _ => Refresh();
             GetNode<Button>("%DismissFormButton").Pressed += () => Act(() => _encounter.DismissForm());
+            GetNode<Button>("%TechniqueButton").Pressed += OnTechnique;
+            GetNode<Button>("%TechniqueListButton").Pressed += OnTechniqueList;
+            GetNode<OptionButton>("%TechniqueOption").ItemSelected += _ => { _mode = Mode.None; Refresh(); };
             GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
             GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
             GetNode<Button>("%DisarmButton").Pressed += () => SetMode(Mode.Disarm);
@@ -419,6 +423,89 @@ namespace Tracefinder.UI
             });
         }
 
+        // ---------- akcje z listy ----------
+
+        private List<CombatAction> _techniques = new();
+
+        private CombatAction SelectedTechnique()
+        {
+            OptionButton option = GetNode<OptionButton>("%TechniqueOption");
+            return option.Selected >= 0 && option.Selected < _techniques.Count ? _techniques[option.Selected] : null;
+        }
+
+        private static string GroupName(ActionGroup group) => group switch
+        {
+            ActionGroup.Class => "Klasa i featy",
+            ActionGroup.Stance => "Postawa",
+            ActionGroup.Skill => "Umiejętność",
+            _ => "Podstawowa"
+        };
+
+        // Najpierw akcje klasy, bo są najczęściej używane
+        private void RebuildTechniques(PlayerCombatant player)
+        {
+            string chosen = SelectedTechnique()?.Name;
+            OptionButton option = GetNode<OptionButton>("%TechniqueOption");
+            option.Clear();
+            int Order(ActionGroup group) => group switch { ActionGroup.Class => 0, ActionGroup.Stance => 1, ActionGroup.Skill => 2, _ => 3 };
+            _techniques = System.Linq.Enumerable.ToList(System.Linq.Enumerable.OrderBy(_encounter.KnownActions(player), a => Order(a.Group)));
+            foreach (CombatAction action in _techniques)
+                option.AddItem($"{action.Name} ({action.CostText})");
+            int restored = _techniques.FindIndex(a => a.Name == chosen);
+            if (restored >= 0)
+                option.Select(restored);
+        }
+
+        // Akcje bez celu działają od razu, pozostałe czekają na wskazanie pola
+        private void OnTechnique()
+        {
+            CombatAction action = SelectedTechnique();
+            if (action == null || !IsPlayerTurn)
+                return;
+            if (action.Target != ActionTarget.None)
+                SetMode(Mode.Technique);
+            else
+                UseTechnique(action, null);
+        }
+
+        private bool UseTechnique(CombatAction action, GridPos? point)
+        {
+            Combatant unit = _encounter.Current;
+            bool used = Report(_encounter.UseAction(action, point, SelectedStrike()));
+            if (used)
+            {
+                RebuildStrikeOptions();
+                RebuildActionLists();
+            }
+            _mode = used ? Mode.None : _mode;
+            Refresh();
+            // Ready i Delay oddają turę
+            if (_encounter.Current != unit)
+                RunEnemyTurns();
+            return used;
+        }
+
+        private void OnTechniqueList()
+        {
+            _picker.Open("Akcje", _techniques.ConvertAll(a => new PickEntry(a.Name, $"{a.Name} ({a.CostText})", $"{GroupName(a.Group)}. {a.Summary}")), name =>
+            {
+                GetNode<OptionButton>("%TechniqueOption").Select(_techniques.FindIndex(a => a.Name == name));
+                _mode = Mode.None;
+                Refresh();
+            });
+        }
+
+        private void RefreshTechnique(PlayerCombatant player)
+        {
+            GetNode<VBoxContainer>("%TechniqueBox").Visible = player != null;
+            CombatAction action = SelectedTechnique();
+            if (player == null || action == null)
+                return;
+            string refusal = _encounter.ActionUnavailable(action, SelectedStrike());
+            GetNode<Label>("%TechniqueInfo").Text = refusal ?? action.Summary;
+            SetButton("%TechniqueButton", refusal == null, _mode == Mode.Technique);
+        }
+
         private IEnumerable<GridPos> SpellPreview(GridPos pos)
         {
             Spell spell = _mode == Mode.Spell ? SelectedSpell() : null;
@@ -491,6 +578,7 @@ namespace Tracefinder.UI
                     else if (player.DisarmedWeapon == weapon.Template)
                         swap.AddItem($"{weapon.Name} (zmiana chwytu)", i);
                 }
+                RebuildTechniques(player);
                 _spells = Spellcasting.Castable(player.Core, player.ClassStats);
                 foreach (Spell spell in _spells)
                     spells.AddItem($"{spell.Name} ({SpellText.Rank(spell)})");
@@ -546,6 +634,10 @@ namespace Tracefinder.UI
                         RebuildActionLists();
                     }
                     break;
+                case Mode.Technique:
+                    if (SelectedTechnique() is CombatAction technique)
+                        UseTechnique(technique, pos);
+                    return;
                 case Mode.Medicine:
                     Combatant patient = _encounter.PatientAt(pos);
                     if (patient == null)
@@ -668,7 +760,8 @@ namespace Tracefinder.UI
             bool stuck = active && (prone || unit.CannotMove);
             bool canMove = playerTurn && unit.Actions.CanMove;
             bool canStrike = playerTurn && unit.Actions.CanStrike;
-            if ((!canAct && !(canMove && _mode is Mode.Stride) && !(canStrike && _mode is Mode.Strike)) || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
+            bool canStep = playerTurn && unit.Actions.CanStep;
+            if ((!canAct && !(canMove && _mode is Mode.Stride) && !(canStep && _mode is Mode.Step) && _mode != Mode.Technique && !(canStrike && _mode is Mode.Strike)) || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
                 _mode = Mode.None;
             if (_mode == Mode.Strike)
             {
@@ -676,6 +769,8 @@ namespace Tracefinder.UI
                 if (strike == null || (swing ? !unit.Actions.CanUseMainAction(2) : !canStrike))
                     _mode = Mode.None;
             }
+            if (_mode == Mode.Technique && (SelectedTechnique() is not CombatAction chosen || _encounter.ActionUnavailable(chosen, strike) != null))
+                _mode = Mode.None;
             if (_mode == Mode.Spell)
             {
                 Spell spell = SelectedSpell();
@@ -684,7 +779,7 @@ namespace Tracefinder.UI
             }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
             SetButton("%StrideButton", canMove && !stuck, _mode == Mode.Stride);
-            SetButton("%StepButton", canMove && !stuck, _mode == Mode.Step);
+            SetButton("%StepButton", canStep && !stuck, _mode == Mode.Step);
             SetButton("%StrikeButton", canStrike && !restrained && strike != null, _mode == Mode.Strike);
             SetButton("%GrappleButton", canAct && !restrained, _mode == Mode.Grapple);
             Button escape = GetNode<Button>("%EscapeButton");
@@ -727,8 +822,8 @@ namespace Tracefinder.UI
                 return;
 
             int attack = unit.AttackBonus(strike, false);
-            int second = AttackRules.MultipleAttackPenalty(1, strike.Weapon);
-            int third = AttackRules.MultipleAttackPenalty(2, strike.Weapon);
+            int second = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), 1);
+            int third = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), 2);
             AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
@@ -784,6 +879,7 @@ namespace Tracefinder.UI
             Spell spell = SelectedSpell();
             OptionButton ranks = GetNode<OptionButton>("%RankOption");
             RefreshSustained(player, canAct);
+            RefreshTechnique(player);
             bool transformed = player?.Form != null;
             GetNode<Button>("%DismissFormButton").Visible = transformed;
             GetNode<Button>("%DismissFormButton").Disabled = !canAct;
@@ -823,6 +919,16 @@ namespace Tracefinder.UI
                 states.Add("broń nadwyrężona (-2)");
             if (unit is MonsterCombatant monster && monster.IsEnraged)
                 states.Add("furia");
+            if (unit.HiddenFrom.Count > 0)
+                states.Add($"ukrycie przed: {string.Join(", ", System.Linq.Enumerable.Select(unit.HiddenFrom.Keys, c => c.Name))}");
+            if (unit.Memory.Prey is { IsOut: false } prey)
+                states.Add($"zdobycz: {prey.Name}");
+            if (unit.Memory.StratagemTarget != null)
+                states.Add($"plan ataku: {unit.Memory.StratagemTarget.Name} ({unit.Memory.StratagemRoll})");
+            if (unit.Memory.AidTarget != null)
+                states.Add($"pomoc dla: {unit.Memory.AidTarget.Name}");
+            if (unit.Memory.ReadiedStrike != null)
+                states.Add("czeka z ciosem");
             if (unit.TemporaryHp > 0)
                 states.Add($"tymczasowe HP {unit.TemporaryHp}");
             foreach (Condition condition in System.Enum.GetValues<Condition>())
@@ -840,7 +946,7 @@ namespace Tracefinder.UI
 
         private string StrikeInfo(Combatant unit, StrikeOption strike)
         {
-            int map = AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, strike.Weapon);
+            int map = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), unit.Actions.AttacksThisTurn);
             int attack = unit.AttackBonus(strike, false);
             string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0);
             if (strike.Carried != null && !strike.Carried.IsLoaded)
@@ -894,6 +1000,10 @@ namespace Tracefinder.UI
                         if (_encounter.SpellTargetRefusal(spell, other, SelectedRank(), SelectedActions()) == null)
                             cells.Add(other.Position);
                     }
+                    break;
+                case Mode.Technique:
+                    if (SelectedTechnique() is CombatAction technique)
+                        cells.UnionWith(_encounter.ActionCells(technique, strike));
                     break;
                 case Mode.Medicine:
                     foreach (Combatant other in MedicineTargets())

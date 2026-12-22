@@ -50,7 +50,8 @@ namespace Tracefinder.Character
         List<string> ExtraLanguages = null,
         Dictionary<int, int> CurriculumSlotsUsed = null,
         Dictionary<int, List<string>> KnownSpells = null,
-        int FocusSpent = 0);
+        int FocusSpent = 0,
+        bool BondedItemDrained = false);
 
     public record WeaponSave(string Name, int PotencyRune, int StrikingRune);
 
@@ -163,7 +164,8 @@ namespace Tracefinder.Character
                 c.ExtraLanguages.ToList(),
                 new Dictionary<int, int>(c.CurriculumSlotsUsed),
                 c.KnownSpells.ToDictionary(p => p.Key, p => p.Value.ToList()),
-                c.FocusSpent);
+                c.FocusSpent,
+                c.BondedItemDrained);
         }
 
         public static CharacterCore FromSave(CharacterSave s)
@@ -187,6 +189,7 @@ namespace Tracefinder.Character
                 ShieldHp = s.ShieldHp,
                 Silver = s.Silver,
                 FontSlotsUsed = s.FontSlotsUsed,
+                BondedItemDrained = s.BondedItemDrained,
                 FocusSpent = s.FocusSpent,
                 Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == s.HeritageName),
                 AttributePlan = s.AttributePlan?.Copy(),

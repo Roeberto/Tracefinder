@@ -1,0 +1,109 @@
+using System.Collections.Generic;
+using System.Linq;
+using Tracefinder.Character;
+using Tracefinder.Gameplay;
+using Tracefinder.Items;
+
+namespace Tracefinder.Combat
+{
+    // Ataki bez broni: pięść, postawy mnicha i zwierzęcy instynkt barbarzyńcy. Wartości z danych Foundry (feats, class-features).
+    public static class UnarmedAttacks
+    {
+        public static readonly Equipment.Weapon Fist = Make("Fist", Dice.DiceSize.D4, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed);
+        private static readonly Equipment.Weapon PowerfulFist = Make("Fist", Dice.DiceSize.D6, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed);
+
+        public static readonly IReadOnlyList<Stance> Stances =
+        [
+            new("Crane Stance", Make("Crane Wing", Dice.DiceSize.D6, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed), true),
+            new("Dragon Stance", Make("Dragon Tail", Dice.DiceSize.D10, WeaponDamageType.Bludgeoning, Trait.Backswing, Trait.Nonlethal, Trait.Unarmed)),
+            new("Mountain Stance", Make("Falling Stone", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Forceful, Trait.Nonlethal, Trait.Unarmed), true),
+            new("Stumbling Stance", Make("Stumbling Swing", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Backstabber, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed), true, false),
+            new("Tiger Stance", Make("Tiger Claw", Dice.DiceSize.D8, WeaponDamageType.Slashing, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
+            new("Wolf Stance", Make("Wolf Jaw", Dice.DiceSize.D8, WeaponDamageType.Piercing, Trait.Agile, Trait.Backstabber, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
+            new("Cobra Stance", Make("Cobra Fang", Dice.DiceSize.D4, WeaponDamageType.Piercing, Trait.Agile, Trait.Deadly(Dice.DiceSize.D10), Trait.Finesse, Trait.Unarmed), true, false),
+            new("Ironblood Stance", Make("Iron Sweep", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Nonlethal, Trait.Parry, Trait.Sweep, Trait.Unarmed)),
+            new("Point Blank Stance", NeedsNoArmor: false),
+            new("Disruptive Stance", NeedsNoArmor: false)
+        ];
+
+        // Ataki zwierząt z Animal Instinct. Sieć pająka pominięta, bo nie zadaje obrażeń.
+        private static readonly Dictionary<string, (string Name, int Die, WeaponDamageType Type, WeaponTrait[] Traits)[]> Animals = new()
+        {
+            ["ankylosaurus"] = [("Tail", 10, WeaponDamageType.Bludgeoning, [Trait.Razing])],
+            ["ant"] = [("Mandibles", 10, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["ape"] = [("Ape Fist", 10, WeaponDamageType.Bludgeoning, [Trait.Grapple])],
+            ["bat"] = [("Fangs", 10, WeaponDamageType.Piercing, []), ("Wings", 4, WeaponDamageType.Piercing, [Trait.Parry])],
+            ["bear"] = [("Jaws", 10, WeaponDamageType.Piercing, []), ("Claw", 6, WeaponDamageType.Slashing, [Trait.Agile])],
+            ["bird"] = [("Beak", 10, WeaponDamageType.Piercing, []), ("Talon", 6, WeaponDamageType.Slashing, [Trait.Agile])],
+            ["brontosaurus"] = [("Tail", 10, WeaponDamageType.Bludgeoning, [Trait.Trip])],
+            ["bull"] = [("Horn", 10, WeaponDamageType.Piercing, [Trait.Shove])],
+            ["cat"] = [("Jaws", 10, WeaponDamageType.Piercing, []), ("Claw", 6, WeaponDamageType.Slashing, [Trait.Agile])],
+            ["crab"] = [("Claw", 10, WeaponDamageType.Bludgeoning, [Trait.Razing]), ("Small Claw", 4, WeaponDamageType.Slashing, [Trait.Parry])],
+            ["crocodile"] = [("Jaws", 10, WeaponDamageType.Piercing, []), ("Tail", 6, WeaponDamageType.Bludgeoning, [Trait.Agile])],
+            ["deer"] = [("Antler", 10, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["frog"] = [("Jaws", 10, WeaponDamageType.Bludgeoning, []), ("Tongue", 6, WeaponDamageType.Bludgeoning, [Trait.Agile])],
+            ["orca"] = [("Jaws", 8, WeaponDamageType.Piercing, [Trait.Forceful])],
+            ["scorpion"] = [("Stinger", 6, WeaponDamageType.Piercing, [Trait.Reach]), ("Pincer", 4, WeaponDamageType.Slashing, [Trait.Parry])],
+            ["seal"] = [("Jaws", 10, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["shark"] = [("Jaws", 10, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["snake"] = [("Fangs", 10, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["spider"] = [("Fangs", 8, WeaponDamageType.Piercing, [Trait.Grapple])],
+            ["tyrannosaurus"] = [("Jaws", 8, WeaponDamageType.Piercing, [Trait.Deadly(Dice.DiceSize.D12)]), ("Tail", 6, WeaponDamageType.Bludgeoning, [Trait.Agile])],
+            ["wasp"] = [("Stinger", 4, WeaponDamageType.Piercing, [Trait.Backstabber, Trait.Deadly(Dice.DiceSize.D8)])],
+            ["wolf"] = [("Jaws", 10, WeaponDamageType.Piercing, [Trait.Trip])]
+        };
+
+        // Jeden egzemplarz na zwierzę i rozmiar kości, bo walka porównuje broń po referencji
+        private static readonly Dictionary<(string Animal, bool Bigger), List<Equipment.Weapon>> AnimalWeapons = Animals
+            .SelectMany(a => new[] { false, true }.Select(bigger => (a.Key, bigger, a.Value)))
+            .ToDictionary(a => (a.Key, a.bigger), a => a.Value.Select(v => Make(v.Name, System.Enum.Parse<Dice.DiceSize>("D" + (v.Die + (a.bigger ? 2 : 0))), v.Type, [Trait.Unarmed, .. v.Traits])).ToList());
+
+        // Wzór broni z cechą fatal na jeden cios
+        public static Equipment.Weapon WithFatal(Equipment.Weapon weapon, Dice.DiceSize die)
+        {
+            return Make(weapon.Name, weapon.DamageDice, weapon.DamageType, [.. weapon.TraitList, Trait.Fatal(die)]);
+        }
+
+        private static Equipment.Weapon Make(string name, Dice.DiceSize die, WeaponDamageType type, params WeaponTrait[] traits)
+        {
+            return new Equipment.Weapon
+            {
+                Name = name,
+                Category = WeaponCategory.Unarmed,
+                Group = WeaponGroup.Brawling,
+                Kind = WeaponKind.Melee,
+                Handedness = WeaponHandedness.OneHanded,
+                DamageDice = die,
+                DiceNumber = 1,
+                DamageType = type,
+                TraitList = [.. traits]
+            };
+        }
+
+        public static Equipment.Weapon FistOf(Combatant unit) => unit.Knows("Powerful Fist") ? PowerfulFist : Fist;
+
+        public static bool IsAnimalAttack(Equipment.Weapon weapon) => AnimalWeapons.Values.Any(list => list.Contains(weapon));
+
+        // Broń w ręku na początku, a pięść na końcu. W szale zwierzęcego instynktu i w części postaw broń jest niedostępna.
+        public static List<StrikeOption> StrikesFor(PlayerCombatant unit)
+        {
+            List<StrikeOption> strikes = new();
+            Stance stance = unit.Stance;
+            if (stance is { Exclusive: true })
+                return [new StrikeOption(stance.Weapon.Name, stance.Weapon, null, null)];
+
+            string animal = unit.IsRaging && unit.Knows("Animal Instinct")
+                ? unit.Build.Choices.FirstOrDefault(c => c.Definition.Flag == "animalInstinct")?.Value : null;
+            CarriedWeapon weapon = unit.Core.EquippedWeapon;
+            if (animal != null && AnimalWeapons.TryGetValue((animal, unit.Level >= 7), out List<Equipment.Weapon> attacks))
+                strikes.AddRange(attacks.Select(w => new StrikeOption(w.Name, w, null, null)));
+            else if (weapon != null)
+                strikes.Add(new StrikeOption(weapon.Name, weapon.Template, weapon, null));
+            if (stance?.Weapon != null)
+                strikes.Add(new StrikeOption(stance.Weapon.Name, stance.Weapon, null, null));
+            Equipment.Weapon fist = FistOf(unit);
+            strikes.Add(new StrikeOption(fist.Name, fist, null, null));
+            return strikes;
+        }
+    }
+}

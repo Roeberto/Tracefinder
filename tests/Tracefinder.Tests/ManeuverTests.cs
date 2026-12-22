@@ -654,7 +654,8 @@ namespace Tracefinder.Tests
             Assert.True(target.DisarmedWeaponDropped);
             Assert.Null(target.Core.EquippedWeapon);
             Assert.Contains(sword, target.Core.Inventory);
-            Assert.Empty(target.Strikes);
+            // Zostaje tylko walka bez broni
+            Assert.Equal("Fist", Assert.Single(target.Strikes).Name);
 
             e.EndTurn();
             Assert.Same(target, e.Current);
@@ -662,7 +663,7 @@ namespace Tracefinder.Tests
 
             Assert.Same(sword, target.Core.EquippedWeapon);
             Assert.Null(target.DisarmedWeapon);
-            Assert.Single(target.Strikes);
+            Assert.Equal(2, target.Strikes.Count); // broń i pięść
         }
 
         [Fact]

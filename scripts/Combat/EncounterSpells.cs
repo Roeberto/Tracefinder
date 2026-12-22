@@ -294,6 +294,8 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, $"{spell.Name} nie ma działania w walce.");
             if (cost < spell.MinActions || cost > spell.MaxActions)
                 return new ActionResult(false, "To zaklęcie kosztuje inną liczbę akcji.");
+            if (caster.IsRaging && spell.Traits.Contains("concentrate"))
+                return new ActionResult(false, "W szale nie można rzucać zaklęć wymagających skupienia.");
             if (caster.UsedHex && spell.IsHex)
                 return new ActionResult(false, "W jednej turze można rzucić tylko jeden heks.");
 
@@ -331,6 +333,7 @@ namespace Tracefinder.Combat
             if (spell.IsHex)
                 caster.UsedHex = true;
 
+            caster.Memory.LastAction = spell.IsCantrip ? "Cantrip" : "Spell";
             string interrupted = CastingInterrupted(caster, spell);
             if (interrupted != null)
                 return Done(interrupted);
@@ -368,12 +371,13 @@ namespace Tracefinder.Combat
         // Reakcje wrogów, otępienie i głuchota mogą zniweczyć rzucanie. Null oznacza, że zaklęcie dochodzi do skutku.
         private string CastingInterrupted(PlayerCombatant caster, Spell spell)
         {
-            if (spell.IsManipulate)
+            bool concentrate = spell.Traits.Contains("concentrate");
+            if (spell.IsManipulate || concentrate)
             {
-                ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(caster, manipulate: true);
+                ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(caster, manipulate: spell.IsManipulate, concentrate: concentrate);
                 if (reaction == ReactiveStrikeOutcome.UnitFell)
                     return $"{caster.Name} pada, zanim dokończy zaklęcie.";
-                if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
+                if (reaction == ReactiveStrikeOutcome.ActionInterrupted && !(caster.Knows("Steady Spellcasting") && Dice.Roll(Dice.DiceSize.D20, 1) >= 15))
                     return $"{caster.Name} przerywa rzucanie {spell.Name}; slot przepada.";
             }
             int stupefied = caster.ConditionValue(Condition.Stupefied);
@@ -482,8 +486,8 @@ namespace Tracefinder.Combat
                 return (null, unseen.TrimEnd('.'));
             int bonus = cast.Attack + caster.Bonus("attack", "attack.ranged") + AttackRules.MultipleAttackPenalty(attacksBefore, false) - (caster.IsProne ? 2 : 0);
             int cover = CoverBonus(EffectiveCover(caster.Position, unit, caster, true));
-            bool offGuard = unit.IsOffGuard;
-            Check.Result roll = RollAttack(caster, bonus, EffectiveArmorClass(unit) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0) + cover);
+            bool offGuard = unit.IsOffGuard || caster.IsHiddenFrom(unit) || IsOffGuardOnlyTo(caster, unit, true);
+            Check.Result roll = RollAttack(caster, bonus, unit.ArmorClass + CircumstanceArmor(unit, cover) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0));
             caster.SpendSingleUse("attack");
             string text = $"{unit.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
             if (offGuard)
@@ -510,6 +514,8 @@ namespace Tracefinder.Combat
             bool mental = spell?.Traits.Contains("mental") == true;
             Check.Result roll = Check.Roll(unit.SaveBonus(save, mental) + bonus, dc);
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
+            roll = TrySaveReaction(unit, roll, spell != null);
+            roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
             // Incapacitation: cel o poziomie wyższym niż dwukrotność rangi ma wynik o stopień lepszy
             if (spell?.Traits.Contains("incapacitation") == true && unit.Level > rank * 2)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
@@ -722,6 +728,9 @@ namespace Tracefinder.Combat
         // Stany z wartością, które same nie mijają z czasem zaklęcia. Zostaje wyższa wartość.
         private static void Inflict(Combatant unit, Condition condition, int value)
         {
+            // Bravery: każdy strach słabszy o 1
+            if (condition == Condition.Frightened && unit.Knows("Bravery"))
+                value--;
             int before = unit.LingeringValue(condition);
             if (value <= before)
                 return;

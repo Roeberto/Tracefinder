@@ -264,6 +264,8 @@ namespace Tracefinder.Tests
                     continue;
                 if (Spellcasting.IsCaster(player.ClassStats) && Backstep(e, player))
                     continue;
+                if (TryClassAction(e, player))
+                    continue;
                 if (!EnemyAi.TakeAction(e))
                     break;
             }
@@ -280,6 +282,28 @@ namespace Tracefinder.Tests
 
             GridPos[] options = e.StepTargets().OrderByDescending(p => BattleGrid.DistanceFeet(p, foe.Position)).ToArray();
             return options.Length > 0 && BattleGrid.DistanceFeet(options[0], foe.Position) > BattleGrid.DistanceFeet(player.Position, foe.Position) && e.Step(options[0]).Success;
+        }
+
+        // Najprostsze użycie zdolności klasy, żeby kampania sprawdzała też akcje z listy
+        private static readonly string[] ClassMoves = ["Rage", "Hunt Prey", "Devise a Stratagem", "Flurry of Blows", "Confident Finisher", "Demoralize", "Feint"];
+
+        private static bool TryClassAction(Encounter e, PlayerCombatant player)
+        {
+            foreach (string name in ClassMoves)
+            {
+                CombatAction action = Encounter.ActionNamed(name);
+                if (player.Memory.UsedThisTurn.Contains(name) || e.ActionUnavailable(action) != null)
+                    continue;
+                // Zastraszanie i zwód tylko dla tych, którzy się na tym znają
+                if (name is "Demoralize" or "Feint" && (player.Memory.UsedThisTurn.Count > 0 || player.Core.GetSkillRank(name == "Feint" ? SkillName.Deception : SkillName.Intimidation, player.ClassStats) == ProficiencyRank.Untrained))
+                    continue;
+                if (action.Target == ActionTarget.None && e.UseAction(action).Success)
+                    return true;
+                List<GridPos> cells = action.Target == ActionTarget.Enemy ? e.ActionCells(action) : new List<GridPos>();
+                if (cells.Count > 0 && e.UseAction(action, cells.OrderBy(c => BattleGrid.DistanceFeet(c, player.Position)).First()).Success)
+                    return true;
+            }
+            return false;
         }
 
         private static bool TryCast(Encounter e, PlayerCombatant player)

@@ -45,6 +45,19 @@ namespace Tracefinder.Combat
         }
         public int Initiative { get; set; }
         public ActionTracker Actions { get; } = new();
+        public CombatMemory Memory { get; } = new();
+
+        // Przed kim ta jednostka jest ukryta. Wartość true: dzięki odwróceniu uwagi, więc do końca tury także bez osłony.
+        public Dictionary<Combatant, bool> HiddenFrom { get; } = new();
+        public bool IsHiddenFrom(Combatant observer) => HiddenFrom.ContainsKey(observer);
+
+        // Cecha klasy, podklasa albo feat; potwory ich nie mają
+        public virtual bool Knows(string option) => false;
+        public Stance Stance => Effects.Select(e => e.Stance).FirstOrDefault(s => s != null);
+        public bool IsRaging => Effects.Any(e => e.Name == RageName);
+        public bool HasPanache => Effects.Any(e => e.Name == PanacheName);
+        public const string RageName = "Rage";
+        public const string PanacheName = "Panache";
         public bool ShieldRaised { get; set; }
         public bool HasActed { get; set; }
         public bool UsedBattleMedicine { get; set; }
@@ -226,6 +239,12 @@ namespace Tracefinder.Combat
         // Premie i kary jednego rodzaju się nie sumują: liczy się największa premia i największa kara każdego typu
         public int Bonus(params string[] stats) => BonusWithItem(stats.Contains("ac") ? ItemArmorBonus : 0, stats);
 
+        // Najwyższa premia sytuacyjna z efektów; zasłona i tarcza nie sumują się z nią
+        public int CircumstanceBonus(string stat)
+        {
+            return ModifiersOf("mod").Where(m => m.BonusType == "circumstance" && m.Stats.Contains(stat)).Select(m => m.Value).DefaultIfEmpty(0).Max() is int best && best > 0 ? best : 0;
+        }
+
         private int BonusWithItem(int ownItemBonus, params string[] stats)
         {
             List<EffectModifier> matching = ModifiersOf("mod").Where(m => m.Stats.Any(stats.Contains)).ToList();
@@ -335,12 +354,16 @@ namespace Tracefinder.Combat
         public int CompositionRounds { get; set; }
         public int CompositionBonus { get; set; }
         public ClassStats ClassStats => _classStats;
+        public CharacterBuild Build => _core.Build(_classStats);
+        public override bool Knows(string option) => Build.Has(option);
+        public int ClassDc => _core.ComputeClassDc(_classStats);
 
         public override HealthTracker Health => _core.Health;
         public override int Level => _core.Level;
         public FormStats Form => Effects.Select(e => e.Form).FirstOrDefault(f => f != null);
         public override int BaseSpeedFeet => Form?.SpeedFeet ?? _core.SpeedFeet;
-        public override int BaseArmorClass => Form != null ? Form.ArmorClass + Level : _core.ComputeMaxAc(_classStats);
+        public override int BaseArmorClass => Form != null ? Form.ArmorClass + Level
+            : _core.ComputeMaxAc(_classStats) - (Stance?.Feat == "Mountain Stance" ? Math.Max(_core.AbilityModifier(AbilityScore.Dexterity) - (Knows("Mountain Stronghold") ? 1 : 0), 0) : 0);
         public override int BasePerception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
         protected override int ItemAttackBonus(StrikeOption strike) => strike.Carried?.PotencyRune ?? 0;
@@ -384,10 +407,7 @@ namespace Tracefinder.Combat
                     return form.Strikes.Select(s => new StrikeOption(s.Name, s.Weapon, null, new MonsterStrike(s.Name, s.Attack, s.Weapon, s.Flat),
                         Enum.TryParse(s.Type, true, out WeaponDamageType _) ? null : s.Type)).ToList();
                 }
-                List<StrikeOption> strikes = new();
-                if (_core.EquippedWeapon != null)
-                    strikes.Add(new StrikeOption(_core.EquippedWeapon.Name, _core.EquippedWeapon.Template, _core.EquippedWeapon, null));
-                return strikes;
+                return UnarmedAttacks.StrikesFor(this);
             }
         }
 
@@ -395,6 +415,8 @@ namespace Tracefinder.Combat
         {
             if (strike.Monster != null)
                 return strike.Monster.AttackBonus > 0 ? strike.Monster.AttackBonus : OwnAttackBonus();
+            if (strike.Carried == null)
+                return _core.ComputeAttackBonus(strike.Weapon, _classStats, thrown);
             return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown) + DisarmPenalty(strike.Weapon);
         }
 

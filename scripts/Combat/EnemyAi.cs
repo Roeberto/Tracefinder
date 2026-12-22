@@ -44,6 +44,10 @@ namespace Tracefinder.Combat
                 return !unit.IsProne && !unit.CannotMove && MoveToward(encounter, unit, foe);
             }
 
+            // Gdy wszyscy się ukryli, najpierw próbuje kogoś wypatrzyć, raz na turę
+            if (foe.IsHiddenFrom(unit) && !unit.Memory.Sought)
+                return encounter.UseAction(Encounter.ActionNamed("Seek")).Success;
+
             // Pochwycona jednostka walczy z tym, kogo sięga, a wyrywa się dopiero wtedy, gdy nie ma celu albo jest skrępowana.
             if (unit.IsHeld && (unit.IsRestrained || BestStrike(encounter, unit, foe) == null))
                 return encounter.Escape().Success;
@@ -133,7 +137,8 @@ namespace Tracefinder.Combat
             return encounter.Combatants
                 .Where(c => encounter.CanAttack(unit, c))
                 // Śpiących i skamieniałych zostawia na koniec
-                .OrderBy(c => c.IsHelpless && BattleGrid.DistanceFeet(c.Position, unit.Position) > 5 ? 1 : 0)
+                .OrderBy(c => c.IsHiddenFrom(unit) ? 1 : 0)
+                .ThenBy(c => c.IsHelpless && BattleGrid.DistanceFeet(c.Position, unit.Position) > 5 ? 1 : 0)
                 .ThenBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
                 .FirstOrDefault();
         }
@@ -164,6 +169,9 @@ namespace Tracefinder.Combat
                 }
 
                 int priority = strike.Weapon.Kind == WeaponKind.Melee ? 100 : 0;
+                // Pięść tylko wtedy, gdy nie ma nic lepszego
+                if (unit is PlayerCombatant && strike.Weapon == UnarmedAttacks.FistOf((PlayerCombatant)unit))
+                    priority -= 50;
                 int bonus = unit.AttackBonus(strike, thrown) + priority;
                 if (bonus > bestBonus)
                 {

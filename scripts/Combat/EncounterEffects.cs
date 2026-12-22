@@ -30,20 +30,22 @@ namespace Tracefinder.Combat
         // ---------- obrażenia ----------
 
         // Zwraca HP naprawdę stracone przez cel, po odpornościach, słabościach i tymczasowych HP
-        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true)
+        public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false)
         {
             int total = 0;
             foreach (DamagePart part in parts)
             {
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
                     continue;
-                int amount = part.Amount + target.Weakness(part.Type);
-                total += Math.Max(amount - target.Resistance(part.Type), 0);
+                int change = skipResistance ? 0 : target.Weakness(part.Type) - target.Resistance(part.Type);
+                total += Math.Max(part.Amount + change, 0);
             }
             if (total <= 0)
                 return 0;
 
-            total = TryForceShield(target, total);
+            total = TryForceShield(target, TryChampionReaction(source, target, total));
+            if (total <= 0)
+                return 0;
             int absorbed = target.AbsorbWithTemporaryHp(total);
             int lost = total - absorbed;
             if (lost > 0)
@@ -149,7 +151,7 @@ namespace Tracefinder.Combat
         public int ConcealmentDc(Combatant attacker, Combatant target)
         {
             bool seesInvisible = attacker.HasModifier("see");
-            if (attacker.Has(Condition.Blinded) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
+            if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
                 return ConcealedDc;
@@ -177,6 +179,14 @@ namespace Tracefinder.Combat
         // Zwraca false, gdy jednostka traci całą turę
         private bool StartUnitTurn(Combatant unit)
         {
+            unit.Memory.StartTurn();
+            if (unit.Memory.RageCooldown > 0)
+                unit.Memory.RageCooldown--;
+            if (unit.Memory.DragonRoarCooldown > 0)
+                unit.Memory.DragonRoarCooldown--;
+            // Revitalizing Rage: wystarczy jedna tura bez szału
+            if (!unit.IsRaging && unit.Knows("Revitalizing Rage"))
+                unit.Memory.RageCooldown = 0;
             ExpireAtSourceStart(unit);
             unit.Actions.ResetTurn();
             RemoveWhere(unit, e => e.End == EffectEnd.TargetTurnStart);
@@ -220,7 +230,9 @@ namespace Tracefinder.Combat
         {
             if (!unit.IsOut)
             {
-                TickPersistentDamage(unit);
+                // Po Delay obrażenia ciągłe zadziałały już przy odłożeniu tury
+                if (!unit.Memory.Delayed)
+                    TickPersistentDamage(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
                 RepeatSaves(unit);
@@ -233,6 +245,7 @@ namespace Tracefinder.Combat
             foreach (Combatant other in _order)
                 RemoveWhere(other, e => e.Source == unit && e.End == EffectEnd.SourceTurnEnd && --e.Turns <= 0);
             EndUnsustained(unit);
+            EndDiversion(unit);
             ReportFallen();
         }
 
