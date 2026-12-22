@@ -56,6 +56,7 @@ namespace Tracefinder.Combat
                 return 0;
 
             total = AbsorbWithScars(target, total, critical && source != null, parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed"));
+            total = AbsorbWithSalve(target, total, parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed"));
             total = TryForceShield(target, TryChampionReaction(source, target, total));
             if (total <= 0)
                 return 0;
@@ -63,6 +64,10 @@ namespace Tracefinder.Combat
             int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
+            if (parts.Any(p => p.Type == "fire") && Wields(target, "immolation"))
+                Ignite(target, "1d10", "fire");
+            if (parts.Any(p => p.Type == "void"))
+                SproutLife(target);
             (target as MonsterCombatant)?.StrainArmor(critical);
             TryRupture(target, cutting);
             AnswerWound(target);
@@ -107,6 +112,8 @@ namespace Tracefinder.Combat
             int before = target.Health.CurrentHp;
             target.Health.HealDamage(amount);
             MakeRoom(target);
+            if (fromSpell && target.Health.CurrentHp > before)
+                SproutLife(target);
             return target.Health.CurrentHp - before;
         }
 
@@ -179,6 +186,8 @@ namespace Tracefinder.Combat
         // Płaski test, gdy celu nie widać dobrze. Zero oznacza, że test nie jest potrzebny.
         public int ConcealmentDc(Combatant attacker, Combatant target)
         {
+            if (attacker.HasModifier("truesight") && !attacker.Has(Condition.Blinded) && !target.IsHiddenFrom(attacker))
+                return attacker.Has(Condition.Dazzled) ? ConcealedDc : 0;
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość
@@ -208,6 +217,9 @@ namespace Tracefinder.Combat
             if (dc == 0)
                 return null;
             int flat = Dice.Roll(Dice.DiceSize.D20, 1);
+            // Eye of Fortune: dwa rzuty i lepszy wynik
+            if (flat < dc && Wields(attacker, "luck"))
+                flat = Math.Max(flat, Dice.Roll(Dice.DiceSize.D20, 1));
             return flat >= dc ? null : $"{attacker.Name} nie widzi dobrze celu {target.Name}: {flat} przeciw DC {dc}, atak chybia.";
         }
 
@@ -325,7 +337,7 @@ namespace Tracefinder.Combat
         {
             foreach (PersistentDamage persistent in unit.Persistent.Values.ToList())
             {
-                int amount = DiceFormula.Roll(persistent.Formula);
+                int amount = Math.Max(DiceFormula.Roll(persistent.Formula) - PersistentResistance(unit), 0);
                 int dealt = DealDamage(null, unit, amount, persistent.Type);
                 int flat = Dice.Roll(Dice.DiceSize.D20, 1);
                 bool over = flat >= PersistentRecoveryDc || dealt == 0;

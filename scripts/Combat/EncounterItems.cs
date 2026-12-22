@@ -157,14 +157,15 @@ namespace Tracefinder.Combat
             StrikeOption strike = BombStrike(player, bomb, type);
             string damageType = strike.EnergyType;
             int splash = SplashOf(player, bomb);
+            bool lit = data.IgnitionDc == 0 || Dice.Roll(Dice.DiceSize.D20, 1) >= data.IgnitionDc;
             StrikeResult result = MakeStrike(player, target, strike, new StrikeSpec
             {
                 DamageModifier = bomb.FlatDamage,
-                NoDamage = data.Formula == null,
+                NoDamage = data.Formula == null || !lit,
                 Splash = new DamagePart(splash, damageType),
                 UseHeroPoint = useHeroPoint
             });
-            string extra = "";
+            string extra = lit || !result.Hit ? "" : " Oliwa się nie zapala.";
             // Rozbryzg nie działa tylko przy krytycznym pudle; bez rzutu nie było ataku
             if (result.Roll != null && result.Degree > DegreeOfSuccess.CriticalFailure && splash > 0)
                 extra += Splash(player, target, bomb, splash, damageType, result.Hit);
@@ -494,7 +495,32 @@ namespace Tracefinder.Combat
             if (SpellItemRefusal(item, wand) is string refusal)
                 return new ActionResult(false, refusal);
             Combatant target = UnitAt(point) ?? (item.Spell.Heals ? PatientAt(point) : null);
-            return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand ? ItemSource.Wand : ItemSource.Scroll);
+            if (!item.Widened)
+                return CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, wand ? ItemSource.Wand : ItemSource.Scroll);
+            // Wand of Widening: dodatkowa akcja, a obszar liczy się jak po Widen Spell
+            if (Current.Actions.MainActions < item.Spell.Actions + 1)
+                return new ActionResult(false, "Za mało akcji.");
+            string before = Current.Memory.LastAction;
+            Combatant caster = Current;
+            caster.Memory.LastAction = "Widen Spell";
+            ActionResult result = CastSpellAt(item.Spell, point, target, item.Rank, actions, choice, item, ItemSource.Wand);
+            if (result.Success)
+                caster.Actions.UseMainAction(1);
+            else
+                caster.Memory.LastAction = before;
+            return result;
+        }
+
+        // Podgląd różdżki Widening: obszar i zasięg liczone tak, jakby zaklęcie było już poszerzone
+        public T AsWidened<T>(bool widened, Func<T> look)
+        {
+            if (!widened || Current == null)
+                return look();
+            string before = Current.Memory.LastAction;
+            Current.Memory.LastAction = "Widen Spell";
+            T seen = look();
+            Current.Memory.LastAction = before;
+            return seen;
         }
 
         private enum ItemSource { Scroll, Wand, Staff }

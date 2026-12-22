@@ -33,8 +33,11 @@ namespace Tracefinder.Items
         [JsonPropertyName("o")] public string Option { get; init; }
         [JsonPropertyName("wa")] public int UsesWeaponAttack { get; init; }
         [JsonPropertyName("mp")] public int Manipulate { get; init; }
+        [JsonPropertyName("af")] public string After { get; init; } // zasada w kodzie dokładana po skutku zaklęcia
+        [JsonPropertyName("at")] public int Attack { get; init; } // własna premia przedmiotu do rzutu
+        [JsonPropertyName("v")] public int[] Values { get; init; } = [];
         [JsonIgnore] public Spell Effect => SpellId != null ? SpellList.Find(SpellId) : OwnEffect;
-        [JsonIgnore] public string LimitText => Limit switch { "day" => "Raz dziennie.", "fight" => "Raz na walkę.", _ => "Bez limitu." };
+        [JsonIgnore] public string LimitText => Limit switch { "day" => "Raz dziennie.", "fight" => "Raz na walkę.", "round" => "Raz na rundę.", _ => "Bez limitu." };
     }
 
     // Magiczny egzemplarz broni, pancerza albo tarczy: gotowe runy, stałe premie, własne zasady i aktywacje
@@ -158,6 +161,7 @@ namespace Tracefinder.Items
         [JsonPropertyName("esc")] public int EscapeDc { get; init; }
         [JsonPropertyName("sv")] public int DeafeningDc { get; init; }
         [JsonPropertyName("ud")] public int OnlyUndead { get; init; }
+        [JsonPropertyName("fl")] public int IgnitionDc { get; init; } // płaski test, czy lampka oliwy się zapali
         [JsonPropertyName("foe")] public string OnlyTrait { get; init; } // święcona woda rani tylko nieświętych
     }
 
@@ -205,6 +209,8 @@ namespace Tracefinder.Items
         [JsonPropertyName("st")] public List<PoisonStage> Stages { get; init; } = new();
         [JsonPropertyName("am")] public AmmoData Ammo { get; init; }
         [JsonPropertyName("hz")] public HazardData Snare { get; init; }
+        [JsonPropertyName("qk")] public int QuickToSet { get; init; } // rozsypie to każdy, jedną akcją
+        [JsonPropertyName("act")] public List<ItemActivation> Activations { get; init; } = new();
 
         [JsonIgnore] public Spell Effect => SpellId != null ? SpellList.Find(SpellId) : OwnEffect;
         [JsonIgnore] public bool IsBomb => Bomb != null;
@@ -212,7 +218,9 @@ namespace Tracefinder.Items
         [JsonIgnore] public bool IsAmmo => Ammo != null;
         [JsonIgnore] public bool IsSnare => Snare != null;
         // Coś, co się wypija albo czym się kogoś smaruje
-        [JsonIgnore] public bool IsTaken => !IsBomb && !IsPoison && !IsAmmo && !IsSnare;
+        [JsonIgnore] public bool IsTaken => !IsBomb && !IsPoison && !IsAmmo && !IsSnare && !IsActivated;
+        // Zużywa się przez własną akcję z listy, np. rzut zastygłą lawą
+        [JsonIgnore] public bool IsActivated => Activations.Count > 0;
         [JsonIgnore] public bool IsMutagen => Kind == "mutagen";
         [JsonIgnore] public bool IsAlchemical => Traits.Contains("alchemical");
         // Leczenie jako wzór, np. 2d8+5; puste, gdy przedmiot nie leczy
@@ -260,12 +268,23 @@ namespace Tracefinder.Items
     }
 
     // Przedmiot noszony ze stałą premią do umiejętności, Percepcji, szybkości albo z podniesieniem cechy (apex)
-    public class WornItem : ItemData
+    // Rzecz noszona (inwestytura), trzymana pod ręką („held”) albo różdżka ze zmienionym zaklęciem („wand”)
+    public class WornItem : SpecialItem
     {
         [JsonPropertyName("u")] public string Slot { get; init; } = "worn";
-        [JsonPropertyName("m")] public Dictionary<string, int> Bonuses { get; init; } = new();
+        [JsonPropertyName("cls")] public string ClassName { get; init; } // działa tylko w rękach tej klasy
         [JsonPropertyName("ax")] public string ApexName { get; init; }
+        [JsonIgnore] public bool IsWand => Slot == "wand";
+        [JsonIgnore] public bool IsInvested => Slot is not ("held" or "wand");
         [JsonIgnore] public AbilityScore? Apex => ApexName == null ? null : Enum.Parse<AbilityScore>(ApexName);
+    }
+
+    // Dobytek bez działania w walce: narzędzia, pojemniki, skarby. Używa go fabuła, więc rozstrzyga GM.
+    public class GoodsItem : ItemData
+    {
+        [JsonPropertyName("k")] public string Kind { get; init; } = "";
+        [JsonPropertyName("full")] public int KeepsValue { get; init; } // skarb sprzedaje się za pełną cenę
+        [JsonIgnore] public int SalePriceSp => KeepsValue > 0 ? PriceSp : PriceSp / 2;
     }
 
     public class ItemFile
@@ -281,6 +300,8 @@ namespace Tracefinder.Items
         [JsonPropertyName("handwraps")] public WeaponData Handwraps { get; init; }
         [JsonPropertyName("scrolls")] public List<int> ScrollPrices { get; init; }
         [JsonPropertyName("wands")] public List<int> WandPrices { get; init; }
+        [JsonPropertyName("widening")] public List<int> WideningPrices { get; init; }
+        [JsonPropertyName("goods")] public List<GoodsItem> Goods { get; init; }
     }
 
     public static class ItemCatalog
@@ -306,6 +327,8 @@ namespace Tracefinder.Items
         public static IReadOnlyList<Talisman> Talismans => File.Talismans;
         public static Talisman FindTalisman(string name) => name == null ? null : TalismansByName.GetValueOrDefault(name);
         public static IReadOnlyList<Consumable> Consumables => File.Consumables;
+        private static readonly Dictionary<string, GoodsItem> GoodsByName = File.Goods.ToDictionary(g => g.Name);
+        public static GoodsItem FindGoods(string name) => name == null ? null : GoodsByName.GetValueOrDefault(name);
         public static Consumable Find(string name) => name == null ? null : ConsumablesByName.GetValueOrDefault(name);
         public static Rune FindRune(string name) => name == null ? null : RunesByName.GetValueOrDefault(name);
         public static Rune FundamentalRune(string kind, int value) => File.Runes.FirstOrDefault(r => r.Kind == kind && r.Value == value);

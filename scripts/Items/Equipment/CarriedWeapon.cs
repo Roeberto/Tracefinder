@@ -40,7 +40,12 @@ namespace Tracefinder.Items
         public bool Follows(string rule) => Special?.Follows(rule) == true;
         // Magiczny egzemplarz ma swoje moce zamiast miejsc na runy właściwości; laska działa jak zwykła broń
         public bool TakesPropertyRunes => Special == null || Special.IsStaff;
-        public bool HasRune(string rule) => PropertyRunes.Any(r => r.Rule == rule);
+        public bool HasRune(string rule) => Properties.Any(r => r.Rule == rule);
+
+        // Doubling Rings: broń w drugiej ręce bierze runy z głównej, a swoje traci
+        public CarriedWeapon Mirror { get; set; }
+        public bool MirrorsProperties { get; set; }
+        private IEnumerable<Rune> Properties => Mirror != null && MirrorsProperties && Special == null ? Mirror.PropertyRunes : PropertyRunes;
 
         // ---------- talizman, materiał i stany na czas walki ----------
 
@@ -53,11 +58,11 @@ namespace Tracefinder.Items
         public string BorrowedMaterial { get; set; } // Alloy Orb
         public string ActiveGem { get; set; } // Four-Ways Dogslicer
 
-        public int EffectivePotency => System.Math.Max(PotencyRune, BoostedRunes);
-        public int EffectiveStriking => System.Math.Max(StrikingRune, BoostedRunes);
+        public int EffectivePotency => System.Math.Max(Mirror?.PotencyRune ?? PotencyRune, BoostedRunes);
+        public int EffectiveStriking => System.Math.Max(Mirror?.StrikingRune ?? StrikingRune, BoostedRunes);
         public bool HasForceful => HasTigerGrip || Template.HasTrait<ForcefulTrait>();
         public bool HasSweep => HasTigerGrip || Template.HasTrait<SweepTrait>();
-        public IEnumerable<Rune> ActiveRunes => ActiveGem == null ? PropertyRunes : PropertyRunes.Append(ItemCatalog.FindRune(ActiveGem));
+        public IEnumerable<Rune> ActiveRunes => ActiveGem == null ? Properties : Properties.Append(ItemCatalog.FindRune(ActiveGem));
 
         // Czym broń jest dla słabości i odporności. Dawnsilver liczy się jako srebro.
         public IEnumerable<string> DamageTags

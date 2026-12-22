@@ -297,6 +297,8 @@ namespace Tracefinder.UI
                 yield return Entry("shield", "Tarcza", shield, $"AC +{shield.AcBonus}, twardość {shield.Hardness}, {shield.MaxHp} HP{(shield.IsSpecial ? "\n" + ItemText.Summary(shield) : "")}");
             foreach (WornItem worn in ItemCatalog.File.Worn.OrderBy(w => w.ItemLevel).ThenBy(w => w.Name))
                 yield return Entry("worn", "Noszony", worn, ItemText.Bonuses(worn));
+            foreach (GoodsItem goods in ItemCatalog.File.Goods)
+                yield return Entry("goods", goods.Kind, goods, ItemText.Summary(goods));
             foreach (Spell spell in SpellList.All.Where(s => !s.IsCantrip && !s.IsFocus && !s.IsRitual && s.WorksInCombat).OrderBy(s => s.DataRank).ThenBy(s => s.Name))
             {
                 SpellItem scroll = new(spell, spell.DataRank);

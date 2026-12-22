@@ -58,9 +58,9 @@ namespace Tracefinder.Items
 
         // Zwój rangi r jest przedmiotem poziomu 2r-1, a różdżka poziomu 2r+1
         public static int ScrollPriceSp(int rank) => ItemCatalog.File.ScrollPrices[rank - 1];
-        public static int WandPriceSp(int rank) => ItemCatalog.File.WandPrices[rank - 1];
+        public static int WandPriceSp(int rank, bool widened = false) => (widened ? ItemCatalog.File.WideningPrices : ItemCatalog.File.WandPrices)[rank - 1];
         public static int ScrollLevel(int rank) => rank == 10 ? 19 : 2 * rank - 1;
-        public static int WandLevel(int rank) => 2 * rank + 1;
+        public static int WandLevel(int rank, bool widened = false) => 2 * rank + (widened ? 2 : 1);
     }
 
     // Runy na pancerzu danej postaci

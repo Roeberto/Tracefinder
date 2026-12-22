@@ -251,7 +251,7 @@ namespace Tracefinder.Combat
             {
                 cast.InArea = true;
                 HashSet<GridPos> cells = SpellCells(spell, cast.Point, cast.Rank, cast.Actions);
-                return Spared(cast, _order.Where(c => !c.IsOut && c.IsIn(cells) && Includes(spell, cast.Caster, c)).ToList());
+                return Spared(cast, _order.Where(c => !c.IsOut && !IsAntimagic(c) && c.IsIn(cells) && Includes(spell, cast.Caster, c)).ToList());
             }
             if (target == null)
                 return new List<Combatant> { cast.Caster };
@@ -550,7 +550,8 @@ namespace Tracefinder.Combat
             bool offGuard = unit.IsOffGuard || caster.IsHiddenFrom(unit) || IsOffGuardOnlyTo(caster, unit, true);
             (int assisted, int whispered) = UseMarks(caster, unit);
             bonus += assisted + whispered;
-            Check.Result roll = RollAttack(caster, bonus, unit.ArmorClass + CircumstanceArmor(unit, cover) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0));
+            int armorClass = unit.ArmorClass + CircumstanceArmor(unit, cover) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0);
+            Check.Result roll = RollAttack(caster, bonus, ShadowedDefense(caster, unit, armorClass));
             caster.SpendSingleUse("attack");
             string text = $"{unit.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
             if (offGuard)
@@ -662,6 +663,7 @@ namespace Tracefinder.Combat
             // Klątwa wojownika śmiertelnika: słabość na obrażenia z zaklęć
             if (unit.HasModifier("spellweak"))
                 parts[0] = parts[0] with { Amount = parts[0].Amount + unit.ModifierValue("spellweak") };
+            SoftenChannel(unit, cast.Spell, parts);
             BlockSpell(unit, cast.Spell, parts, texts);
             int dealt = DealDamage(cast.Caster, unit, parts, critical, tags: cast.Spell.Traits.Where(t => t is "holy" or "unholy"));
             if (cast.Spell.LeechType == null || parts.Any(p => p.Type == cast.Spell.LeechType))
@@ -818,6 +820,11 @@ namespace Tracefinder.Combat
             int before = unit.LingeringValue(condition);
             if (value <= before)
                 return;
+            if (condition == Condition.Doomed && Wields(unit, "urn") && ((PlayerCombatant)unit).Core.UsedToday("urn") == 0)
+            {
+                ((PlayerCombatant)unit).Core.UseToday("urn");
+                return;
+            }
             unit.SetLingering(condition, value);
             switch (condition)
             {
@@ -934,11 +941,24 @@ namespace Tracefinder.Combat
                 "nimble" => "nie zważa na trudny teren",
                 "fullsneak" => "skrada się z pełną szybkością",
                 "resdown" => $"odporności mniejsze o {modifier.Value}",
+                "leap" => "skacze na 30 stóp",
+                "truesight" => "widzi rzeczy takimi, jakie są",
+                "salve" => $"pierwszy cios fizyczny słabszy o {modifier.Value}",
+                "tag" => $"ciosy liczą się jako: {string.Join(", ", modifier.Stats.Select(TagName))}",
+                "revelation" => "następna rana zdradza cel",
+                "repulse" => $"odpycha atakujących wręcz, Fortitude DC {modifier.Value}",
+                "animated" => "broń może walczyć sama",
+                "antimagic" => "zaklęcia nie działają",
+                "claws" => "pazury z karwaszy",
+                "signet" => "następne zaklęcie trafia w najsłabszą obronę",
+                "shards" => "co turę strzela odłamkami mocy",
                 "ethereal" => "strzały mijają zasłonę",
                 "chalice" => "krytyki palą niegodziwych",
                 _ => modifier.Kind
             };
         }
+
+        private static string TagName(string tag) => tag switch { "silver" => "srebro", "holy" => "święte", "unholy" => "nieświęte", "ghost-touch" => "Ghost Touch", _ => tag };
 
         private static string StatName(string stat)
         {

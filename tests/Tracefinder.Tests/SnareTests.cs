@@ -60,13 +60,13 @@ namespace Tracefinder.Tests
         public void SlowCraftersCannotSetSnareInFight()
         {
             PlayerCombatant hero = ItemSetup.Hero("Ranger", 5, new GridPos(5, 5), WeaponList.Longsword, "Snare Crafting");
-            Assert.Equal(0, Encounter.SnareCost(hero));
+            Assert.Equal(0, Encounter.SnareCost(hero, ItemSetup.Item("Spike Snare")));
             hero.Core.AddItem(ItemSetup.Item("Spike Snare"));
             Encounter e = ItemSetup.Begin(hero, ItemSetup.Foe(9, 5));
             Assert.False(e.SetSnare(ItemSetup.Item("Spike Snare"), new GridPos(6, 5)).Success);
             hero.Core.Feats.Add(FeatList.ByName("Snare Crafting"));
             hero.Core.Feats.Add(FeatList.ByName("Snare Genius"));
-            Assert.Equal(3, Encounter.SnareCost(ItemSetup.Begin(new PlayerCombatant(hero.Core, hero.ClassStats, new GridPos(5, 5)), ItemSetup.Foe(9, 5)).Current));
+            Assert.Equal(3, Encounter.SnareCost(ItemSetup.Begin(new PlayerCombatant(hero.Core, hero.ClassStats, new GridPos(5, 5)), ItemSetup.Foe(9, 5)).Current, ItemSetup.Item("Spike Snare")));
         }
 
         [Fact]

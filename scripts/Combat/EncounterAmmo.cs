@@ -151,7 +151,7 @@ namespace Tracefinder.Combat
                     continue;
                 DegreeOfSuccess degree = margin >= 10 ? DegreeOfSuccess.CriticalSuccess : DegreeOfSuccess.Success;
                 int amount = Damage.Roll(strike.Weapon, attacker.DamageBonus(strike, false), degree, strike.RuneSource?.EffectiveStriking ?? 0);
-                int dealt = WithoutResistance(other, ammo, () => DealDamage(attacker, other, [new DamagePart(amount, strike.DamageTypeOr(strike.Weapon.DamageType))], tags: StrikeTags(strike)));
+                int dealt = WithoutResistance(other, ammo, () => DealDamage(attacker, other, [new DamagePart(amount, strike.DamageTypeOr(strike.Weapon.DamageType))], tags: StrikeTags(attacker, strike)));
                 if (dealt > 0 && !other.IsOut)
                     Ignite(other, "1d6", "bleed");
                 text += $" Pocisk przeszywa też {other.Name}: {dealt} obrażeń.";

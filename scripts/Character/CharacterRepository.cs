@@ -61,6 +61,7 @@ namespace Tracefinder.Character
         Dictionary<string, int> Infused = null,
         Dictionary<string, int> Scrolls = null,
         List<string> Wands = null,
+        Dictionary<string, int> Goods = null,
         Dictionary<string, int> DailyUses = null,
         int Cursebound = 0,
         bool CompanionDown = false,
@@ -192,6 +193,7 @@ namespace Tracefinder.Character
                 new Dictionary<string, int>(c.Infused),
                 new Dictionary<string, int>(c.Scrolls),
                 c.Wands.ToList(),
+                new Dictionary<string, int>(c.Goods),
                 new Dictionary<string, int>(c.DailyUses),
                 c.Cursebound,
                 c.CompanionDown,
@@ -236,6 +238,8 @@ namespace Tracefinder.Character
             }
             core.Worn.AddRange((s.Worn ?? new List<string>()).Select(n => ItemCatalog.File.Worn.Find(w => w.Name == n)).Where(w => w != null));
             core.Wands.AddRange((s.Wands ?? new List<string>()).Where(k => SpellItem.Parse(k) != null));
+            foreach (KeyValuePair<string, int> goods in (s.Goods ?? new Dictionary<string, int>()).Where(g => ItemCatalog.FindGoods(g.Key) != null))
+                core.Goods[goods.Key] = goods.Value;
             foreach (KeyValuePair<string, int> infused in s.Infused ?? new Dictionary<string, int>())
                 core.Infused[infused.Key] = infused.Value;
             foreach (KeyValuePair<string, int> scroll in s.Scrolls ?? new Dictionary<string, int>())

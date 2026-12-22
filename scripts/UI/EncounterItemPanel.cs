@@ -55,6 +55,9 @@ namespace Tracefinder.UI
                     continue;
                 string label = $"{item.Name} x{core.CountOf(item)}";
                 string details = ItemText.Describe(item, ItemText.Summary(item));
+                // Rzeczy z własną akcją są na liście akcji, w grupie przedmiotów
+                if (item.IsActivated)
+                    continue;
                 if (item.IsBomb)
                 {
                     yield return new ItemUse
@@ -78,8 +81,8 @@ namespace Tracefinder.UI
                 }
                 else if (item.IsSnare)
                 {
-                    if (Encounter.SnareCost(player) > 0)
-                        yield return new ItemUse { Key = name, Label = label, Details = details, Cost = Encounter.SnareCost(player), Refusal = p => _encounter.SnareRefusal(item, p), Use = p => _encounter.SetSnare(item, p) };
+                    if (Encounter.SnareCost(player, item) > 0)
+                        yield return new ItemUse { Key = name, Label = label, Details = details, Cost = Encounter.SnareCost(player, item), Refusal = p => _encounter.SnareRefusal(item, p), Use = p => _encounter.SetSnare(item, p) };
                 }
                 else if (item.IsPoison)
                 {
@@ -127,7 +130,8 @@ namespace Tracefinder.UI
             string choice = Spellcasting.ChoicesFor(player.Core, player.ClassStats, spell, item.Rank).FirstOrDefault()?.Value;
             bool aimed = Encounter.NeedsTarget(spell, item.Rank, cost);
             bool atPoint = Encounter.TargetsPoint(spell, item.Rank, cost);
-            string Refuse(GridPos pos)
+            string Refuse(GridPos pos) => _encounter.AsWidened(item.Widened, () => RefusalAt(pos));
+            string RefusalAt(GridPos pos)
             {
                 if (atPoint)
                     return _encounter.SpellPointRefusal(spell, pos, item.Rank, cost);
@@ -144,10 +148,10 @@ namespace Tracefinder.UI
                     _ => $"{item.ScrollName} x{player.Core.Scrolls[item.Key]}"
                 },
                 Details = SpellText.EntryFor(spell).Details,
-                Cost = cost,
+                Cost = cost + (item.Widened ? 1 : 0),
                 Refusal = aimed ? Refuse : null,
                 Use = p => source == "staff" ? _encounter.CastFromStaff(item, p, null, choice) : _encounter.CastFromItem(item, source == "wand", p, null, choice),
-                Preview = aimed ? p => _encounter.SpellCells(spell, p, item.Rank, cost) : null
+                Preview = aimed ? p => _encounter.AsWidened(item.Widened, () => _encounter.SpellCells(spell, p, item.Rank, cost)) : null
             };
         }
 

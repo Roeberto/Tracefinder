@@ -81,8 +81,13 @@ namespace Tracefinder.Character
                     yield return EquippedArmor.Special;
                 if (Shield is { IsSpecial: true } && (ShieldInHand || ShieldFloating))
                     yield return Shield;
+                foreach (WornItem item in Worn.Where(w => w.HasPowers))
+                    yield return item;
             }
         }
+
+        // Rzeczy bez działania w walce: narzędzia, skarby, ubrania
+        public Dictionary<string, int> Goods = new();
 
         public bool GearFollows(string rule) => ActiveGear.Any(g => g.Follows(rule));
 
@@ -131,7 +136,7 @@ namespace Tracefinder.Character
         // Premie przedmiotów się nie sumują: liczy się największa
         public int ItemBonus(string stat)
         {
-            int best = Worn.Select(w => w.Bonuses.GetValueOrDefault(stat)).DefaultIfEmpty(0).Max();
+            int best = Math.Max(0, Worn.Select(w => w.Bonuses.GetValueOrDefault(stat)).DefaultIfEmpty(0).Max());
             best = Math.Max(best, ActiveGear.Select(g => g.Bonuses.GetValueOrDefault(stat)).DefaultIfEmpty(0).Max());
             if (stat == "saves")
                 best = Math.Max(best, EquippedArmorRunes?.Resilient ?? 0);
@@ -140,7 +145,8 @@ namespace Tracefinder.Character
                 if (rune.Bonus is (string name, int value) && name == stat)
                     best = Math.Max(best, value);
             }
-            return best;
+            // Kara z przedmiotu, np. Clandestine Cloak, liczy się obok premii
+            return best + Math.Min(ActiveGear.Select(g => g.Bonuses.GetValueOrDefault(stat)).DefaultIfEmpty(0).Min(), 0);
         }
 
         // Pancerz z runą albo Bands of Force, które nie działają razem
@@ -176,18 +182,29 @@ namespace Tracefinder.Character
     }
 
     // Zwój albo różdżka: zaklęcie na stałej randze
-    public record SpellItem(Spell Spell, int Rank)
+    // Widened: Wand of Widening, większy obszar za jedną akcję więcej
+    public record SpellItem(Spell Spell, int Rank, bool Widened = false)
     {
-        public string Key => $"{Spell.Id}@{Rank}";
+        public string Key => $"{Spell.Id}@{Rank}{(Widened ? "+w" : "")}";
         public string ScrollName => $"Zwój: {Spell.Name} (ranga {Rank})";
-        public string WandName => $"Różdżka: {Spell.Name} (ranga {Rank})";
+        public string WandName => $"{(Widened ? "Wand of Widening" : "Różdżka")}: {Spell.Name} (ranga {Rank})";
 
         public static SpellItem Parse(string key)
         {
+            bool widened = key?.EndsWith("+w") == true;
+            if (widened)
+                key = key[..^2];
             int at = key?.LastIndexOf('@') ?? -1;
             if (at < 0 || !int.TryParse(key[(at + 1)..], out int rank) || SpellList.Find(key[..at]) is not Spell spell)
                 return null;
-            return new SpellItem(spell, rank);
+            return new SpellItem(spell, rank, widened);
+        }
+
+        // Wand of Widening przyjmuje tylko zaklęcia bez czasu trwania, za najwyżej dwie akcje, z wybuchem od 10 stóp, stożkiem albo linią
+        public static bool CanWiden(Spell spell)
+        {
+            SpellArea area = spell.AreaAt(Math.Max(spell.DataRank, 1), spell.Actions);
+            return spell.Duration == null && spell.Actions is 1 or 2 && area != null && (area.Shape is "cone" or "line" || area.Shape == "burst" && area.Feet >= 10);
         }
 
         // Zwoju i różdżki używa ten, kto ma to zaklęcie na liście swojej tradycji. Ceny zwojów obejmują tylko zwykłe zaklęcia.

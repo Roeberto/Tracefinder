@@ -80,7 +80,8 @@ namespace Tracefinder.Character
 
         public static bool BuyWand(CharacterCore core, SpellItem wand)
         {
-            if (wand.Rank >= SpellSlots.MaxRank || core.Wands.Contains(wand.Key) || !IsAvailable(ShopCatalog.WandLevel(wand.Rank), core) || !Pay(core, ShopCatalog.WandPriceSp(wand.Rank)))
+            if (wand.Rank >= SpellSlots.MaxRank || core.Wands.Contains(wand.Key) || wand.Widened && !SpellItem.CanWiden(wand.Spell)
+                || !IsAvailable(ShopCatalog.WandLevel(wand.Rank, wand.Widened), core) || !Pay(core, ShopCatalog.WandPriceSp(wand.Rank, wand.Widened)))
                 return false;
             core.Wands.Add(wand.Key);
             return true;
@@ -93,11 +94,13 @@ namespace Tracefinder.Character
         {
             if (core.Worn.Contains(item))
                 return "Już noszony.";
-            if (core.Worn.Count >= CharacterCore.MaxWornItems)
+            if (item.ClassName != null && core.ClassID != item.ClassName)
+                return $"Działa tylko dla klasy {item.ClassName}.";
+            if (item.IsInvested && core.Worn.Count(w => w.IsInvested) >= CharacterCore.MaxWornItems)
                 return $"Najwyżej {CharacterCore.MaxWornItems} przedmiotów naraz.";
             if (item.Apex != null && core.Worn.Any(w => w.Apex != null))
                 return "Działa tylko jeden przedmiot apex.";
-            return item.Slot != "worn" && core.Worn.Any(w => w.Slot == item.Slot) ? "To miejsce jest zajęte." : null;
+            return item.Slot is not ("worn" or "held" or "wand") && core.Worn.Any(w => w.Slot == item.Slot) ? "To miejsce jest zajęte." : null;
         }
 
         public static bool BuyWorn(CharacterCore core, WornItem item)
@@ -115,6 +118,27 @@ namespace Tracefinder.Character
                 return false;
             core.Silver += item.PriceSp / 2;
             RefreshHealth(core);
+            return true;
+        }
+
+        // ---------- dobytek ----------
+
+        public static bool BuyGoods(CharacterCore core, GoodsItem item)
+        {
+            if (item == null || item.PriceSp <= 0 || !IsOffered(item, core) || !Pay(core, item.PriceSp))
+                return false;
+            core.Goods[item.Name] = core.Goods.GetValueOrDefault(item.Name) + 1;
+            return true;
+        }
+
+        // Klejnoty, dzieła sztuki i surowce idą za pełną cenę, reszta za połowę
+        public static bool SellGoods(CharacterCore core, GoodsItem item)
+        {
+            if (item == null || core.Goods.GetValueOrDefault(item.Name) <= 0)
+                return false;
+            if (--core.Goods[item.Name] == 0)
+                core.Goods.Remove(item.Name);
+            core.Silver += item.SalePriceSp;
             return true;
         }
 

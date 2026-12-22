@@ -86,7 +86,7 @@ namespace Tracefinder.Tests
     // Każdy przedmiot z katalogu użyty naprawdę
     public class ItemCatalogTests
     {
-        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Where(c => !c.IsAmmo && !c.IsSnare).Select(c => c.Kind).Distinct().Select(k => new object[] { k });
+        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Where(c => c.IsTaken || c.IsBomb || c.IsPoison).Select(c => c.Kind).Distinct().Select(k => new object[] { k });
 
         [Theory]
         [MemberData(nameof(Kinds))]
@@ -131,10 +131,10 @@ namespace Tracefinder.Tests
             Assert.Equal(97, WeaponList.All.Count);
             Assert.Equal(WeaponList.All.Count, WeaponList.All.Select(w => w.Name).Distinct().Count());
             Assert.Equal(77, ItemCatalog.File.Runes.Count);
-            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.IsAmmo || c.IsSnare || c.Effect != null, c.Name));
+            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.IsAmmo || c.IsSnare || c.IsActivated || c.Effect != null, c.Name));
             foreach (string kind in new[] { "potency", "striking", "armor-potency", "resilient" })
                 Assert.All(Enumerable.Range(1, 3), v => Assert.NotNull(ItemCatalog.FundamentalRune(kind, v)));
-            Assert.All(ItemCatalog.File.Worn, w => Assert.True(w.Bonuses.Count > 0 || w.Apex != null, w.Name));
+            Assert.All(ItemCatalog.File.Worn, w => Assert.True(w.HasPowers || w.Apex != null, w.Name));
         }
 
         [Fact]
@@ -705,7 +705,7 @@ namespace Tracefinder.Tests
                     else if (item.IsSnare)
                     {
                         GridPos spot = new(hero.Position.X + 1, hero.Position.Y);
-                        if (e.SnareRefusal(item, spot) == null && hero.Actions.MainActions >= Encounter.SnareCost(hero))
+                        if (e.SnareRefusal(item, spot) == null && hero.Actions.MainActions >= Encounter.SnareCost(hero, item))
                             moves.Add(() => e.SetSnare(item, spot));
                     }
                     else if (item.IsBomb && e.BombRefusal(item, foe) == null && hero.Actions.MainActions >= Encounter.BombCost(hero))

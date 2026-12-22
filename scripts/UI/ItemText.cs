@@ -59,12 +59,14 @@ namespace Tracefinder.UI
                 };
                 return $"Amunicja ({groups}), zużywa ją najbliższy strzał: {shot}.";
             }
+            if (item.IsActivated)
+                return string.Join("\n", item.Activations.Select(a => $"{a.Name}: {Encounter.ActionNamed($"{a.Name} ({item.Name})")?.Summary}")) + "\nZużywa się; akcja jest na liście przedmiotów w walce.";
             if (item.IsSnare)
             {
                 HazardEffect fx = item.Snare.Effect;
-                string damage = fx.Save == null ? $"Strike {UiText.Signed(item.Snare.Strike.AttackBonus)}, {Dice(item.Snare.Strike.Damage[0])}" : string.Join(" i ", fx.Save.Damage.Select(d => $"{Dice(d.Formula)} ({DamageTypes.DisplayName(d.Type)})").DefaultIfEmpty("bez obrażeń"));
+                string damage = fx.Save == null ? $"Strike {UiText.Signed(item.Snare.Strike.AttackBonus)}, {Dice(item.Snare.Strike.Damage[0])}" : string.Join(" i ", fx.Save.Damage.Concat(fx.Save.Outcomes.GetValueOrDefault("f")?.Damage ?? []).Select(d => $"{Dice(d.Formula)} ({DamageTypes.DisplayName(d.Type)})").DefaultIfEmpty("bez obrażeń"));
                 return $"Pułapka na jednym polu obok, uruchamia ją pierwsza istota, która na nie wejdzie{(fx.AreaFeet > 0 ? $", działa na {fx.AreaFeet} stóp" : "")}: {damage}{(fx.Save == null ? "" : $", {fx.Save.Save} DC {fx.Dc}")}. "
-                    + "W walce stawia ją za 3 akcje postać ze Snare Genius albo Snarecrafter Dedication, a z Lightning Snares za 1. Wrogowie o niej nie wiedzą.";
+                    + (item.QuickToSet > 0 ? "Rozsypuje to każdy, za 1 akcję. Wrogowie o tym nie wiedzą." : "W walce stawia ją za 3 akcje postać ze Snare Genius albo Snarecrafter Dedication, a z Lightning Snares za 1. Wrogowie o niej nie wiedzą.");
             }
             if (item.IsPoison)
             {
@@ -179,9 +181,32 @@ namespace Tracefinder.UI
             return string.Join("\n", lines);
         }
 
+        public static string Summary(GoodsItem item) => $"{item.Kind}. Nie działa w walce, użycie rozstrzyga GM. {(item.KeepsValue > 0 ? "Sprzedaż za pełną cenę." : "Sprzedaż za pół ceny.")}";
+
+        // Zasady rzeczy noszonych, których nie widać w premiach ani aktywacjach
+        private static string RuleText(WornItem item, string rule) => rule switch
+        {
+            "channel" => $"Harm rani cię o {item.Values[0]} mniej",
+            "deflect" => $"reakcja: +2 do AC przeciw trafieniu z dystansu, {(item.Follows("deflect-often") ? "raz na walkę" : "raz dziennie")}",
+            "berserker" => $"w szale szczęki 1k10 i pazury 1k6 z runami +{item.Values[0]}; instynkt zwierzęcy dostaje runy +{item.Values[0] + 1}",
+            "doubling" => $"broń wręcz w drugiej ręce ma runy podstawowe{(item.Follows("doubling-all") ? " i właściwości" : "")} broni głównej zamiast swoich",
+            "luck" => "test na trafienie ukrytego celu rzucasz dwa razy",
+            "alch-goggles" => "bomby omijają mniejszą zasłonę",
+            "swim" => "możesz wchodzić na wodę",
+            "preserving" => $"odporność {item.Values[0]} na obrażenia ciągłe",
+            "delaying" => "raz powstrzymuje śmierć, po czym gaśnie na stałe",
+            "sprouting" => $"reakcja raz na walkę: {item.Values[0]} tymczasowych HP, gdy leczy cię zaklęcie albo rani void",
+            "immolation" => "klątwa: ogień podpala cię na 1k10",
+            "urn" => "raz dziennie przejmuje zgubę (Doomed)",
+            _ => null
+        };
+
         public static string Bonuses(WornItem item)
         {
             List<string> parts = item.Bonuses.Select(b => Encounter.ModifierText(new EffectModifier("mod", [b.Key], b.Value))).ToList();
+            parts.AddRange(item.Resistances.Select(r => $"odporność {r.Value} ({DamageTypes.DisplayName(r.Key)})"));
+            parts.AddRange(item.Rules.Select(r => RuleText(item, r)).Where(t => t != null));
+            parts.AddRange(item.Activations.Select(a => $"{a.Name}: {Encounter.ActionNamed($"{a.Name} ({item.Name})")?.Summary.TrimEnd('.')}"));
             if (item.Apex != null)
                 parts.Add($"{UiText.AbilityName(item.Apex.Value)}: +1 do modyfikatora, najmniej +4");
             return string.Join(", ", parts) + ".";

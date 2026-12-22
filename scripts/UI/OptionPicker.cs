@@ -122,7 +122,9 @@ namespace Tracefinder.UI
             _shown = _entries
                 .Where(e => !_onlyWorking.Visible || !_onlyWorking.ButtonPressed || e.Status != FeatStatus.NotInGame)
                 .Where(e => query.Length == 0 || e.Name.Contains(query, StringComparison.OrdinalIgnoreCase) || e.Details.Contains(query, StringComparison.OrdinalIgnoreCase))
-                .OrderByDescending(e => query.Length > 0 && e.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                // Najpierw nazwy zaczynające się od szukanego słowa (także po rodzaju: „Zwój: …”), potem reszta nazw, na końcu opisy
+                .OrderByDescending(e => query.Length > 0 && (e.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase) || e.Name.Contains(": " + query, StringComparison.OrdinalIgnoreCase)))
+                .ThenByDescending(e => query.Length > 0 && e.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             _list.Clear();
             foreach (PickEntry entry in _shown)

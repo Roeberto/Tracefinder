@@ -296,6 +296,9 @@ namespace Tracefinder.World
                 case "shield" when ShopCatalog.Shields.FirstOrDefault(s => s.Name == name) is ShieldItem shield && member.Shield != shield:
                     member.TakeShield(shield);
                     return shield.Name;
+                case "goods" when ItemCatalog.FindGoods(name) is GoodsItem goods:
+                    member.Goods[goods.Name] = member.Goods.GetValueOrDefault(goods.Name) + count;
+                    return $"{goods.Name} x{count}";
                 case "worn" when ItemCatalog.File.Worn.FirstOrDefault(w => w.Name == name) is WornItem worn && Shop.WornRefusal(member, worn) == null:
                     member.Worn.Add(worn);
                     member.RefreshHealth(ClassOf(member));

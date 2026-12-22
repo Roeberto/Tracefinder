@@ -56,6 +56,8 @@ namespace Tracefinder.Combat
         public static IEnumerable<StrikeOption> GearStrikes(PlayerCombatant unit)
         {
             CharacterCore core = unit.Core;
+            if (unit.HasModifier("claws"))
+                yield return new StrikeOption(BracerClaws.Name, BracerClaws, null, null, Wraps: core.Handwraps);
             if (core.EquippedArmor?.Special?.Follows("horns") == true)
                 yield return new StrikeOption(Horns.Name, Horns, null, null, Wraps: HornRunes);
             if (core.Shield is not { IsSpecial: true } shield || !core.HasShield || !core.ShieldInHand)
@@ -77,7 +79,7 @@ namespace Tracefinder.Combat
 
         private static bool RaisesShield(Combatant unit, string rule) => unit is PlayerCombatant { ShieldRaised: true, HasShield: true } player && player.Core.Shield.Follows(rule);
 
-        private static IEnumerable<string> StrikeTags(StrikeOption strike, StrikeResult result = null) => (strike.RuneSource?.DamageTags ?? []).Concat(result?.Ammo?.Ammo.Rule == "ghost" ? ["ghost-touch"] : []);
+        private static IEnumerable<string> StrikeTags(Combatant attacker, StrikeOption strike, StrikeResult result = null) => attacker.ModifiersOf("tag").SelectMany(m => m.Stats).Concat(strike.RuneSource?.DamageTags ?? []).Concat(result?.Ammo?.Ammo.Rule == "ghost" ? ["ghost-touch"] : []).Distinct();
 
         // Lodestone Shield ściąga na siebie strzał w sojusznika obok; trafienie od razu blokuje tarczą
         private Combatant DrawnTo(Combatant attacker, Combatant target)
@@ -333,6 +335,8 @@ namespace Tracefinder.Combat
         // Second Chance: Breath of Life z pancerza, gdy postać ma umrzeć
         private bool SecondChance(Combatant unit)
         {
+            if (StoneDelaysDeath(unit))
+                return true;
             if (!unit.Health.IsDead || unit is not PlayerCombatant player || !player.Core.GearFollows("second-chance") || player.Core.UsedToday("second-chance") > 0)
                 return false;
             player.Core.UseToday("second-chance");
@@ -345,6 +349,7 @@ namespace Tracefinder.Combat
 
         private void StartGearTurn(Combatant unit)
         {
+            ReleaseShards(unit);
             // Latająca tarcza opada po minucie i leży do końca walki
             if (unit is PlayerCombatant { Core.ShieldFloating: true } player && unit.Effects.All(e => e.Name != FloatName))
             {
@@ -379,7 +384,7 @@ namespace Tracefinder.Combat
             Combatant foe = _order.Where(o => CanAttack(unit, o) && BattleGrid.DistanceFeet(unit, o) <= reach && Grid.HasLineOfSight(unit, o)).OrderByDescending(o => o == last).ThenBy(o => BattleGrid.DistanceFeet(unit, o)).FirstOrDefault();
             if (foe != null)
             {
-                int bonus = weapon.PropertyRunes.First(r => r.Rule == "animated").Value + weapon.PotencyRune;
+                int bonus = ItemCatalog.FindRune("Animated").Value + weapon.PotencyRune;
                 StrikeOption strike = new(weapon.Name, weapon.Template, weapon, null);
                 Check.Result roll = Check.Roll(bonus, foe.ArmorClass + CircumstanceArmor(foe, 0) - (foe.IsOffGuard ? 2 : 0));
                 bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
@@ -399,6 +404,7 @@ namespace Tracefinder.Combat
                 unit.DisarmedWeapon = weapon.Template;
                 unit.DisarmedCarriedWeapon = weapon;
                 unit.DisarmedWeaponDropped = true;
+                RemoveWhere(unit, e => e.Modifiers.Any(m => m.Kind == "animated"));
                 Write($"{weapon.Name} opada na ziemię.");
             }
             AfterAttack();
@@ -457,14 +463,20 @@ namespace Tracefinder.Combat
 
         // ---------- akcje ----------
 
-        private static CarriedWeapon HeldWith(PlayerCombatant player, string rule) => new[] { player.Core.EquippedWeapon, player.Core.OffHandWeapon }.FirstOrDefault(w => w?.HasRune(rule) == true);
+        private static CarriedWeapon HeldWith(PlayerCombatant player, string rule) => new[] { player.Core.EquippedWeapon, player.Core.OffHandWeapon }.FirstOrDefault(w => w?.HasRune(rule) == true)
+            ?? (rule == "animated" && player.HasModifier("animated") && player.Core.EquippedWeapon?.Template.Kind == WeaponKind.Melee ? player.Core.EquippedWeapon : null);
 
-        private static CarriedWeapon HeldSpecial(PlayerCombatant player, SpecialItem item) => new[] { player.Core.EquippedWeapon, player.Core.OffHandWeapon }.FirstOrDefault(w => w?.Special == item);
+        private static CarriedWeapon HeldSpecial(PlayerCombatant player, ItemData item) => new[] { player.Core.EquippedWeapon, player.Core.OffHandWeapon }.FirstOrDefault(w => w?.Special == item);
 
         private static IEnumerable<CombatAction> GearActions()
         {
-            IEnumerable<SpecialItem> items = WeaponList.Magic.Select(w => (SpecialItem)w.Special).Concat(ShopCatalog.Armors.Select(a => a.Special)).Concat(ShopCatalog.Shields.Where(s => s.IsSpecial));
+            IEnumerable<SpecialItem> items = WeaponList.Magic.Select(w => (SpecialItem)w.Special).Concat(ShopCatalog.Armors.Select(a => a.Special)).Concat(ShopCatalog.Shields.Where(s => s.IsSpecial)).Concat(ItemCatalog.File.Worn);
             foreach (SpecialItem item in items.Where(i => i != null))
+            {
+                foreach (ItemActivation power in item.Activations)
+                    yield return PowerAction(item, power);
+            }
+            foreach (Consumable item in ItemCatalog.Consumables)
             {
                 foreach (ItemActivation power in item.Activations)
                     yield return PowerAction(item, power);
@@ -478,19 +490,30 @@ namespace Tracefinder.Combat
             yield return ChanneledRelease();
         }
 
-        private static string LimitRefusal(ActionContext c, SpecialItem item, ItemActivation power)
+        private static string LimitRefusal(ActionContext c, ItemData item, ItemActivation power)
         {
             string key = PowerKey(item, power);
-            bool spent = power.Limit == "day" && c.Player.Core.UsedToday(key) > 0 || power.Limit == "fight" && c.Unit.Memory.UsedThisFight.Contains(key);
+            bool spent = power.Limit == "day" && c.Player.Core.UsedToday(key) > 0 || power.Limit == "fight" && c.Unit.Memory.UsedThisFight.Contains(key)
+                || power.Limit == "round" && c.Unit.Memory.UsedThisTurn.Contains(key);
             return spent ? power.LimitText : null;
         }
 
-        private static string PowerKey(SpecialItem item, ItemActivation power) => $"power:{item.Name}:{power.Name}";
+        private static string PowerKey(ItemData item, ItemActivation power) => item is WornItem { IsWand: true } ? $"power:{item.Name}" : $"power:{item.Name}:{power.Name}";
 
-        private static CombatAction PowerAction(SpecialItem item, ItemActivation power)
+        // Zaklęcie o zmiennej liczbie akcji działa tak, jak długo trwa aktywacja
+        private static int CastingActions(Spell spell, ItemActivation power) => spell == null ? 0 : spell.MinActions < spell.MaxActions ? Math.Clamp(power.Cost, spell.MinActions, spell.MaxActions) : spell.Actions;
+
+        private static bool CanActivate(Combatant unit, ItemData item, Spell spell) => unit is PlayerCombatant { Form: null } player && item switch
+        {
+            Consumable consumable => player.Core.CountOf(consumable) > 0,
+            WornItem { IsWand: true } wand => player.Core.Worn.Contains(wand) && SpellItem.CanUse(player.Core, player.ClassStats, spell),
+            _ => player.Core.ActiveGear.Contains(item)
+        };
+
+        private static CombatAction PowerAction(ItemData item, ItemActivation power)
         {
             Spell spell = power.Effect;
-            int casting = spell?.Actions ?? 0;
+            int casting = CastingActions(spell, power);
             bool scripted = power.Script is not (null or "bravery");
             bool atPoint = !scripted && TargetsPoint(spell, power.Rank, casting);
             bool aimed = !scripted && !atPoint && NeedsTarget(spell, power.Rank, casting);
@@ -500,7 +523,7 @@ namespace Tracefinder.Combat
             {
                 Name = $"{power.Name} ({item.Name})", Group = ActionGroup.Item, Cost = power.Cost, Target = target, Manipulate = power.Manipulate > 0, Concentrate = power.Manipulate == 0,
                 Summary = $"{PowerSummary(power)} {power.LimitText}", Spell = scripted ? null : spell, SpellRank = power.Rank,
-                Available = u => u is PlayerCombatant { Form: null } player && player.Core.ActiveGear.Contains(item),
+                Available = u => CanActivate(u, item, spell),
                 Cells = atPoint ? c => c.Encounter.Grid.AllCells().Where(p => c.Encounter.SpellPointRefusal(spell, p, power.Rank, casting) == null) : null,
                 Preview = atPoint ? (e, point) => e.SpellPointRefusal(spell, point, power.Rank, casting) == null ? e.SpellCells(spell, point, power.Rank, casting) : [] : null,
                 Refusal = c => LimitRefusal(c, item, power) ?? (scripted ? ScriptRefusal(c, item, power) : c.Target != null && aimed ? c.Encounter.SpellTargetRefusal(spell, c.Target, power.Rank, casting) : null),
@@ -511,15 +534,20 @@ namespace Tracefinder.Combat
                         c.Player.Core.UseToday(key);
                     else if (power.Limit == "fight")
                         c.Unit.Memory.UsedThisFight.Add(key);
+                    else if (power.Limit == "round")
+                        c.Unit.Memory.UsedThisTurn.Add(key);
+                    if (item is Consumable consumable)
+                        c.Player.Core.SpendItem(consumable);
                     return scripted ? c.Encounter.RunPower(c, item, power) : c.Encounter.Unleash(c, item, power);
                 }
             };
         }
 
-        private static ActionTarget ScriptTarget(string script) => script is "grip" or "song" or "bite" ? ActionTarget.Enemy : ActionTarget.None;
+        private static ActionTarget ScriptTarget(string script) => script is "grip" or "song" or "bite" or "twine" or "net" ? ActionTarget.Enemy : ActionTarget.None;
 
-        private static string PowerSummary(ItemActivation power) => power.Script switch
+        private static string PowerSummary(ItemActivation power) => (power.Script ?? power.After) switch
         {
+            _ when GadgetSummary(power) is string gadget => gadget,
             "shape" => "Broń zmienia kształt.",
             "grip" => "Po trafieniu tą bronią: Grapple na tym samym celu, z tą samą karą za kolejne ataki.",
             "ethereal" => "Do końca tury strzały z tej kuszy nie zważają na zasłonę.",
@@ -535,20 +563,21 @@ namespace Tracefinder.Combat
             _ => $"{power.Effect.Name}, ranga {power.Rank}{(power.Dc > 0 ? $", DC {power.Dc}" : "")}."
         };
 
-        private ActionResult Unleash(ActionContext c, SpecialItem item, ItemActivation power)
+        private ActionResult Unleash(ActionContext c, ItemData item, ItemActivation power)
         {
             Spell spell = power.Effect;
-            int attack = 0;
+            int casting = CastingActions(spell, power);
+            int attack = power.Attack;
             if (power.UsesWeaponAttack > 0 && HeldSpecial(c.Player, item) is CarriedWeapon weapon)
                 attack = c.Unit.AttackBonus(c.Unit.Strikes.First(s => s.Carried == weapon), false);
             bool caster = Spellcasting.IsCaster(c.Player.ClassStats);
             Cast cast = new()
             {
-                Caster = c.Unit, Spell = spell, Rank = power.Rank, Actions = spell.Actions, Point = c.Target?.CellNearest(c.Unit.Position) ?? c.Point, Zone = spell.Zone,
-                Attack = attack > 0 ? attack : caster ? c.Player.SpellAttack : 0, Dc = power.Dc > 0 ? power.Dc : caster ? c.Player.SpellDc : 10 + c.Unit.Level,
-                Choice = spell.Choices.FirstOrDefault()?.Value
+                Caster = c.Unit, Spell = spell, Rank = power.Rank, Actions = casting, Point = c.Target?.CellNearest(c.Unit.Position) ?? (TargetsPoint(spell, power.Rank, casting) ? c.Point : c.Unit.Position), Zone = spell.Zone,
+                Attack = Math.Max(attack, caster && power.UsesWeaponAttack == 0 ? c.Player.SpellAttack : 0), Dc = power.Dc > 0 ? power.Dc : caster ? c.Player.SpellDc : 10 + c.Unit.Level,
+                Choice = (spell.BattleForm > 0 ? Spellcasting.ChoicesFor(c.Player.Core, c.Player.ClassStats, spell, power.Rank) : spell.Choices).FirstOrDefault()?.Value
             };
-            string text = Resolve(cast, c.Target);
+            string text = power.After == "fumes" ? ReleaseFumes(cast, (Consumable)item) : Resolve(cast, c.Target) + AfterPower(cast, c.Target, power);
             if (power.Script == "bravery")
             {
                 foreach (Combatant ally in _order.Where(o => o.Side == c.Unit.Side && !o.IsOut && BattleGrid.DistanceFeet(o, c.Unit) <= 100 && o.LingeringValue(Condition.Frightened) > 0))
@@ -559,7 +588,7 @@ namespace Tracefinder.Combat
             return Done($"{item.Name}: {text}");
         }
 
-        private static string ScriptRefusal(ActionContext c, SpecialItem item, ItemActivation power)
+        private static string ScriptRefusal(ActionContext c, ItemData item, ItemActivation power)
         {
             PlayerCombatant player = c.Player;
             CarriedWeapon weapon = item is WeaponData ? HeldSpecial(player, item) : null;
@@ -586,13 +615,13 @@ namespace Tracefinder.Combat
                 case "bite":
                     return !c.Unit.ShieldRaised || !player.HasShield ? "Najpierw podnieś tarczę." : c.Target == null ? null : c.Encounter.StrikeRefusal(c.Unit, c.Target, Bite, true);
                 default:
-                    return null;
+                    return GadgetRefusal(c, item, power);
             }
         }
 
         private static readonly StrikeOption Bite = new(LionJaws.Name, LionJaws, null, null, Wraps: BossRunes);
 
-        private ActionResult RunPower(ActionContext c, SpecialItem item, ItemActivation power)
+        private ActionResult RunPower(ActionContext c, ItemData item, ItemActivation power)
         {
             PlayerCombatant player = c.Player;
             CarriedWeapon weapon = item is WeaponData ? HeldSpecial(player, item) : null;
@@ -637,7 +666,7 @@ namespace Tracefinder.Combat
                 case "waterwalk":
                     return Gain(c.Unit, power.Name, WaterWalkKind, 100, "może chodzić po wodzie");
                 default:
-                    throw new InvalidOperationException($"Aktywacja bez działania: {power.Script}");
+                    return RunGadget(c, item, power);
             }
         }
 
@@ -708,7 +737,7 @@ namespace Tracefinder.Combat
         private static CombatAction SetFree() => new()
         {
             Name = "Set Free", Group = ActionGroup.Item, Cost = 2, Manipulate = true, Summary = "Runa Animated: broń walczy sama na końcu każdej twojej tury, aż nie zda testu DC 6. Raz na walkę.",
-            Available = u => u is PlayerCombatant { Form: null } player && player.Core.EquippedWeapon?.HasRune("animated") == true,
+            Available = u => u is PlayerCombatant { Form: null } player && player.Core.EquippedWeapon != null && HeldWith(player, "animated") == player.Core.EquippedWeapon,
             Refusal = c => c.Unit.Memory.UsedThisFight.Contains("animated") ? "Raz na walkę." : null,
             Run = c =>
             {

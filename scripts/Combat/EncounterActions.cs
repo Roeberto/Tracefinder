@@ -412,6 +412,9 @@ namespace Tracefinder.Combat
         {
             if (unit.SpeedFeet < 15)
                 return 0;
+            // Potion of Leaping: każdy skok jak zaklęcie Jump
+            if (unit.HasModifier("leap"))
+                return 30;
             int feet = unit.SpeedFeet >= 30 ? 15 : 10;
             return feet + (unit.Knows("Powerful Leap") ? 5 : 0) + (unit.Stance?.Feat == "Crane Stance" ? 5 : 0);
         }

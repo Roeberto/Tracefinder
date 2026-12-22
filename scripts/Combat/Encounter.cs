@@ -398,7 +398,7 @@ namespace Tracefinder.Combat
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
         private MoveTerrain TerrainFor(Combatant unit)
         {
-            bool overWater = unit.HasModifier(WaterWalkKind);
+            bool overWater = unit.HasModifier(WaterWalkKind) || Wields(unit, "swim");
             return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
                 : unit.HasModifier(NimbleKind) ? new MoveTerrain(_ => false, overWater)
                 : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, overWater);

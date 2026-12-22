@@ -243,7 +243,7 @@ namespace Tracefinder.Combat
                 cover = CoverLevel.None;
             int coverBonus = CoverBonus(cover);
             if (weapon.Group == WeaponGroup.Bomb)
-                coverBonus = Math.Max(coverBonus - attacker.ModifierValue("bombcover"), 0);
+                coverBonus = cover == CoverLevel.Lesser && Wields(attacker, "alch-goggles") ? 0 : Math.Max(coverBonus - attacker.ModifierValue("bombcover"), 0);
             int circumstance = CircumstanceArmor(target, coverBonus);
             int armorClass = target.ArmorClass + circumstance - (offGuard ? 2 : 0);
             if (rangedAttack)
@@ -317,13 +317,13 @@ namespace Tracefinder.Combat
                 parts = DeflectCritical(target, parts, critical, ref extras);
                 if (harmless && !spec.NoDamage)
                     parts.Clear();
-                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(strike, result)));
+                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(attacker, strike, result)));
                 if (!rangedAttack)
-                    extras += TakeThorns(attacker, target) + (critical ? StingBack(attacker, target) : "");
+                    extras += TakeThorns(attacker, target) + Repulse(attacker, target) + (critical ? StingBack(attacker, target) : "");
             }
             else if (amount > 0)
             {
-                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, [new DamagePart(amount, strike.DamageTypeOr(type))], tags: StrikeTags(strike, result)));
+                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, [new DamagePart(amount, strike.DamageTypeOr(type))], tags: StrikeTags(attacker, strike, result)));
             }
             result.Dealt = amount;
             AfterResolved(attacker, target, strike, spec, critical, result, ref extras);
@@ -389,6 +389,7 @@ namespace Tracefinder.Combat
                 ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
+                (BracersName, 2, ranged && roll.Degree == DegreeOfSuccess.Success && BracersReady(target)),
                 ("tarcza", target.ShieldAcBonus, canShield)
             ];
             foreach ((string name, int bonus, bool usable) in options)
@@ -408,6 +409,8 @@ namespace Tracefinder.Combat
                     return withBonus;
                 }
                 extras += $" {target.Name} unika dzięki {name}.";
+                if (name == BracersName)
+                    SpendBracers(target);
                 if (name == "Prevailing Position")
                     RemoveWhere(target, e => e.Stance != null);
                 if (name == "Nimble Dodge" && target.Knows("Nimble Strike"))

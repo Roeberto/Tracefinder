@@ -388,7 +388,7 @@ namespace Tracefinder.Combat
             extras += PrickAttacker(attacker, target);
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
-            extras += WeaponPoisonAfter(attacker, target, strike, result) + AmmoAfterShot(attacker, target, strike, result);
+            extras += WeaponPoisonAfter(attacker, target, strike, result) + AmmoAfterShot(attacker, target, strike, result) + RevealByOil(attacker, target, result);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
                 extras += MonsterStrikeEffects(monster, target, strike, result);
             if (result.Hit)

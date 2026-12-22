@@ -281,6 +281,8 @@ namespace Tracefinder.UI
             GearRows.Fill(list, _character, _class, () => Change(() => CharacterStorage.SaveIfAlreadyStored(_character)));
             foreach (WornItem item in _character.Worn)
                 list.AddChild(new Label { Text = $"{item.Name}: {ItemText.Bonuses(item)}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            if (_character.Goods.Count > 0)
+                list.AddChild(new Label { Text = "Dobytek: " + string.Join(", ", _character.Goods.Select(g => $"{g.Key} x{g.Value}")), AutowrapMode = TextServer.AutowrapMode.WordSmart });
             foreach (string item in ShopControl.OwnedItems(_character))
                 list.AddChild(new Label { Text = item, AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }

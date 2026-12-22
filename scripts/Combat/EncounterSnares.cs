@@ -10,7 +10,7 @@ namespace Tracefinder.Combat
     public partial class Encounter
     {
         // 0, gdy postawienie zajęłoby minutę
-        public static int SnareCost(Combatant unit) => !unit.Knows("Snare Crafting") ? 0 : unit.Knows("Lightning Snares") ? 1 : unit.Knows("Snare Genius") || unit.Knows("Snarecrafter Dedication") ? 3 : 0;
+        public static int SnareCost(Combatant unit, Consumable snare) => snare.QuickToSet > 0 ? 1 : !unit.Knows("Snare Crafting") ? 0 : unit.Knows("Lightning Snares") ? 1 : unit.Knows("Snare Genius") || unit.Knows("Snarecrafter Dedication") ? 3 : 0;
 
         public string SnareRefusal(Consumable snare, GridPos pos)
         {
@@ -18,7 +18,7 @@ namespace Tracefinder.Combat
                 return "Nie ma takiej pułapki.";
             if (player.Form != null)
                 return "W formie bojowej to niemożliwe.";
-            if (SnareCost(player) == 0)
+            if (SnareCost(player, snare) == 0)
                 return "Bez szybkiego stawiania pułapek zajęłoby to minutę.";
             if (BattleGrid.DistanceFeet(player.Position, pos) > 5 || !HazardFits(snare.Snare, pos))
                 return "Pułapkę stawia się na polu obok.";
@@ -29,7 +29,7 @@ namespace Tracefinder.Combat
         {
             if (SnareRefusal(snare, pos) is string refusal)
                 return new ActionResult(false, refusal);
-            int cost = SnareCost(Current);
+            int cost = SnareCost(Current, snare);
             ActionResult refused = CheckHands(cost);
             if (refused != null)
                 return refused;
