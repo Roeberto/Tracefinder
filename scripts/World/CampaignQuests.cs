@@ -94,7 +94,9 @@ namespace Tracefinder.World
                 (int x, int y) = kind == QuestKind.Delivery ? (otherTowns[spot % otherTowns.Count].X, otherTowns[spot % otherTowns.Count].Y) : wild[spot % wild.Count];
                 offers.Add(new Quest { Id = $"{town.Name}/{round}/{kind}", Kind = kind, Town = town.Name, X = x, Y = y, Level = PartyLevel, Skills = skills });
             }
-            return offers.Where(o => _quests.All(q => q.Id != o.Id && (q.X != o.X || q.Y != o.Y || o.Kind == QuestKind.Delivery))).ToList();
+            List<Quest> open = offers.Where(o => _quests.All(q => q.Id != o.Id && (q.X != o.X || q.Y != o.Y || o.Kind == QuestKind.Delivery))).ToList();
+            open.AddRange(_postedQuests.Where(q => q.Town == town.Name));
+            return open;
         }
 
         public bool AcceptQuest(string id)
@@ -102,17 +104,29 @@ namespace Tracefinder.World
             if (_quests.Count >= MaxActiveQuests || QuestBoard().FirstOrDefault(q => q.Id == id) is not Quest offer)
                 return false;
             _quests.Add(offer);
+            _postedQuests.Remove(offer);
             return true;
         }
 
         // Porzucone zlecenie wraca na tablicę
-        public bool AbandonQuest(string id) => _quests.RemoveAll(q => q.Id == id) > 0;
+        public bool AbandonQuest(string id)
+        {
+            Quest quest = _quests.FirstOrDefault(q => q.Id == id);
+            if (quest == null)
+                return false;
+            _quests.Remove(quest);
+            if (quest.FromGm && quest.Town != null)
+                _postedQuests.Add(quest);
+            return true;
+        }
 
         // Cel zlecenia na obecnym polu; przesyłki rozliczają się same po wejściu do osady
         public Quest QuestHere => _quests.FirstOrDefault(q => q.Kind != QuestKind.Delivery && q.X == X && q.Y == Y);
 
         public int QuestSilver(Quest quest)
         {
+            if (quest.Silver is int promised)
+                return promised;
             int silver = Rewards.TreasureGp(quest.Level, Threat.Low) * ShopCatalog.SilverPerGold;
             return quest.Kind == QuestKind.Challenge ? silver : silver / 2;
         }
@@ -133,6 +147,8 @@ namespace Tracefinder.World
         {
             if (quest?.Kind != QuestKind.Hunt || quest != QuestHere)
                 return null;
+            if (quest.Encounter != null)
+                return GmPlan(quest.Encounter, quest);
             Threat threat = Epilogue ? Threat.Severe : Threat.Moderate;
             return new EncounterPlan(MonsterFactory.ForBiome(Roller, PartyLevel, threat, Map[X, Y], FightingSize), threat, null, quest);
         }
@@ -143,26 +159,30 @@ namespace Tracefinder.World
             QuestsDone++;
             int silver = QuestSilver(quest);
             Hero.Silver += silver;
-            (int experience, int levels) = Award(award);
+            (int experience, int levels) = Award(quest.Experience ?? ExperienceFor(award));
             // Średnie osiągnięcie daje zwykle także Hero Point (GM Core s. 56)
-            if (award >= ModerateAccomplishment)
+            bool heroPoint = quest.FromGm ? quest.HeroPoint : award >= ModerateAccomplishment;
+            Consumable item = ItemCatalog.Find(quest.Item);
+            if (item != null)
+                Hero.AddItem(item);
+            if (heroPoint)
             {
                 foreach (CharacterCore member in Living)
                     member.Health.GainHeroPoint();
             }
-            return new QuestOutcome($"{quest.Name}: {result} Nagroda: {silver / ShopCatalog.SilverPerGold} gp i {experience} XP{(award >= ModerateAccomplishment ? " oraz Hero Point dla każdego" : "")}.", silver, experience, levels);
+            return new QuestOutcome($"{quest.Name}: {result} Nagroda: {silver / ShopCatalog.SilverPerGold} gp i {experience} XP{(item != null ? $", {item.Name}" : "")}{(heroPoint ? " oraz Hero Point dla każdego" : "")}.", silver, experience, levels);
         }
 
         private void Close(Quest quest)
         {
             _quests.Remove(quest);
-            _boardRounds[quest.Town] = _boardRounds.GetValueOrDefault(quest.Town) + 1;
+            if (!quest.FromGm)
+                _boardRounds[quest.Town] = _boardRounds.GetValueOrDefault(quest.Town) + 1;
         }
 
-        private (int Experience, int Levels) Award(int award)
+        private (int Experience, int Levels) Award(int experience)
         {
             int before = PartyLevel;
-            int experience = ExperienceFor(award);
             foreach (CharacterCore member in Living)
                 member.AddExperience(experience, ClassOf(member));
             int levels = PartyLevel - before;
@@ -187,7 +207,7 @@ namespace Tracefinder.World
 
             CharacterCore member = BestAt(skill);
             int bonus = SkillBonusOf(member, skill);
-            Check.Result roll = Check.Roll(bonus, Check.LevelDc(quest.Level));
+            Check.Result roll = Check.Roll(bonus, quest.CheckDc);
             quest.Tried.Add(skill);
             int weight = roll.Degree is DegreeOfSuccess.CriticalSuccess or DegreeOfSuccess.CriticalFailure ? 2 : 1;
             if (roll.Degree >= DegreeOfSuccess.Success)

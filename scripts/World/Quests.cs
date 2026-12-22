@@ -30,6 +30,17 @@ namespace Tracefinder.World
         public int Failures { get; set; }
         public List<SkillName> Tried { get; init; } = new();
 
+        // Pola zleceń GM-a; puste oznaczają zwykłe zasady
+        public bool FromGm { get; init; }
+        public int? Dc { get; init; }
+        public int? Silver { get; init; }
+        public int? Experience { get; init; }
+        public bool HeroPoint { get; init; }
+        public string Item { get; init; }
+        public GmEncounter Encounter { get; init; }
+
+        public int CheckDc => Dc ?? Gameplay.Check.LevelDc(Level);
+
         public string Name => string.IsNullOrWhiteSpace(Title) ? NameOf(Kind) : Title;
         public IEnumerable<SkillName> Approaches => Skills.Where(s => !Tried.Contains(s));
 

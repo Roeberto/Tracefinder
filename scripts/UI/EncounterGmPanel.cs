@@ -1,0 +1,140 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Godot;
+using Tracefinder.Character;
+using Tracefinder.Combat;
+using Tracefinder.World;
+
+namespace Tracefinder.UI
+{
+    // Panel GM-a na ekranie walki, chowany przyciskiem przy liczniku rund
+    public partial class EncounterView
+    {
+        private VBoxContainer _gmBox;
+        private PanelContainer _gmPanel;
+        private OptionButton _gmUnit;
+        private OptionButton _gmCondition;
+        private OptionButton _gmAdjustment;
+        private OptionButton _gmSide;
+        private SpinBox _gmAmount;
+        private Label _gmMessage;
+        private Button _gmMove;
+        private List<Combatant> _gmUnits = new();
+
+        private void BuildGmPanel()
+        {
+            Button toggle = new() { Name = "GmToggle", Text = "GM", ToggleMode = true, FocusMode = FocusModeEnum.None, TooltipText = "Narzędzia GM-a: obrażenia, stany, posiłki i koniec walki" };
+            GetNode<HBoxContainer>("Root/Sidebar/Tracker/Box/Head").AddChild(toggle);
+            _gmPanel = new PanelContainer { Name = "GmPanel", Visible = false };
+            VBoxContainer sidebar = GetNode<VBoxContainer>("Root/Sidebar");
+            sidebar.AddChild(_gmPanel);
+            sidebar.MoveChild(_gmPanel, 1);
+            _gmBox = new VBoxContainer();
+            _gmPanel.AddChild(_gmBox);
+            toggle.Toggled += on =>
+            {
+                _gmPanel.Visible = on;
+                _gmMove.ButtonPressed = false;
+                FillGmUnits();
+            };
+
+            _gmUnit = new OptionButton { Name = "GmUnit", ClipText = true, SizeFlagsHorizontal = SizeFlags.ExpandFill };
+            _gmBox.AddChild(_gmUnit);
+            HFlowContainer health = GmRow();
+            _gmAmount = new SpinBox { Name = "GmAmount", MinValue = 1, MaxValue = 999, Value = 5 };
+            health.AddChild(_gmAmount);
+            GmButton(health, "GmHurt", "Zrań", () => GmAct(u => _encounter.GmHurt(u, (int)_gmAmount.Value)));
+            GmButton(health, "GmHeal", "Ulecz", () => GmAct(u => _encounter.GmHeal(u, (int)_gmAmount.Value)));
+
+            HFlowContainer conditions = GmRow();
+            _gmCondition = new OptionButton { Name = "GmCondition" };
+            foreach (Condition condition in Encounter.GmConditions)
+                _gmCondition.AddItem($"{Conditions.DisplayName(condition)} ({condition})", (int)condition);
+            conditions.AddChild(_gmCondition);
+            GmButton(conditions, "GmSetCondition", "Nadaj", () => GmAct(u => _encounter.GmSetCondition(u, (Condition)_gmCondition.GetSelectedId(), Math.Min((int)_gmAmount.Value, 4))));
+            GmButton(conditions, "GmClearCondition", "Zdejmij", () => GmAct(u => _encounter.GmSetCondition(u, (Condition)_gmCondition.GetSelectedId(), 0)));
+
+            HFlowContainer place = GmRow();
+            _gmMove = new Button { Name = "GmMove", Text = "Przesuń", ToggleMode = true, TooltipText = "Włącz, a potem kliknij pole na mapie" };
+            place.AddChild(_gmMove);
+            GmButton(place, "GmRemove", "Usuń z walki", () => GmAct(u => _encounter.GmRemove(u)));
+            GmButton(place, "GmEndFight", "Zakończ wygraną", () => GmAct(_ => _encounter.GmEndFight()));
+
+            HFlowContainer reinforcements = GmRow();
+            _gmAdjustment = new OptionButton { Name = "GmAdjustment" };
+            foreach ((string text, CreatureAdjustment _) in GameMasterControl.Adjustments)
+                _gmAdjustment.AddItem(text);
+            reinforcements.AddChild(_gmAdjustment);
+            _gmSide = new OptionButton { Name = "GmSide" };
+            _gmSide.AddItem("wróg");
+            _gmSide.AddItem("sojusznik");
+            reinforcements.AddChild(_gmSide);
+            GmButton(reinforcements, "GmAdd", "Dodaj potwora...", () => _picker.Open("Monster Core", GameMasterControl.Bestiary(), name =>
+            {
+                Statblock statblock = MonsterList.ByName(name).Adjusted(GameMasterControl.Adjustments[_gmAdjustment.Selected].Item2);
+                GmAct(_ => _encounter.GmAdd(statblock, _gmSide.Selected == 0 ? Tracefinder.Combat.Side.Enemies : Tracefinder.Combat.Side.Party));
+            }));
+
+            _gmMessage = new Label { Name = "GmMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart, Text = "Kliknij jednostkę na mapie albo wybierz ją z listy. Liczba to też wartość stanu." };
+            _gmBox.AddChild(_gmMessage);
+        }
+
+        private HFlowContainer GmRow()
+        {
+            HFlowContainer row = new();
+            _gmBox.AddChild(row);
+            return row;
+        }
+
+        private static void GmButton(Container parent, string name, string text, Action pressed)
+        {
+            Button button = new() { Name = name, Text = text };
+            button.Pressed += pressed;
+            parent.AddChild(button);
+        }
+
+        // Lista obejmuje też leżących, żeby dało się ich podnieść
+        private void FillGmUnits()
+        {
+            if (_gmPanel is not { Visible: true })
+                return;
+            Combatant chosen = GmSelected() ?? _encounter.Current;
+            _gmUnits = _encounter.Combatants.ToList();
+            _gmUnit.Clear();
+            foreach (Combatant unit in _gmUnits)
+                _gmUnit.AddItem($"{unit.Name}, HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}");
+            if (_gmUnits.Contains(chosen))
+                _gmUnit.Select(_gmUnits.IndexOf(chosen));
+        }
+
+        private Combatant GmSelected() => _gmUnit.Selected >= 0 && _gmUnit.Selected < _gmUnits.Count ? _gmUnits[_gmUnit.Selected] : null;
+
+        private void GmAct(Func<Combatant, ActionResult> change)
+        {
+            if (GmSelected() is not Combatant unit)
+                return;
+            _gmMessage.Text = change(unit).Message;
+            RebuildActionLists();
+            Refresh();
+            RunEnemyTurns();
+        }
+
+        // Zwraca true, gdy kliknięcie należało do GM-a
+        private bool GmClick(GridPos pos)
+        {
+            if (!_gmPanel.Visible)
+                return false;
+            if (_gmMove.ButtonPressed)
+            {
+                _gmMove.ButtonPressed = false;
+                GmAct(u => _encounter.GmMove(u, pos));
+                return true;
+            }
+            if (_mode != Mode.None || _encounter.UnitAt(pos) is not Combatant unit || !_gmUnits.Contains(unit))
+                return false;
+            _gmUnit.Select(_gmUnits.IndexOf(unit));
+            return true;
+        }
+    }
+}

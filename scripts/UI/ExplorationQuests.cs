@@ -30,6 +30,14 @@ namespace Tracefinder.UI
             _sneak.Toggled += SetSneaking;
             GetNode<HBoxContainer>("Hud/Root/Hotbar/Row").AddChild(_sneak);
             SetSneaking(_campaign.Sneaking);
+
+            Button gm = new() { Name = "GmButton", Text = "GM", FocusMode = Control.FocusModeEnum.None, TooltipText = "Narzędzia GM-a: starcia, zlecenia, nagrody, świat i testy" };
+            gm.Pressed += () =>
+            {
+                CampaignStorage.Save();
+                Leave("res://scenes/GameMaster.tscn");
+            };
+            GetNode<HBoxContainer>("Hud/Root/Hotbar/Row").AddChild(gm);
         }
 
         private void SetSneaking(bool sneaking)
@@ -121,7 +129,7 @@ namespace Tracefinder.UI
             foreach (SkillName skill in quest.Approaches)
             {
                 CharacterCore best = _campaign.BestAt(skill);
-                AddButton(_questBox, "Try" + skill, $"{skill} ({best.Name} {_campaign.SkillBonusOf(best, skill):+0;-0})", () =>
+                AddButton(_questBox, "Try" + skill, $"{UiText.SkillName(skill)} ({best.Name} {_campaign.SkillBonusOf(best, skill):+0;-0})", () =>
                 {
                     if (_campaign.AttemptChallenge(quest, skill) is QuestOutcome outcome)
                         Report(outcome.Text);
