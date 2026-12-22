@@ -196,7 +196,7 @@ namespace Tracefinder.Combat
         // Skutki trafienia, które zadało obrażenia
         private string AfterDamagingStrike(Combatant attacker, Combatant target, StrikeOption strike, bool critical, bool melee)
         {
-            string text = "";
+            string text = SupportAfterHit(attacker, target, strike, critical, melee);
             if (critical && attacker.Knows("Brutal Beating") && !target.IsImmune("mental"))
             {
                 Inflict(target, Condition.Frightened, 1);
@@ -591,6 +591,8 @@ namespace Tracefinder.Combat
         // Monster Hunter: przy krytycznie udanym rozpoznaniu cała drużyna dostaje +1 do następnego ataku
         private string StudyPrey(Combatant ranger, Combatant prey)
         {
+            if (CompanionOf(ranger) is CompanionCombatant pet)
+                pet.Memory.Prey = prey;
             if (!ranger.Knows("Monster Hunter") || !ranger.Memory.UsedThisFight.Add("monster-hunter:" + _order.IndexOf(prey)))
                 return "";
             int bonus = Math.Max(SkillOf(ranger, SkillName.Nature, prey), SkillOf(ranger, SkillName.Society, prey));

@@ -61,7 +61,7 @@ namespace Tracefinder.Combat
         public event Action Finished;
         public int ExperienceMultiplier { get; set; } = 1;
 
-        public Combatant Current => State == EncounterState.InProgress ? _order[_turnIndex] : null;
+        public Combatant Current => State == EncounterState.InProgress ? _commanded ?? _order[_turnIndex] : null;
 
         public Encounter(BattleGrid grid, IEnumerable<Combatant> combatants)
         {
@@ -69,12 +69,13 @@ namespace Tracefinder.Combat
             _order = combatants.ToList();
             if (_order.Count == 0)
                 throw new ArgumentException("Starcie wymaga co najmniej jednej jednostki.");
+            BringCompanions();
         }
 
         public void Start()
         {
             PrepareInitiative();
-            foreach (Combatant combatant in _order)
+            foreach (Combatant combatant in _order.Where(c => c is not CompanionCombatant))
             {
                 combatant.Initiative = InitiativeRoll(combatant);
                 Write($"{combatant.Name}: inicjatywa {combatant.Initiative}");
@@ -94,6 +95,7 @@ namespace Tracefinder.Combat
             Write($"Runda {Round}");
             SwaggerIn();
             UseInitiativeFeatures();
+            SeatCompanions();
             BeginTurn();
         }
 
@@ -146,6 +148,8 @@ namespace Tracefinder.Combat
                 if (combatant is PlayerCombatant caster)
                     caster.UsedHex = false;
                 bool acts = StartUnitTurn(combatant);
+                if (combatant is CompanionCombatant pet)
+                    acts = ActsOnItsOwn(pet) && acts;
                 RefreshAreas();
                 if (CheckVictory())
                     return;
@@ -159,7 +163,8 @@ namespace Tracefinder.Combat
                     monster.RoundsUntilRecharge--;
                 if (!combatant.IsOut)
                 {
-                    Write($"Tura: {combatant.Name}");
+                    if (acts || combatant is not CompanionCombatant)
+                        Write($"Tura: {combatant.Name}");
                     if (acts)
                         return;
                     ExpireHold(combatant);
@@ -197,6 +202,7 @@ namespace Tracefinder.Combat
             foreach (PlayerCombatant player in _order.OfType<PlayerCombatant>())
             {
                 player.Core.RestoreDyingLimit();
+                player.Core.CompanionDown |= CompanionOf(player) is { IsOut: true };
                 // Po walce wytrącona broń wraca do ręki, jeśli gracz nie dobył w tym czasie innej.
                 if (player.Core.EquippedWeapon == null && player.DisarmedCarriedWeapon != null)
                     player.Core.EquippedWeapon = player.DisarmedCarriedWeapon;
@@ -314,7 +320,7 @@ namespace Tracefinder.Combat
         public List<GridPos> StepTargets()
         {
             Combatant unit = Current;
-            if (unit == null || unit.IsProne || unit.CannotMove)
+            if (unit == null || unit.IsProne || unit.CannotMove || IsUndermined(unit))
                 return new List<GridPos>();
             // Tygrysia postawa: krok na 10 stóp, o ile szybkość to przynajmniej 20
             if (unit.Stance?.Feat == "Tiger Stance" && unit.SpeedFeet >= 20)
@@ -374,12 +380,14 @@ namespace Tracefinder.Combat
 
             unit.Actions.UseMove();
             unit.Memory.LastAction = "Stride";
+            unit.Memory.MovedFeet = path.CostFeet;
             // Mobility: krótki ruch nie wyzwala reakcji
             bool safe = unit.HasMobility && path.CostFeet * 2 <= unit.SpeedFeet;
             GridPos start = unit.Position;
             string stopped = MoveAlong(unit, path.Squares, safe);
             ActionResult result = Done(stopped ?? $"{unit.Name} idzie {path.CostFeet} stóp.");
             FollowRunner(unit, start);
+            DragLatched(unit);
             return result;
         }
 

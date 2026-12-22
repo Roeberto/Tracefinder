@@ -333,6 +333,8 @@ namespace Tracefinder.Combat
                 else
                     typed.Add(new DamagePart(amount, type));
             }
+            if (attacker is CompanionCombatant pet)
+                return bonus + CompanionDamage(pet, target, strike, ref extras);
             if (attacker is not PlayerCombatant player || player.Form != null)
                 return bonus;
 

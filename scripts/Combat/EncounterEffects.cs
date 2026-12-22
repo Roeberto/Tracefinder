@@ -100,18 +100,8 @@ namespace Tracefinder.Combat
         {
             if (unit.IsOut || !_order.Any(o => o != unit && !o.IsOut && o.Position == unit.Position))
                 return;
-            GridPos? free = null;
-            for (int x = 0; x < Grid.Width; x++)
-            {
-                for (int y = 0; y < Grid.Height; y++)
-                {
-                    GridPos pos = new(x, y);
-                    if (Grid.IsPassable(pos) && UnitAt(pos) == null && (free == null || BattleGrid.DistanceFeet(pos, unit.Position) < BattleGrid.DistanceFeet(free.Value, unit.Position)))
-                        free = pos;
-                }
-            }
-            if (free != null)
-                unit.Position = free.Value;
+            if (NearestFree(unit.Position) is GridPos free)
+                unit.Position = free;
         }
 
         private static void RemoveWhere(Combatant unit, Func<ActiveEffect, bool> match)
@@ -314,7 +304,11 @@ namespace Tracefinder.Combat
                 int flat = Dice.Roll(Dice.DiceSize.D20, 1);
                 bool over = flat >= PersistentRecoveryDc || dealt == 0;
                 if (over)
+                {
                     unit.Persistent.Remove(persistent.Type);
+                    if (persistent.Type == "bleed")
+                        RemoveWhere(unit, e => e.Name == BleedDazzleName);
+                }
                 Write($"{unit.Name}: obrażenia ciągłe {dealt} ({DamageTypes.DisplayName(persistent.Type)}){(over ? ", ustają." : ".")}");
                 if (unit.IsOut)
                     return;

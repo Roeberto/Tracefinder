@@ -73,6 +73,8 @@ namespace Tracefinder.Combat
         public bool GainedPanache { get; set; }
         public bool PrayedFocus { get; set; }
         public Combatant Analyzed { get; set; }
+        public Combatant Ordered { get; set; } // cel wskazany zwierzęciu w rozkazie
+        public int MovedFeet { get; set; } // droga ostatniego Stride
         public Combatant Shoved { get; set; }
         public Combatant ReadFoe { get; set; }
         public int ReadBonus { get; set; }

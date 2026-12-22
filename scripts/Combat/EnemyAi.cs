@@ -165,6 +165,8 @@ namespace Tracefinder.Combat
 
         private static Combatant NearestFoe(Encounter encounter, Combatant unit)
         {
+            if (unit.Memory.Ordered is Combatant ordered && encounter.CanAttack(unit, ordered))
+                return ordered;
             return encounter.Combatants
                 .Where(c => encounter.CanAttack(unit, c))
                 // Śpiących i skamieniałych zostawia na koniec

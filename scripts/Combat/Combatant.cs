@@ -394,6 +394,8 @@ namespace Tracefinder.Combat
         public CharacterBuild Build => _core.Build(_classStats);
         public override bool Knows(string option) => Build.Has(option);
         public int ClassDc => _core.ComputeClassDc(_classStats);
+        public AnimalCompanion Companion => AnimalCompanion.Of(_core, _classStats);
+        public bool HasCompanion => Companion != null;
 
         public override HealthTracker Health => _core.Health;
         public override int Level => _core.Level;

@@ -455,7 +455,7 @@ namespace Tracefinder.Combat
                 && _order.Any(c => c != attacker && c != target && c.Side == attacker.Side && !c.IsOut
                     && (attacker.HasGangUp || c.HasGangUp) && ReadyMeleeStrike(c, target) != null))
                 return true;
-            return IsFlankedFrom(attacker.Position, attacker, target);
+            return IsFlankedFrom(attacker.Position, attacker, target) || CompanionFlanks(attacker, target);
         }
 
         private bool IsFlankedFrom(GridPos from, Combatant attacker, Combatant target)
@@ -541,7 +541,7 @@ namespace Tracefinder.Combat
         {
             if (move && IsEntangled(mover))
                 return ReactiveStrikeOutcome.ActionInterrupted;
-            foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c) && !mover.IsHiddenFrom(c)).ToList())
+            foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c) && !mover.IsHiddenFrom(c) && !IsCoiled(c, mover)).ToList())
             {
                 bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;
                 bool prey = foe.Memory.Prey == mover && foe.Knows("Disrupt Prey") && (move || manipulate);
