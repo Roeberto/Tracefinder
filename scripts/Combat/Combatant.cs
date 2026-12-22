@@ -85,6 +85,8 @@ namespace Tracefinder.Combat
         public const string PanacheName = "Panache";
         public bool ShieldRaised { get; set; }
         public bool HasActed { get; set; }
+        // Istota przywołana przez zagrożenie liczy się w XP samego zagrożenia
+        public bool GivesNoExperience { get; set; }
         public bool UsedBattleMedicine { get; set; }
 
         // Stany walki trwają tylko w obrębie Encounter; Combatant powstaje na nowo w każdej walce.
@@ -674,7 +676,7 @@ namespace Tracefinder.Combat
         // Pancerz konstruktu pęka od krytyka i poniżej połowy HP
         public void StrainArmor(bool critical)
         {
-            if (Hardness > 0 && (critical || Health.CurrentHp * 2 < Health.MaxHp))
+            if (Hardness > 0 && (critical && !HasImmunity("critical-hits") || Health.CurrentHp * 2 < Health.MaxHp))
                 ArmorBroken = true;
         }
 

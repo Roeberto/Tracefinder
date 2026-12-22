@@ -97,19 +97,27 @@ namespace Tracefinder.Combat
                 return GmRefusal("Starcie nie trwa.");
             // Drużyna zaczyna po lewej, a wrogowie po prawej, więc posiłki wchodzą od swojej krawędzi
             GridPos edge = new(side == Side.Party ? 1 : Grid.Width - 2, Grid.Height / 2);
+            if (Join(statblock, side, edge) is not MonsterCombatant unit)
+                return GmRefusal("Na mapie nie ma już miejsca.");
+            return GmDone($"Do walki dołącza {unit.Name} (inicjatywa {unit.Initiative}).");
+        }
+
+        // Nowa jednostka w trakcie walki, jak najbliżej wskazanego pola. Null, gdy nie ma miejsca.
+        private MonsterCombatant Join(Statblock statblock, Side side, GridPos near)
+        {
             int number = _order.Count(c => c is MonsterCombatant m && m.Statblock.Name == statblock.Name);
             string name = statblock.Name;
             while (_order.Any(c => c.Name == name))
                 name = $"{statblock.Name} {++number}";
-            MonsterCombatant unit = new(statblock, edge, name, side)
+            MonsterCombatant unit = new(statblock, near, name, side)
             {
                 SummonedBy = side == Side.Party ? _order.OfType<PlayerCombatant>().FirstOrDefault() : null
             };
             Fit(unit);
             if (!CanStand(unit, unit.Position))
             {
-                if (NearestFree(edge, unit) is not GridPos free)
-                    return GmRefusal("Na mapie nie ma już miejsca.");
+                if (NearestFree(near, unit) is not GridPos free)
+                    return null;
                 unit.Position = free;
             }
             unit.Initiative = InitiativeRoll(unit);
@@ -120,7 +128,7 @@ namespace Tracefinder.Combat
             if (place <= _turnIndex)
                 _turnIndex++;
             CombatantsChanged?.Invoke();
-            return GmDone($"Do walki dołącza {name} (inicjatywa {unit.Initiative}).");
+            return unit;
         }
 
         // Potwór odchodzi: nie ginie i nie daje doświadczenia

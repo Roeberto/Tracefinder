@@ -266,6 +266,9 @@ namespace Tracefinder.Combat
 
             roll = AdjustCritical(attacker, target, strike, NudgeFate(attacker, roll, true), thrown, ref extras);
             roll = SoftenCritical(target, roll, ref extras);
+            // Odporność na trafienia krytyczne: zwykłe trafienie
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
+                roll = roll with { Degree = DegreeOfSuccess.Success };
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             result.Roll = roll;
             result.OffGuard = offGuard;
@@ -458,6 +461,8 @@ namespace Tracefinder.Combat
         // Uproszczenie: sprawdzamy tylko geometrię sąsiednich pól, bez zasięgu i broni sojusznika.
         public bool IsFlanked(Combatant attacker, Combatant target)
         {
+            if (_hazards.Any(h => h.Body == attacker || h.Body == target))
+                return false;
             if (target is MonsterCombatant beast && beast.Knack("all-around-vision") != null)
                 return false;
             // Gang Up: wystarczy, że zbir i sojusznik sięgają celu. Korzysta każdy, kto flankuje razem ze zbirem.

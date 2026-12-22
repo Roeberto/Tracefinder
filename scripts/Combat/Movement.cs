@@ -40,10 +40,10 @@ namespace Tracefinder.Combat
         }
 
         // Koszt drogi do każdego pola od najbliższego z pól startowych, bez zważania na jednostki
-        public static Dictionary<GridPos, int> Distances(BattleGrid grid, IReadOnlyCollection<GridPos> starts, int budgetFeet, int width)
+        public static Dictionary<GridPos, int> Distances(BattleGrid grid, IReadOnlyCollection<GridPos> starts, int budgetFeet, int width, Func<GridPos, bool> isBlocked = null)
         {
             Dictionary<GridPos, int> result = new();
-            Search(grid, starts, budgetFeet, _ => false, _ => false, result, false, null, width);
+            Search(grid, starts, budgetFeet, isBlocked ?? (_ => false), _ => false, result, false, null, width);
             foreach (GridPos start in starts)
                 result[start] = 0;
             return result;

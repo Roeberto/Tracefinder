@@ -15,7 +15,7 @@ namespace Tracefinder.Combat
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction
@@ -36,8 +36,9 @@ namespace Tracefinder.Combat
         [
             new()
             {
-                Name = "Seek", Summary = "Wypatrujesz ukrytych wrogów: Percepcja przeciw ich Skradaniu.",
-                Refusal = c => c.Encounter.SeekRefusal(c.Unit), Run = c => c.Encounter.Seek(c)
+                Name = "Seek", Summary = "Wypatrujesz ukrytych wrogów i zagrożeń: Percepcja przeciw ich Skradaniu.",
+                // Odmowa zdradzałaby graczowi, że nic tu nie ma
+                Refusal = c => c.Unit is PlayerCombatant ? null : c.Encounter.SeekRefusal(c.Unit), Run = c => c.Encounter.Seek(c)
             },
             new()
             {

@@ -22,7 +22,7 @@ namespace Tracefinder.Combat
         public List<CombatAction> KnownActions(Combatant unit)
         {
             IEnumerable<CombatAction> own = unit is MonsterCombatant monster ? MonsterActions(monster) : [];
-            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit))).ToList();
+            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)
@@ -378,6 +378,7 @@ namespace Tracefinder.Combat
                 hidden.HiddenFrom.Remove(unit);
                 found.Add(hidden.Name);
             }
+            found.AddRange(SeekHazards(unit, natural));
             return found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.";
         }
 
@@ -518,6 +519,7 @@ namespace Tracefinder.Combat
                 return (flanked ? 1000 : 0) + away;
             }).First();
             target.Position = best;
+            EnterHazards(target);
             return BattleGrid.DistanceFeet(start, best);
         }
 

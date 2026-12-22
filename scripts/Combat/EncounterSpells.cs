@@ -563,7 +563,7 @@ namespace Tracefinder.Combat
         private Check.Result RollSave(Combatant unit, SaveType save, int dc, Spell spell, int rank, int bonus = 0)
         {
             bool mental = spell?.Traits.Contains("mental") == true;
-            List<string> against = spell == null ? new() : ["magic", .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
+            List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
             if (spell?.Basic > 0 && save == SaveType.Reflex)
                 bonus += BulwarkBonus(unit);
             bonus += SpellSaveModifier(unit, spell);
@@ -958,6 +958,8 @@ namespace Tracefinder.Combat
                     break;
                 unit.Position = next;
                 moved += BattleGrid.FeetPerSquare;
+                if (EnterHazards(unit) || unit.IsOut)
+                    break;
             }
             return moved;
         }

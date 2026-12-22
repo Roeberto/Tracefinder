@@ -27,7 +27,7 @@ namespace Tracefinder.World
 
     public record Site(SiteKind Kind, int X, int Y, string Name, int Level, string Description);
 
-    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site, Quest Quest = null, GmGround Ground = GmGround.Map, int? Silver = null);
+    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site, Quest Quest = null, GmGround Ground = GmGround.Map, int? Silver = null, IReadOnlyList<HazardData> Hazards = null);
 
     public record VictoryReward(int Silver, int LevelsGained, Consumable Potion, bool CampaignComplete, string QuestText = null);
 
@@ -261,14 +261,14 @@ namespace Tracefinder.World
                 List<Statblock> lair = new() { MonsterFactory.Create(data.Family, site.Level + BossLevelBonus, true, data.Boss, data.Token) };
                 foreach (int level in GuardLevels(site.Level, site.Level - 1))
                     lair.Add(MonsterFactory.Create(data.Minion, level));
-                return new EncounterPlan(lair, Threat.Severe, site);
+                return new EncounterPlan(lair, Threat.Severe, site, Hazards: SiteHazards(site));
             }
 
             List<Statblock> fortress = new() { MonsterFactory.CreateAshLord(FortressLevel + BossLevelBonus, FortressBoss, "boss_ash") };
             int guardLevel = FightingSize > 2 ? FortressLevel : FortressLevel - 1;
             foreach (int level in GuardLevels(FortressLevel, guardLevel))
                 fortress.Add(MonsterFactory.Create(MonsterFactory.AshArcher, level));
-            return new EncounterPlan(fortress, Threat.Extreme, site);
+            return new EncounterPlan(fortress, Threat.Extreme, site, Hazards: SiteHazards(site));
         }
 
         // Skład leży pod samotnego bohatera jest stały. Dla drużyny boss i obstawa rosną mniej więcej
@@ -325,7 +325,9 @@ namespace Tracefinder.World
                 string name = plan.Enemies.Count(e => e.Name == enemy.Name) > 1 ? $"{enemy.Name} {i + 1}" : enemy.Name;
                 units.Add(new MonsterCombatant(enemy, places[i], name));
             }
-            return new Encounter(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1], GmPlaysMonsters = GmPlaysMonsters };
+            Encounter encounter = new(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1], GmPlaysMonsters = GmPlaysMonsters };
+            PlaceHazards(encounter, location, plan.Hazards);
+            return encounter;
         }
 
         public VictoryReward ResolveVictory(EncounterPlan plan, int levelBeforeFight)

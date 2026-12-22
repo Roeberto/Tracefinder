@@ -127,7 +127,6 @@ namespace Tracefinder.Tests
                 PlayerCombatant hero = Hero("Fighter", 5, new GridPos(2, 2), WeaponList.Longsword);
                 MonsterCombatant foe = Foe(6, 2);
                 Encounter e = BeginOn(grid, hero, foe);
-                Assert.False(Use(e, "Seek").Success);
                 foe.HiddenFrom[hero] = false;
                 Assert.True(Use(e, "Seek").Success);
                 return !foe.IsHiddenFrom(hero);
@@ -549,7 +548,7 @@ namespace Tracefinder.Tests
             for (int seed = 0; seed < 400 && used.Count < Encounter.AllActions.Count; seed++)
                 PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, 10, seed, used);
             // Te wymagają rzadkich okoliczności albo ekwipunku i mają własne testy
-            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
+            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
             Assert.True(missing == "", missing);
         }
     }

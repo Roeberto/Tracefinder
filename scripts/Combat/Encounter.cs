@@ -97,6 +97,7 @@ namespace Tracefinder.Combat
             SwaggerIn();
             UseInitiativeFeatures();
             SeatCompanions();
+            SpotHazards();
             BeginTurn();
         }
 
@@ -120,6 +121,7 @@ namespace Tracefinder.Combat
                 _turnIndex = 0;
                 Round++;
                 Write($"Runda {Round}");
+                RunHazards();
             }
         }
 
@@ -226,7 +228,7 @@ namespace Tracefinder.Combat
         private void AwardExperience()
         {
             int partyLevel = _order.Where(c => c.Side == Side.Party && c.SummonedBy == null).Max(c => c.Level);
-            ExperienceAwarded = ExperienceMultiplier * _order.Where(c => c.Side == Side.Enemies).Sum(c => Rewards.ExperienceFor(partyLevel, c.Level));
+            ExperienceAwarded = ExperienceMultiplier * _order.Where(c => c.Side == Side.Enemies && !c.GivesNoExperience).Sum(c => Rewards.ExperienceFor(partyLevel, c.Level)) + ExperienceMultiplier * HazardExperience(partyLevel);
             Write($"Zdobyte doświadczenie: {ExperienceAwarded} XP.");
 
             foreach (PlayerCombatant player in _order.OfType<PlayerCombatant>())
@@ -333,7 +335,7 @@ namespace Tracefinder.Combat
 
         private MovePath PathFor(Combatant unit, int feet, GridPos destination)
         {
-            return Movement.CheapestPath(Grid, unit.Position, feet, destination, pos => IsFoeAt(unit, pos), pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
+            return SafePathFor(unit, feet, destination) ?? Movement.CheapestPath(Grid, unit.Position, feet, destination, pos => IsFoeAt(unit, pos), pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
         }
 
         // Czy jednostka zmieści się, stojąc lewym górnym rogiem na tym polu
@@ -491,10 +493,18 @@ namespace Tracefinder.Combat
                 reached = i;
                 foreach (Combatant foe in foes)
                     trample(foe);
-                EnterZones(unit);
+                bool trapped = EnterZones(unit);
+                // Zagrożenie mogło odepchnąć jednostkę z drogi
+                if (unit.Position != squares[i])
+                    return unit.IsOut ? $"{unit.Name} pada w trakcie ruchu." : $"{unit.Name} nie idzie dalej.";
                 TriggerReadiedStrikes(unit);
                 if (unit.IsOut)
                     return $"{unit.Name} pada w trakcie ruchu.";
+                if (trapped)
+                {
+                    stopped = $"{unit.Name} nie idzie dalej.";
+                    break;
+                }
                 // Ostatnie pole tylko się zajmuje, więc opuszczanie go już nie wyzwala reakcji.
                 if (i == squares.Count - 1)
                     break;
@@ -744,6 +754,8 @@ namespace Tracefinder.Combat
                     break;
                 target.Position = next;
                 moved += BattleGrid.FeetPerSquare;
+                if (EnterHazards(target) || target.IsOut)
+                    break;
             }
             return moved;
         }

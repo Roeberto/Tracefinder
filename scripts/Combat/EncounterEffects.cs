@@ -227,6 +227,7 @@ namespace Tracefinder.Combat
             if (unit is MonsterCombatant monster)
                 StartMonsterTurn(monster);
             EnterMonsterAuras(unit);
+            StartTurnInHazards(unit);
             TickSpiritLink(unit);
             foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "start" && z.Contains(this, unit)).ToList())
                 TriggerZone(zone, unit);
@@ -426,10 +427,12 @@ namespace Tracefinder.Combat
         }
 
         // Wejście w strefę podczas ruchu
-        private void EnterZones(Combatant unit)
+        // Zwraca true, gdy zagrożenie zatrzymało jednostkę
+        private bool EnterZones(Combatant unit)
         {
             foreach (ActiveZone zone in _zones.Where(z => (z.Zone?.When == "enter" || z.Zone?.AlsoOnEnter > 0) && z.Contains(this, unit)).ToList())
                 TriggerZone(zone, unit);
+            return EnterHazards(unit);
         }
 
         private void TriggerZone(ActiveZone zone, Combatant unit)
