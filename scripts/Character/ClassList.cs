@@ -1,190 +1,43 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
 using Tracefinder.Items;
 
 namespace Tracefinder.Character
 {
-    // Dane z Player Core, sprawdzone w Archives of Nethys.
-    // Uproszczenia: mistrzostwo Wojownika na poziomie 5 obejmuje wszystkie grupy broni zamiast jednej wybranej,
-    // Wojownik ma na stałe Athletics, a Zbir cechę kluczową Dexterity. Pancerze i zaklęcia nie są modelowane.
+    // Wiersz z data/options/classes.json
+    public class ClassData : CharacterOption
+    {
+        public record FeatureEntry([property: JsonPropertyName("id")] string Id, [property: JsonPropertyName("l")] int Level);
+
+        [JsonPropertyName("hp")] public int HitPoints { get; init; }
+        [JsonPropertyName("key")] public List<string> KeyAbilities { get; init; } = new();
+        [JsonPropertyName("perception")] public int Perception { get; init; }
+        [JsonPropertyName("saves")] public Dictionary<string, int> Saves { get; init; } = new();
+        [JsonPropertyName("attacks")] public Dictionary<string, int> Attacks { get; init; } = new();
+        [JsonPropertyName("defenses")] public Dictionary<string, int> Defenses { get; init; } = new();
+        [JsonPropertyName("spellcasting")] public int Spellcasting { get; init; }
+        [JsonPropertyName("skills")] public List<string> Skills { get; init; } = new();
+        [JsonPropertyName("additional")] public int AdditionalSkills { get; init; }
+        [JsonPropertyName("ancestryFeats")] public List<int> AncestryFeats { get; init; } = new();
+        [JsonPropertyName("classFeats")] public List<int> ClassFeats { get; init; } = new();
+        [JsonPropertyName("generalFeats")] public List<int> GeneralFeats { get; init; } = new();
+        [JsonPropertyName("skillFeats")] public List<int> SkillFeats { get; init; } = new();
+        [JsonPropertyName("skillIncreases")] public List<int> SkillIncreases { get; init; } = new();
+        [JsonPropertyName("features")] public List<FeatureEntry> Features { get; init; } = new();
+    }
+
+    // Klasy z Player Core i Player Core 2. Rangi rosnące bez wyboru gracza trafiają do RankUps,
+    // a zależne od podklasy albo grupy broni liczy CharacterBuild.
     public static class ClassList
     {
-        public static readonly ClassStats Fighter = new()
-        {
-            Name = "Fighter",
-            KeyAbilityOptions = [AbilityScore.Strength, AbilityScore.Dexterity],
-            HitPointsPerLevel = 10,
-            TrainedSkills = [SkillName.Athletics],
-            BonusSkillCount = 3,
-            PerceptionProficiency = ProficiencyRank.Expert,
-            FortitudeProficiency = ProficiencyRank.Expert,
-            ReflexProficiency = ProficiencyRank.Expert,
-            WillProficiency = ProficiencyRank.Trained,
-            ClassDcProficiency = ProficiencyRank.Trained,
-            UnarmoredProficiency = ProficiencyRank.Trained,
-            WeaponProficiencies = new()
-            {
-                [WeaponCategory.Simple] = ProficiencyRank.Expert,
-                [WeaponCategory.Martial] = ProficiencyRank.Expert,
-                [WeaponCategory.Advanced] = ProficiencyRank.Trained,
-                [WeaponCategory.Unarmed] = ProficiencyRank.Expert,
-            },
-            RankUps =
-            [
-                new(3, ProficiencyStat.Will, ProficiencyRank.Expert),
-                new(5, ProficiencyStat.SimpleWeapons, ProficiencyRank.Master),
-                new(5, ProficiencyStat.MartialWeapons, ProficiencyRank.Master),
-                new(5, ProficiencyStat.UnarmedAttacks, ProficiencyRank.Master),
-                new(5, ProficiencyStat.AdvancedWeapons, ProficiencyRank.Expert),
-                new(7, ProficiencyStat.Perception, ProficiencyRank.Master),
-                new(9, ProficiencyStat.Fortitude, ProficiencyRank.Master),
-                new(11, ProficiencyStat.Unarmored, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.LightArmor, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.MediumArmor, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.HeavyArmor, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.ClassDc, ProficiencyRank.Expert),
-                new(15, ProficiencyStat.Reflex, ProficiencyRank.Master),
-                new(17, ProficiencyStat.Unarmored, ProficiencyRank.Master),
-                new(17, ProficiencyStat.LightArmor, ProficiencyRank.Master),
-                new(17, ProficiencyStat.MediumArmor, ProficiencyRank.Master),
-                new(17, ProficiencyStat.HeavyArmor, ProficiencyRank.Master),
-                new(19, ProficiencyStat.SimpleWeapons, ProficiencyRank.Legendary),
-                new(19, ProficiencyStat.MartialWeapons, ProficiencyRank.Legendary),
-                new(19, ProficiencyStat.UnarmedAttacks, ProficiencyRank.Legendary),
-                new(19, ProficiencyStat.AdvancedWeapons, ProficiencyRank.Master),
-                new(19, ProficiencyStat.ClassDc, ProficiencyRank.Master),
-            ],
-            ClassFeatAtFirstLevel = true,
-            LightArmorProficiency = ProficiencyRank.Trained,
-            MediumArmorProficiency = ProficiencyRank.Trained,
-            HeavyArmorProficiency = ProficiencyRank.Trained,
-            Level1Features = ["Reactive Strike", "Shield Block"]
-        };
+        public static readonly IReadOnlyList<ClassStats> All = OptionData.Load<ClassData>("classes").Select(FromData).ToList();
 
-        public static readonly ClassStats Wizard = new()
-        {
-            Name = "Wizard",
-            KeyAbilityOptions = [AbilityScore.Intelligence],
-            HitPointsPerLevel = 6,
-            TrainedSkills = [SkillName.Arcana],
-            BonusSkillCount = 2,
-            PerceptionProficiency = ProficiencyRank.Trained,
-            FortitudeProficiency = ProficiencyRank.Trained,
-            ReflexProficiency = ProficiencyRank.Trained,
-            WillProficiency = ProficiencyRank.Expert,
-            ClassDcProficiency = ProficiencyRank.Trained,
-            UnarmoredProficiency = ProficiencyRank.Trained,
-            WeaponProficiencies = new()
-            {
-                [WeaponCategory.Simple] = ProficiencyRank.Trained,
-                [WeaponCategory.Martial] = ProficiencyRank.Untrained,
-                [WeaponCategory.Advanced] = ProficiencyRank.Untrained,
-                [WeaponCategory.Unarmed] = ProficiencyRank.Trained,
-            },
-            RankUps =
-            [
-                new(5, ProficiencyStat.Reflex, ProficiencyRank.Expert),
-                new(7, ProficiencyStat.Spellcasting, ProficiencyRank.Expert),
-                new(9, ProficiencyStat.Fortitude, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.Perception, ProficiencyRank.Expert),
-                new(15, ProficiencyStat.Spellcasting, ProficiencyRank.Master),
-                new(19, ProficiencyStat.Spellcasting, ProficiencyRank.Legendary),
-                new(11, ProficiencyStat.SimpleWeapons, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.UnarmedAttacks, ProficiencyRank.Expert),
-                new(13, ProficiencyStat.Unarmored, ProficiencyRank.Expert),
-                new(17, ProficiencyStat.Will, ProficiencyRank.Master),
-            ],
-            SpellcastingProficiency = ProficiencyRank.Trained,
-            Level1Features = ["Arcane Spellcasting", "Arcane School", "Spellbook"]
-        };
-
-        public static readonly ClassStats Cleric = new()
-        {
-            Name = "Cleric",
-            KeyAbilityOptions = [AbilityScore.Wisdom],
-            HitPointsPerLevel = 8,
-            TrainedSkills = [SkillName.Religion],
-            BonusSkillCount = 2,
-            PerceptionProficiency = ProficiencyRank.Trained,
-            FortitudeProficiency = ProficiencyRank.Trained,
-            ReflexProficiency = ProficiencyRank.Trained,
-            WillProficiency = ProficiencyRank.Expert,
-            ClassDcProficiency = ProficiencyRank.Trained,
-            UnarmoredProficiency = ProficiencyRank.Trained,
-            WeaponProficiencies = new()
-            {
-                [WeaponCategory.Simple] = ProficiencyRank.Trained,
-                [WeaponCategory.Martial] = ProficiencyRank.Untrained,
-                [WeaponCategory.Advanced] = ProficiencyRank.Untrained,
-                [WeaponCategory.Unarmed] = ProficiencyRank.Trained,
-            },
-            RankUps =
-            [
-                new(5, ProficiencyStat.Perception, ProficiencyRank.Expert),
-                // Rzucanie zaklęć Kapłana z pamięci modelu, tabela klasy tego nie podaje: NIEZWERYFIKOWANE
-                new(7, ProficiencyStat.Spellcasting, ProficiencyRank.Expert),
-                new(15, ProficiencyStat.Spellcasting, ProficiencyRank.Master),
-                new(19, ProficiencyStat.Spellcasting, ProficiencyRank.Legendary),
-                new(9, ProficiencyStat.Will, ProficiencyRank.Master),
-                new(11, ProficiencyStat.Reflex, ProficiencyRank.Expert),
-                new(13, ProficiencyStat.Unarmored, ProficiencyRank.Expert),
-            ],
-            SpellcastingProficiency = ProficiencyRank.Trained,
-            Level1Features = ["Divine Spellcasting", "Divine Font", "Doctrine"]
-        };
-
-        public static readonly ClassStats Rogue = new()
-        {
-            Name = "Rogue",
-            KeyAbilityOptions = [AbilityScore.Dexterity],
-            HitPointsPerLevel = 8,
-            TrainedSkills = [SkillName.Stealth],
-            BonusSkillCount = 7,
-            PerceptionProficiency = ProficiencyRank.Expert,
-            FortitudeProficiency = ProficiencyRank.Trained,
-            ReflexProficiency = ProficiencyRank.Expert,
-            WillProficiency = ProficiencyRank.Expert,
-            ClassDcProficiency = ProficiencyRank.Trained,
-            UnarmoredProficiency = ProficiencyRank.Trained,
-            WeaponProficiencies = new()
-            {
-                [WeaponCategory.Simple] = ProficiencyRank.Trained,
-                [WeaponCategory.Martial] = ProficiencyRank.Trained,
-                [WeaponCategory.Advanced] = ProficiencyRank.Untrained,
-                [WeaponCategory.Unarmed] = ProficiencyRank.Trained,
-            },
-            RankUps =
-            [
-                new(5, ProficiencyStat.SimpleWeapons, ProficiencyRank.Expert),
-                new(5, ProficiencyStat.MartialWeapons, ProficiencyRank.Expert),
-                new(5, ProficiencyStat.UnarmedAttacks, ProficiencyRank.Expert),
-                new(7, ProficiencyStat.Reflex, ProficiencyRank.Master),
-                new(7, ProficiencyStat.Perception, ProficiencyRank.Master),
-                new(9, ProficiencyStat.Fortitude, ProficiencyRank.Expert),
-                new(11, ProficiencyStat.ClassDc, ProficiencyRank.Expert),
-                new(13, ProficiencyStat.Reflex, ProficiencyRank.Legendary),
-                new(13, ProficiencyStat.Perception, ProficiencyRank.Legendary),
-                new(13, ProficiencyStat.Unarmored, ProficiencyRank.Expert),
-                new(13, ProficiencyStat.LightArmor, ProficiencyRank.Expert),
-                new(13, ProficiencyStat.SimpleWeapons, ProficiencyRank.Master),
-                new(13, ProficiencyStat.MartialWeapons, ProficiencyRank.Master),
-                new(13, ProficiencyStat.UnarmedAttacks, ProficiencyRank.Master),
-                new(17, ProficiencyStat.Will, ProficiencyRank.Master),
-                new(19, ProficiencyStat.Unarmored, ProficiencyRank.Master),
-                new(19, ProficiencyStat.LightArmor, ProficiencyRank.Master),
-                new(19, ProficiencyStat.ClassDc, ProficiencyRank.Master),
-            ],
-            LightArmorProficiency = ProficiencyRank.Trained,
-            ClassFeatAtFirstLevel = true,
-            SkillFeatEveryLevel = true,
-            SkillIncreaseEveryLevel = true,
-            Level1Features = ["Rogue's Racket (Thief)", "Sneak Attack", "Surprise Attack"]
-        };
-
-        public static readonly IReadOnlyList<ClassStats> All =
-        [
-            Fighter, Wizard, Cleric, Rogue
-        ];
+        public static readonly ClassStats Fighter = ByName("Fighter");
+        public static readonly ClassStats Wizard = ByName("Wizard");
+        public static readonly ClassStats Cleric = ByName("Cleric");
+        public static readonly ClassStats Rogue = ByName("Rogue");
 
         public static ClassStats ByName(string name)
         {
@@ -194,6 +47,51 @@ namespace Tracefinder.Character
                     return classStats;
             }
             return null;
+        }
+
+        private static ClassStats FromData(ClassData data)
+        {
+            ClassStats stats = new()
+            {
+                Name = data.Name,
+                Data = data,
+                KeyAbilityOptions = data.KeyAbilities.Select(Abilities.Parse).ToList(),
+                HitPointsPerLevel = data.HitPoints,
+                TrainedSkills = data.Skills.Select(s => Enum.Parse<SkillName>(s, true)).ToList(),
+                BonusSkillCount = data.AdditionalSkills,
+                PerceptionProficiency = (ProficiencyRank)data.Perception,
+                FortitudeProficiency = (ProficiencyRank)data.Saves["fortitude"],
+                ReflexProficiency = (ProficiencyRank)data.Saves["reflex"],
+                WillProficiency = (ProficiencyRank)data.Saves["will"],
+                ClassDcProficiency = ProficiencyRank.Trained,
+                UnarmoredProficiency = (ProficiencyRank)data.Defenses["unarmored"],
+                LightArmorProficiency = (ProficiencyRank)data.Defenses["light"],
+                MediumArmorProficiency = (ProficiencyRank)data.Defenses["medium"],
+                HeavyArmorProficiency = (ProficiencyRank)data.Defenses["heavy"],
+                SpellcastingProficiency = (ProficiencyRank)data.Spellcasting,
+                WeaponProficiencies = new()
+                {
+                    [WeaponCategory.Simple] = (ProficiencyRank)data.Attacks["simple"],
+                    [WeaponCategory.Martial] = (ProficiencyRank)data.Attacks["martial"],
+                    [WeaponCategory.Advanced] = (ProficiencyRank)data.Attacks["advanced"],
+                    [WeaponCategory.Unarmed] = (ProficiencyRank)data.Attacks["unarmed"]
+                }
+            };
+
+            foreach (ClassData.FeatureEntry entry in data.Features)
+            {
+                CharacterOption feature = OptionData.Find(entry.Id);
+                stats.Features.Add((entry.Level, feature));
+                if (entry.Level == 1)
+                    stats.Level1Features.Add(feature.Name);
+                foreach (OptionEffect effect in feature.Effects)
+                {
+                    if (effect.Kind == "rank" && effect.Condition == null && int.TryParse(effect.Value, out int rank)
+                        && CharacterBuild.StatPaths.TryGetValue(effect.Path, out ProficiencyStat stat))
+                        stats.RankUps.Add(new RankUp(entry.Level, stat, (ProficiencyRank)rank));
+                }
+            }
+            return stats;
         }
     }
 }

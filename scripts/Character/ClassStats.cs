@@ -45,9 +45,17 @@ namespace Tracefinder.Character
         public List<string> Level1Features { get; set; } = new();
         public Dictionary<WeaponCategory, ProficiencyRank> WeaponProficiencies { get; set; } = new();
         public List<RankUp> RankUps { get; set; } = new();
-        public bool ClassFeatAtFirstLevel { get; set; }
-        public bool SkillFeatEveryLevel { get; set; }
-        public bool SkillIncreaseEveryLevel { get; set; }
+        public ClassData Data { get; set; } // harmonogram featów i wybory klasy
+        public List<(int Level, CharacterOption Feature)> Features { get; set; } = new();
+
+        // Obrazek żetonu; nowe klasy używają na razie najbliższego z czterech istniejących
+        public string Token => Name switch
+        {
+            "Wizard" or "Sorcerer" or "Witch" => "wizard",
+            "Cleric" or "Druid" or "Oracle" or "Bard" => "cleric",
+            "Rogue" or "Ranger" or "Swashbuckler" or "Investigator" or "Alchemist" => "rogue",
+            _ => "fighter"
+        };
 
         public ProficiencyRank RankAt(ProficiencyStat stat, int level)
         {

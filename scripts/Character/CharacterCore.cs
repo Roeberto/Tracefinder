@@ -42,6 +42,12 @@ namespace Tracefinder.Character
             set => Purse.Silver = value;
         }
         public Background Background { get; set; }
+        public Heritage Heritage { get; set; }
+        // Wybory wewnątrz opcji (podklasa, bóstwo, umiejętność z feata); klucz to BuildChoice.Key
+        public Dictionary<string, string> Choices = new();
+        public Dictionary<string, int> SkillFeatsInGeneralSlots = new(); // featy umiejętności wzięte na miejsca ogólne
+        public AttributePlan AttributePlan { get; set; } // null dla postaci sprzed przyrostów
+        public List<string> ExtraLanguages = new();
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }
 
@@ -49,7 +55,7 @@ namespace Tracefinder.Character
         {
             get
             {
-                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + (HasFeat(FeatList.Fleet) ? 5 : 0);
+                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + Build(OwnClass).Flat("speed");
                 if (EquippedArmor != null)
                 {
                     int penalty = EquippedArmor.SpeedPenalty;
@@ -67,7 +73,48 @@ namespace Tracefinder.Character
 
         public bool HasFeat(Feat feat)
         {
-            return Feats.Exists(f => f.Name == feat.Name);
+            return HasOption(feat.Name);
+        }
+
+        // Dowolna posiadana opcja: feat, także nadany, cecha klasy albo podklasa
+        public bool HasOption(string name)
+        {
+            return Build(OwnClass).Has(name);
+        }
+
+        private ClassStats OwnClass => ClassList.ByName(ClassID);
+
+        private CharacterBuild _build;
+        private int _buildKey;
+
+        // Pola postaci są publiczne i zmienne, więc o aktualności wyniku decyduje skrót ich zawartości
+        public CharacterBuild Build(ClassStats classStats)
+        {
+            HashCode hash = new();
+            hash.Add(classStats);
+            hash.Add(Level);
+            foreach (AbilityScore ability in Enum.GetValues<AbilityScore>())
+                hash.Add(GetScore(ability));
+            hash.Add(Ancestry);
+            hash.Add(Heritage);
+            hash.Add(Background);
+            hash.Add(EquippedWeapon?.Template);
+            foreach (Feat feat in Feats)
+                hash.Add(feat);
+            foreach (SkillName skill in ExtraTrainedSkills)
+                hash.Add(skill);
+            foreach (KeyValuePair<SkillName, ProficiencyRank> increase in SkillIncreases)
+                hash.Add(increase);
+            foreach (KeyValuePair<string, string> choice in Choices)
+                hash.Add(choice);
+
+            int key = hash.ToHashCode();
+            if (_build == null || key != _buildKey)
+            {
+                _build = new CharacterBuild(this, classStats);
+                _buildKey = key;
+            }
+            return _build;
         }
 
         // Połączenie zmiennej postaci z clasą AbilityScore
@@ -126,13 +173,12 @@ namespace Tracefinder.Character
             return ProficiencyMath.AbilityModifier(GetScore(ability));
         }
 
-        private int DyingLimit => HealthTracker.MaxDying + (HasFeat(FeatList.Diehard) ? 1 : 0);
+        private int DyingLimit => HealthTracker.MaxDying + Build(OwnClass).Flat("dyingMax");
 
         public int ComputeMaxHp(ClassStats classStats)
         {
-            int ancestryHp = Ancestry?.HitPoints ?? 0;
-            int toughness = HasFeat(FeatList.Toughness) ? Level : 0;
-            return ancestryHp + (AbilityModifier(AbilityScore.Constitution) + classStats.HitPointsPerLevel) * Level + toughness;
+            CharacterBuild build = Build(classStats);
+            return build.AncestryHitPoints + (AbilityModifier(AbilityScore.Constitution) + classStats.HitPointsPerLevel) * Level + build.Flat("hp");
         }
 
         public int ComputeMaxAc(ClassStats classStats)
@@ -142,7 +188,7 @@ namespace Tracefinder.Character
                 return 10 + dexterity + Bonus(classStats, ProficiencyStat.Unarmored);
 
             int capped = Math.Min(dexterity, EquippedArmor.DexCap);
-            ProficiencyRank rank = classStats.ArmorRankAt(EquippedArmor.Category, Level);
+            ProficiencyRank rank = Build(classStats).Rank("defense." + EquippedArmor.Category.ToString().ToLowerInvariant());
             return 10 + capped + ProficiencyMath.Bonus(rank, Level) + EquippedArmor.AcBonus;
         }
 
@@ -153,27 +199,27 @@ namespace Tracefinder.Character
 
         public int ComputeFortitude(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution);
+            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution) + Build(classStats).Flat("save.fortitude");
         }
 
         public int ComputeReflex(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity);
+            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity) + Build(classStats).Flat("save.reflex");
         }
 
         public int ComputeWill(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom);
+            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("save.will");
         }
 
         public int ComputePerception(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom);
+            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("perception");
         }
 
         public int ComputeInitiative(ClassStats classStats)
         {
-            return ComputePerception(classStats) + (HasFeat(FeatList.IncredibleInitiative) ? 2 : 0);
+            return ComputePerception(classStats) + Build(classStats).Flat("initiative");
         }
 
         public int ComputeSpellAttack(ClassStats classStats)
@@ -209,6 +255,13 @@ namespace Tracefinder.Character
             return Math.Max(SpellSlots.FontSlots(Level) - FontSlotsUsed, 0);
         }
 
+        // Divine Font leczy albo rani, zależnie od wyboru
+        public bool IsFontSpell(Spell spell)
+        {
+            string chosen = Build(OwnClass).HasRoll("divine-font:harm") ? SpellList.Harm.Name : SpellList.Heal.Name;
+            return spell.Name == chosen;
+        }
+
         // Najwyższa wolna ranga dla zaklęcia. Zero oznacza, że nie ma czym rzucić.
         public int CastingRank(Spell spell, ClassStats classStats)
         {
@@ -228,7 +281,7 @@ namespace Tracefinder.Character
             int highest = SpellSlots.HighestRank(Level);
             for (int rank = highest; rank >= spell.BaseRank; rank--)
             {
-                bool font = rank == highest && spell.Name == SpellList.Heal.Name && FreeFontSlots(classStats) > 0;
+                bool font = rank == highest && IsFontSpell(spell) && FreeFontSlots(classStats) > 0;
                 if (font || FreeSlots(rank) > 0)
                     ranks.Add(rank);
             }
@@ -239,7 +292,7 @@ namespace Tracefinder.Character
         {
             if (spell.IsCantrip)
                 return;
-            if (rank == SpellSlots.HighestRank(Level) && spell.Name == SpellList.Heal.Name && FreeFontSlots(classStats) > 0)
+            if (rank == SpellSlots.HighestRank(Level) && IsFontSpell(spell) && FreeFontSlots(classStats) > 0)
             {
                 FontSlotsUsed++;
                 return;
@@ -257,17 +310,25 @@ namespace Tracefinder.Character
 
         private int Bonus(ClassStats classStats, ProficiencyStat stat)
         {
-            return ProficiencyMath.Bonus(classStats.RankAt(stat, Level), Level);
+            return ProficiencyMath.Bonus(StatRank(classStats, stat), Level);
         }
 
-        // sprawdza czy skill w liście classstats.trainedskills lub extratrainedskills zawiera skill wskazany w metodzie i zwraca zmienną typu proficiencyrank
-        public ProficiencyRank GetSkillRank(SkillName skill ,ClassStats classStats)
-		{
-			bool trained = classStats.TrainedSkills.Contains(skill) || ExtraTrainedSkills.Contains(skill) || Background?.TrainedSkill == skill;
-    		ProficiencyRank rank = trained ? ProficiencyRank.Trained : ProficiencyRank.Untrained;
-    		ProficiencyRank increased = SkillIncreases.GetValueOrDefault(skill);
-    		return increased > rank ? increased : rank;
-		}
+        // Ranga z klasy, podklasy i featów razem
+        public ProficiencyRank StatRank(ClassStats classStats, ProficiencyStat stat)
+        {
+            foreach (KeyValuePair<string, ProficiencyStat> path in CharacterBuild.StatPaths)
+            {
+                if (path.Value == stat)
+                    return Build(classStats).Rank(path.Key);
+            }
+            return classStats.RankAt(stat, Level);
+        }
+
+        // Wyszkolenie z klasy, tła, podklasy, featów i własnego wyboru oraz zwiększenia z awansów
+        public ProficiencyRank GetSkillRank(SkillName skill, ClassStats classStats)
+        {
+            return Build(classStats).Rank(skill);
+        }
 
         // Cecha attack (np. manewry) wyłącza karę pancerza do testu umiejętności.
         public int ComputeSkillBonus(SkillName skill, ClassStats classStats, bool attackTrait = false)
@@ -313,7 +374,7 @@ namespace Tracefinder.Character
 
         public ProficiencyRank GetWeaponRank(Equipment.Weapon weapon, ClassStats classStats)
         {
-            return classStats.WeaponRankAt(weapon.Category, Level);
+            return Build(classStats).WeaponRank(weapon);
         }
 
         // Rzut bronią jest atakiem dystansowym, więc idzie ze ZRĘ nawet przy broni wręcz
@@ -342,7 +403,15 @@ namespace Tracefinder.Character
         // Wręcz i rzut dodają SIŁ. Propulsive daje połowę dodatniej SIŁ, a ujemną w całości.
         public int ComputeDamageBonus(Equipment.Weapon weapon, bool thrown = false)
         {
+            return AbilityDamage(weapon, thrown) + WeaponSpecialization(weapon);
+        }
+
+        private int AbilityDamage(Equipment.Weapon weapon, bool thrown)
+        {
             int strength = AbilityModifier(AbilityScore.Strength);
+            // Thief: ZRĘ zamiast SIŁ przy ataku wręcz bronią finesse
+            if (weapon.Kind == WeaponKind.Melee && !thrown && weapon.HasTrait<FinesseTrait>() && ClassID == ClassList.Rogue.Name && HasOption("Thief"))
+                return Math.Max(strength, AbilityModifier(AbilityScore.Dexterity));
 
             if (weapon.Kind == WeaponKind.Melee || thrown)
                 return strength;
@@ -351,6 +420,16 @@ namespace Tracefinder.Character
                 return strength > 0 ? strength / 2 : strength;
 
             return 0;
+        }
+
+        // Weapon Specialization: 2, 3 albo 4 obrażenia przy randze Expert, Master i Legendary, a wersja Greater podwaja
+        private int WeaponSpecialization(Equipment.Weapon weapon)
+        {
+            if (OwnClass == null || !HasOption("Weapon Specialization"))
+                return 0;
+            int rank = (int)GetWeaponRank(weapon, OwnClass);
+            int bonus = rank >= 2 ? rank : 0;
+            return HasOption("Greater Weapon Specialization") ? bonus * 2 : bonus;
         }
 
         // Dodaje doświadczenie i awansuje za każde pełne 1000 XP. Zwraca liczbę zdobytych poziomów.

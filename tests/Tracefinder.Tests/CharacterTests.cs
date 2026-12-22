@@ -266,7 +266,7 @@ namespace Tracefinder.Tests
         public void SpeedNeverDropsBelowFiveFeet()
         {
             CharacterCore armored = WithArmor("Full Plate", strength: 10);
-            armored.Ancestry = new Ancestry("Test", 0, CreatureSize.Medium, 10, [], 0, null, Vision.Normal);
+            armored.Ancestry = new Ancestry { Id = "ancestry:test", Name = "Test", SizeCode = "med", SpeedFeet = 10, VisionCode = "normal" };
 
             Assert.Equal(5, armored.SpeedFeet);
         }

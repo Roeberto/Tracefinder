@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace Tracefinder.Character
 {
@@ -10,39 +12,125 @@ namespace Tracefinder.Character
         General
     }
 
-    // Efekty działają w walce i na arkuszu. Wszystkie odczytane z danych systemu PF2e dla Foundry VTT (gałąź v14-dev).
-    // RequiredSkill i RequiredRank to wymaganie wstępne, np. ekspert w Medycynie.
-    public record Feat(string Name, int Level, FeatCategory Category, string Source, string Summary, SkillName? RequiredSkill = null, ProficiencyRank RequiredRank = ProficiencyRank.Untrained);
+    // Czy wybór feata coś zmienia w tej grze
+    public enum FeatStatus
+    {
+        NotInGame, // tylko opis
+        PassiveEffects, // działają efekty stałe: rangi, HP, szybkość, nadane opcje
+        Works // działa w całości, także w walce
+    }
+
+    // Dane z systemu PF2e dla Foundry VTT (gałąź v14-dev)
+    public class Feat : CharacterOption
+    {
+        [JsonPropertyName("c")] public string CategoryName { get; init; }
+        [JsonPropertyName("pre")] public List<Requirement> Requirements { get; init; } = new();
+        [JsonPropertyName("act")] public string Actions { get; init; } // 1, 2, 3, reaction, free albo null
+        [JsonPropertyName("max")] public int MaxTaken { get; init; } = 1;
+        [JsonPropertyName("r")] public string Rarity { get; init; }
+        [JsonPropertyName("live")] public int Live { get; init; }
+
+        public FeatCategory Category => CategoryName switch
+        {
+            "ancestry" => FeatCategory.Ancestry,
+            "class" => FeatCategory.Class,
+            "skill" => FeatCategory.Skill,
+            _ => FeatCategory.General
+        };
+
+        public FeatStatus Status => FeatList.Summaries.ContainsKey(Name) ? FeatStatus.Works : Live > 0 ? FeatStatus.PassiveEffects : FeatStatus.NotInGame;
+
+        // Polski opis działania w grze, a dla pozostałych featów oryginalny tekst
+        public string Summary => FeatList.Summaries.GetValueOrDefault(Name) ?? Text;
+
+        public bool IsArchetype => Traits.Contains("archetype");
+
+        public bool IsForClass(ClassStats classStats)
+        {
+            return Category == FeatCategory.Class && !IsArchetype && Traits.Contains(classStats.Data.Slug);
+        }
+
+        public bool IsForAncestry(CharacterBuild build)
+        {
+            return Category == FeatCategory.Ancestry && Traits.Exists(build.AncestryTraits.Contains);
+        }
+
+        // Feat archetypu wymaga jego dedykacji, bezpośrednio albo przez inny feat
+        public bool BelongsTo(Feat dedication)
+        {
+            return BelongsTo(dedication.Id, 0);
+        }
+
+        private bool BelongsTo(string dedicationId, int depth)
+        {
+            if (depth > 6 || Traits.Contains("dedication"))
+                return false;
+            foreach (Requirement requirement in Requirements)
+            {
+                foreach (RequirementOption option in requirement.Any ?? new List<RequirementOption>())
+                {
+                    if (option.Has == dedicationId || (OptionData.Find(option.Has) is Feat feat && feat.IsArchetype && feat.BelongsTo(dedicationId, depth + 1)))
+                        return true;
+                }
+            }
+            return false;
+        }
+    }
 
     public static class FeatList
     {
-        public static readonly Feat ViciousSwing = new("Vicious Swing", 1, FeatCategory.Class, "Fighter", "Atak wręcz za dwie akcje z dodatkową kością obrażeń. Liczy się jak dwa ataki do MAP.");
-        public static readonly Feat ReactiveShield = new("Reactive Shield", 1, FeatCategory.Class, "Fighter", "Reakcja: podnosisz tarczę, gdy dzięki temu atak wręcz by chybił.");
-        public static readonly Feat NimbleDodge = new("Nimble Dodge", 1, FeatCategory.Class, "Rogue", "Reakcja: +2 do AC, gdy dzięki temu atak by chybił.");
-        public static readonly Feat ReachSpell = new("Reach Spell", 1, FeatCategory.Class, "Wizard", "Dodatkowa akcja zwiększa zasięg zaklęcia o 30 stóp. Zużywa się sama, gdy cel jest dalej niż zwykły zasięg.");
-        public static readonly Feat HealingHands = new("Healing Hands", 1, FeatCategory.Class, "Cleric", "Heal używa k10 zamiast k8.");
-        public static readonly Feat Toughness = new("Toughness", 1, FeatCategory.General, "General", "Dodatkowe HP równe poziomowi postaci.");
-        public static readonly Feat Fleet = new("Fleet", 1, FeatCategory.General, "General", "Szybkość większa o 5 stóp.");
-        public static readonly Feat IncredibleInitiative = new("Incredible Initiative", 1, FeatCategory.General, "General", "Premia +2 do inicjatywy.");
-        public static readonly Feat BattleMedicine = new("Battle Medicine", 1, FeatCategory.Skill, "Skill", "Raz na walkę dla każdego pacjenta: opatrujesz siebie albo sąsiada jedną akcją. Wymaga wyszkolenia w Medycynie.");
-        public static readonly Feat NaturalAmbition = new("Natural Ambition", 1, FeatCategory.Ancestry, "Human", "Dodatkowy feat klasowy.");
-        public static readonly Feat GeneralTraining = new("General Training", 1, FeatCategory.Ancestry, "Human", "Dodatkowy feat ogólny.");
+        // Featy, których działanie w grze jest zaprogramowane
+        public static readonly IReadOnlyDictionary<string, string> Summaries = new Dictionary<string, string>
+        {
+            ["Shield Block"] = "Reakcja: podniesiona tarcza pochłania część obrażeń z ataku fizycznego i sama się przy tym niszczy.",
+            ["Vicious Swing"] = "Atak wręcz za dwie akcje z dodatkową kością obrażeń. Liczy się jak dwa ataki do MAP.",
+            ["Reactive Shield"] = "Reakcja: podnosisz tarczę, gdy dzięki temu atak wręcz by chybił.",
+            ["Nimble Dodge"] = "Reakcja: +2 do AC, gdy dzięki temu atak by chybił.",
+            ["Reach Spell"] = "Dodatkowa akcja zwiększa zasięg zaklęcia o 30 stóp. Zużywa się sama, gdy cel jest dalej niż zwykły zasięg.",
+            ["Healing Hands"] = "Heal używa k10 zamiast k8.",
+            ["Toughness"] = "Dodatkowe HP równe poziomowi postaci.",
+            ["Fleet"] = "Szybkość większa o 5 stóp.",
+            ["Incredible Initiative"] = "Premia +2 do inicjatywy.",
+            ["Battle Medicine"] = "Raz na walkę dla każdego pacjenta: opatrujesz siebie albo sąsiada jedną akcją. Wymaga wyszkolenia w Medycynie.",
+            ["Natural Ambition"] = "Dodatkowy feat klasowy.",
+            ["General Training"] = "Dodatkowy feat ogólny.",
+            ["Lunge"] = "Strike bronią wręcz sięga o 5 stóp dalej.",
+            ["Quick Shield Block"] = "Dodatkowa reakcja co turę, tylko na Shield Block.",
+            ["Mobility"] = "Stride na najwyżej połowę szybkości nie wyzwala reakcji.",
+            ["Gang Up"] = "Flankujesz z sojusznikiem, który sięga celu, niezależnie od ustawienia.",
+            ["Opportune Backstab"] = "Reakcja: Strike w przeciwnika, którego sojusznik właśnie trafił wręcz.",
+            ["Communal Healing"] = "Heal leczy też drugą, najbardziej ranną osobę w zasięgu o rangę zaklęcia.",
+            ["Diehard"] = "Giniesz dopiero przy Dying 5.",
+            ["Continual Recovery"] = "Rany można opatrywać znacznie częściej. Wymaga eksperta w Medycynie."
+        };
 
-        public static readonly Feat Lunge = new("Lunge", 2, FeatCategory.Class, "Fighter", "Strike bronią wręcz sięga o 5 stóp dalej.");
-        public static readonly Feat QuickShieldBlock = new("Quick Shield Block", 8, FeatCategory.Class, "Fighter", "Dodatkowa reakcja co turę, tylko na Shield Block.");
-        public static readonly Feat Mobility = new("Mobility", 2, FeatCategory.Class, "Rogue", "Stride na najwyżej połowę szybkości nie wyzwala reakcji.");
-        public static readonly Feat GangUp = new("Gang Up", 6, FeatCategory.Class, "Rogue", "Flankujesz z sojusznikiem, który sięga celu, niezależnie od ustawienia.");
-        public static readonly Feat OpportuneBackstab = new("Opportune Backstab", 8, FeatCategory.Class, "Rogue", "Reakcja: Strike w przeciwnika, którego sojusznik właśnie trafił wręcz.");
-        public static readonly Feat CommunalHealing = new("Communal Healing", 2, FeatCategory.Class, "Cleric", "Heal leczy też drugą, najbardziej ranną osobę w zasięgu o rangę zaklęcia.");
-        public static readonly Feat Diehard = new("Diehard", 1, FeatCategory.General, "General", "Giniesz dopiero przy Dying 5.");
-        public static readonly Feat ContinualRecovery = new("Continual Recovery", 2, FeatCategory.Skill, "Skill", "Rany można opatrywać znacznie częściej. Wymaga eksperta w Medycynie.", SkillName.Medicine, ProficiencyRank.Expert);
+        public static readonly IReadOnlyList<Feat> All = OptionData.Feats;
 
-        public static readonly IReadOnlyList<Feat> All =
-        [
-            ViciousSwing, ReactiveShield, NimbleDodge, ReachSpell, HealingHands,
-            Toughness, Fleet, IncredibleInitiative, BattleMedicine, NaturalAmbition, GeneralTraining,
-            Lunge, QuickShieldBlock, Mobility, GangUp, OpportuneBackstab, CommunalHealing, Diehard, ContinualRecovery
-        ];
+        public static readonly Feat ViciousSwing = ByName("Vicious Swing");
+        public static readonly Feat ReactiveShield = ByName("Reactive Shield");
+        public static readonly Feat NimbleDodge = ByName("Nimble Dodge");
+        public static readonly Feat ReachSpell = ByName("Reach Spell");
+        public static readonly Feat HealingHands = ByName("Healing Hands");
+        public static readonly Feat Toughness = ByName("Toughness");
+        public static readonly Feat Fleet = ByName("Fleet");
+        public static readonly Feat IncredibleInitiative = ByName("Incredible Initiative");
+        public static readonly Feat BattleMedicine = ByName("Battle Medicine");
+        public static readonly Feat NaturalAmbition = ByName("Natural Ambition");
+        public static readonly Feat GeneralTraining = ByName("General Training");
+        public static readonly Feat Lunge = ByName("Lunge");
+        public static readonly Feat QuickShieldBlock = ByName("Quick Shield Block");
+        public static readonly Feat Mobility = ByName("Mobility");
+        public static readonly Feat GangUp = ByName("Gang Up");
+        public static readonly Feat OpportuneBackstab = ByName("Opportune Backstab");
+        public static readonly Feat CommunalHealing = ByName("Communal Healing");
+        public static readonly Feat Diehard = ByName("Diehard");
+        public static readonly Feat ContinualRecovery = ByName("Continual Recovery");
+
+        // Null dla nieznanej nazwy
+        public static Feat ByName(string name)
+        {
+            return All.FirstOrDefault(f => f.Name == name);
+        }
     }
 
     // Harmonogramy z Player Core, sprawdzone w Archives of Nethys
@@ -51,54 +139,39 @@ namespace Tracefinder.Character
         public const int ExperiencePerLevel = 1000;
         public const int MaxLevel = 20;
 
-        public static bool GrantsAncestryFeat(int level)
-        {
-            return level == 1 || level == 5 || level == 9 || level == 13 || level == 17;
-        }
-
-        public static bool GrantsGeneralFeat(int level)
-        {
-            return level == 3 || level == 7 || level == 11 || level == 15 || level == 19;
-        }
+        private static readonly int[] AttributeLevels = [5, 10, 15, 20];
 
         public static bool GrantsClassFeat(int level, ClassStats classStats)
         {
-            return level % 2 == 0 || (level == 1 && classStats.ClassFeatAtFirstLevel);
-        }
-
-        public static bool GrantsSkillFeat(int level, ClassStats classStats)
-        {
-            return classStats.SkillFeatEveryLevel || level % 2 == 0;
+            return classStats.Data.ClassFeats.Contains(level);
         }
 
         public static bool GrantsSkillIncrease(int level, ClassStats classStats)
         {
-            if (level < 2)
-                return false;
-            return classStats.SkillIncreaseEveryLevel || level % 2 == 1;
+            return classStats.Data.SkillIncreases.Contains(level);
         }
 
         public static bool GrantsAttributeBoosts(int level)
         {
-            return level == 5 || level == 10 || level == 15 || level == 20;
+            return System.Array.IndexOf(AttributeLevels, level) >= 0;
+        }
+
+        // Poziomy, na których postać dostała miejsca na featy tej kategorii
+        public static List<int> FeatLevels(FeatCategory category, int level, ClassStats classStats)
+        {
+            List<int> levels = category switch
+            {
+                FeatCategory.Ancestry => classStats.Data.AncestryFeats,
+                FeatCategory.Class => classStats.Data.ClassFeats,
+                FeatCategory.Skill => classStats.Data.SkillFeats,
+                _ => classStats.Data.GeneralFeats
+            };
+            return levels.Where(l => l <= level).ToList();
         }
 
         public static int FeatSlots(FeatCategory category, int level, ClassStats classStats)
         {
-            int slots = 0;
-            for (int l = 1; l <= level; l++)
-            {
-                bool grants = category switch
-                {
-                    FeatCategory.Ancestry => GrantsAncestryFeat(l),
-                    FeatCategory.Class => GrantsClassFeat(l, classStats),
-                    FeatCategory.Skill => GrantsSkillFeat(l, classStats),
-                    _ => GrantsGeneralFeat(l)
-                };
-                if (grants)
-                    slots++;
-            }
-            return slots;
+            return FeatLevels(category, level, classStats).Count;
         }
     }
 }

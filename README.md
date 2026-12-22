@@ -2,7 +2,7 @@ Tracefinder
 
 Gra 2D top-down tworzona w Godot Engine 4.7 (.NET / C#).
 
-Turowe RPG na zasadach Pathfinder 2e. Tworzysz bohatera jednej z czterech klas, wędrujesz po świecie generowanym z ziarna, walczysz na siatce, kupujesz sprzęt w osadach, niszczysz trzy leża i pokonujesz Władcę Popiołów w Popielnej Twierdzy.
+Turowe RPG na zasadach Pathfinder 2e. Tworzysz bohatera jednej z szesnastu klas, wędrujesz po świecie generowanym z ziarna, walczysz na siatce, kupujesz sprzęt w osadach, niszczysz trzy leża i pokonujesz Władcę Popiołów w Popielnej Twierdzy.
 
 Chodzenie: strzałki lub WASD. Gra zapisuje się sama, a Kontynuuj w menu wczytuje ostatni stan.
 

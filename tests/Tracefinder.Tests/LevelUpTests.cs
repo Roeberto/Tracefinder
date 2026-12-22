@@ -32,7 +32,7 @@ namespace Tracefinder.Tests
         public void CannotTakeFeatWithoutSlotOrFromOtherClass()
         {
             CharacterCore c = Fighter();
-            Feat rogueFeat = FeatList.All.First(f => f.Source == "Rogue");
+            Feat rogueFeat = FeatList.All.First(f => f.IsForClass(ClassList.Rogue) && !f.IsForClass(ClassList.Fighter));
             Assert.False(LevelUp.TakeFeat(c, ClassList.Fighter, rogueFeat));
 
             Feat general = FeatList.All.First(f => f.Category == FeatCategory.General);
@@ -45,9 +45,9 @@ namespace Tracefinder.Tests
         public void AncestryFeatsFollowCharacterAncestry()
         {
             CharacterCore c = Fighter();
-            Assert.All(LevelUp.AvailableFeats(c, ClassList.Fighter, FeatCategory.Ancestry), f => Assert.Equal("Human", f.Source));
+            Assert.All(LevelUp.AvailableFeats(c, ClassList.Fighter, FeatCategory.Ancestry), f => Assert.Contains("human", f.Traits));
             c.Ancestry = AncestryList.Dwarf;
-            Assert.Empty(LevelUp.AvailableFeats(c, ClassList.Fighter, FeatCategory.Ancestry));
+            Assert.All(LevelUp.AvailableFeats(c, ClassList.Fighter, FeatCategory.Ancestry), f => Assert.Contains("dwarf", f.Traits));
             c.Ancestry = null;
             Assert.Empty(LevelUp.AvailableFeats(c, ClassList.Fighter, FeatCategory.Ancestry));
         }
@@ -131,9 +131,13 @@ namespace Tracefinder.Tests
         public void PendingChoicesCountsOnlyWhatCanBeChosen()
         {
             CharacterCore c = Fighter();
-            Assert.Equal(2, LevelUp.PendingChoices(c, ClassList.Fighter));
-            c.Ancestry = AncestryList.Dwarf;
-            Assert.Equal(1, LevelUp.PendingChoices(c, ClassList.Fighter));
+            // Feat klasowy, feat rodowodu, dziedzictwo i trzy umiejętności
+            Assert.Equal(6, LevelUp.PendingChoices(c, ClassList.Fighter));
+            c.Heritage = OptionData.Heritages.First(h => h.Name == "Skilled Human");
+            LevelUp.ChooseDefaults(c, ClassList.Fighter);
+            Assert.Equal(5, LevelUp.PendingChoices(c, ClassList.Fighter));
+            c.Ancestry = null;
+            Assert.Equal(4, LevelUp.PendingChoices(c, ClassList.Fighter));
         }
 
         [Fact]

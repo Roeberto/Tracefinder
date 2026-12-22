@@ -15,6 +15,7 @@
     <Compile Include="../../scripts/Gameplay/**/*.cs" LinkBase="Linked/Gameplay" />
     <Compile Include="../../scripts/Items/**/*.cs" LinkBase="Linked/Items" />
     <Compile Include="../../scripts/Combat/**/*.cs" LinkBase="Linked/Combat" />
+    <EmbeddedResource Include="../../data/options/*.json" LogicalName="options.%(Filename).json" />
     <Compile Include="../../scripts/World/**/*.cs" LinkBase="Linked/World" />
   </ItemGroup>
 </Project>

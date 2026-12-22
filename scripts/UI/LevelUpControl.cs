@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.World;
@@ -9,6 +8,7 @@ namespace Tracefinder.UI
     {
         private CharacterCore _character;
         private ClassStats _class;
+        private BuildPanel _build;
 
         public override void _Ready()
         {
@@ -17,6 +17,7 @@ namespace Tracefinder.UI
             if (_character.Health.MaxHp == 0)
                 _character.InitializeHealth(_class);
 
+            _build = new BuildPanel(OptionPicker.AddTo(this), Persist, false);
             GetNode<Button>("%SheetButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/CharacterSheet.tscn");
             GetNode<Button>("%AwardButton").Pressed += OnAward;
             // W kampanii XP przychodzi tylko z walk
@@ -55,64 +56,14 @@ namespace Tracefinder.UI
             int pending = LevelUp.PendingChoices(_character, _class);
             GetNode<Label>("%PendingLabel").Text = pending > 0 ? $"Do wyboru: {pending}" : "Wszystko wybrane";
 
-            FillFeats();
+            _build.Fill(GetNode<VBoxContainer>("%FeatsList"), _character, _class);
             FillSkills();
             FillAttributes();
         }
 
-        private void FillFeats()
-        {
-            VBoxContainer list = GetNode<VBoxContainer>("%FeatsList");
-            Clear(list);
-            AddFeatCategory(list, FeatCategory.Ancestry, "Rodowód");
-            AddFeatCategory(list, FeatCategory.Class, "Klasa");
-            AddFeatCategory(list, FeatCategory.Skill, "Umiejętności");
-            AddFeatCategory(list, FeatCategory.General, "Ogólne");
-
-            if (_character.Feats.Count > 0)
-            {
-                list.AddChild(new HSeparator());
-                list.AddChild(new Label { Text = "Wybrane featy" });
-                foreach (Feat feat in _character.Feats)
-                    list.AddChild(new Label { Text = $"{feat.Name}: {feat.Summary}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
-            }
-        }
-
-        private void AddFeatCategory(VBoxContainer list, FeatCategory category, string title)
-        {
-            int slots = LevelUp.AvailableFeatSlots(_character, _class, category);
-            List<Feat> feats = LevelUp.AvailableFeats(_character, _class, category);
-            list.AddChild(new Label { Text = $"{title}: wolne miejsca {slots}" });
-
-            if (slots == 0)
-                return;
-            if (feats.Count == 0)
-            {
-                list.AddChild(new Label { Text = "Na liście nie ma jeszcze featów do wyboru." });
-                return;
-            }
-
-            foreach (Feat feat in feats)
-            {
-                Button button = new()
-                {
-                    Text = $"{feat.Name}: {feat.Summary}",
-                    AutowrapMode = TextServer.AutowrapMode.WordSmart,
-                    Alignment = HorizontalAlignment.Left
-                };
-                Feat captured = feat;
-                button.Pressed += () =>
-                {
-                    LevelUp.TakeFeat(_character, _class, captured);
-                    Persist();
-                };
-                list.AddChild(button);
-            }
-        }
-
         private void FillSkills()
         {
-            GetNode<Label>("%SkillsTitle").Text = $"UMIEJĘTNOŚCI (do wydania {LevelUp.AvailableSkillIncreases(_character, _class)})";
+            GetNode<Label>("%SkillsTitle").Text = $"UMIEJĘTNOŚCI (zwiększenia: {LevelUp.AvailableSkillIncreases(_character, _class)}, nowe: {LevelUp.AvailableTrainings(_character, _class)})";
             VBoxContainer list = GetNode<VBoxContainer>("%SkillsList");
             Clear(list);
             foreach (SkillName skill in SkillCatalog.All)
@@ -125,13 +76,15 @@ namespace Tracefinder.UI
                 {
                     Text = "+",
                     CustomMinimumSize = new Vector2(40, 0),
-                    Disabled = !LevelUp.CanIncreaseSkill(_character, _class, skill),
+                    Disabled = !LevelUp.CanIncreaseSkill(_character, _class, skill) && (rank != ProficiencyRank.Untrained || LevelUp.AvailableTrainings(_character, _class) == 0),
                     Name = $"Skill{skill}"
                 };
                 SkillName captured = skill;
                 button.Pressed += () =>
                 {
-                    LevelUp.IncreaseSkill(_character, _class, captured);
+                    // Najpierw należne wyszkolenie, bo nie kosztuje zwiększenia
+                    if (!LevelUp.TrainSkill(_character, _class, captured))
+                        LevelUp.IncreaseSkill(_character, _class, captured);
                     Persist();
                 };
                 row.AddChild(button);

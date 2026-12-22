@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.Items;
@@ -14,8 +15,11 @@ namespace Tracefinder.UI
         private ClassStats _class;
         private readonly Dictionary<SkillName, SkillRow> _skillRows = new();
 
+        private OptionPicker _picker;
+
         public override void _Ready()
         {
+            _picker = OptionPicker.AddTo(this);
             _character = GameSession.CurrentCharacter();
             _class = GameSession.CharacterClass;
             if (_character.Health.MaxHp == 0)
@@ -66,7 +70,7 @@ namespace Tracefinder.UI
             GetNode<Label>("%PortraitLetter").Text = _character.Name.Length > 0 ? _character.Name.Substring(0, 1).ToUpperInvariant() : "?";
             GetNode<Label>("%SubtitleLabel").Text = _character.Background != null ? $"{ancestry} {_class.Name}, {_character.Background.Name}" : $"{ancestry} {_class.Name}";
             GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}\n{_character.Experience} z {Progression.ExperiencePerLevel} XP";
-            GetNode<TextureRect>("%PortraitImage").Texture = MapArt.Token(_class.Name.ToLowerInvariant());
+            GetNode<TextureRect>("%PortraitImage").Texture = MapArt.Token(_class.Token);
 
             int pending = LevelUp.PendingChoices(_character, _class);
             GetNode<Button>("%LevelUpButton").Text = pending > 0 ? $"Rozwój ({pending})" : "Rozwój";
@@ -84,10 +88,10 @@ namespace Tracefinder.UI
             bar.Value = health.CurrentHp;
 
             int level = _character.Level;
-            GetNode<SaveRow>("%FortitudeRow").SetValues(_class.RankAt(ProficiencyStat.Fortitude, level), "Fortitude", _character.ComputeFortitude(_class));
-            GetNode<SaveRow>("%ReflexRow").SetValues(_class.RankAt(ProficiencyStat.Reflex, level), "Reflex", _character.ComputeReflex(_class));
-            GetNode<SaveRow>("%WillRow").SetValues(_class.RankAt(ProficiencyStat.Will, level), "Will", _character.ComputeWill(_class));
-            GetNode<SaveRow>("%PerceptionRow").SetValues(_class.RankAt(ProficiencyStat.Perception, level), "Percepcja", _character.ComputePerception(_class));
+            GetNode<SaveRow>("%FortitudeRow").SetValues(_character.StatRank(_class, ProficiencyStat.Fortitude), "Fortitude", _character.ComputeFortitude(_class));
+            GetNode<SaveRow>("%ReflexRow").SetValues(_character.StatRank(_class, ProficiencyStat.Reflex), "Reflex", _character.ComputeReflex(_class));
+            GetNode<SaveRow>("%WillRow").SetValues(_character.StatRank(_class, ProficiencyStat.Will), "Will", _character.ComputeWill(_class));
+            GetNode<SaveRow>("%PerceptionRow").SetValues(_character.StatRank(_class, ProficiencyStat.Perception), "Percepcja", _character.ComputePerception(_class));
             GetNode<Label>("%VisionLabel").Text = VisionText();
 
             FillProficiencies(level);
@@ -141,17 +145,17 @@ namespace Tracefinder.UI
         {
             VBoxContainer list = GetNode<VBoxContainer>("%ProficienciesList");
             Clear(list);
-            AddRow(list, "Proste bronie", _class.RankAt(ProficiencyStat.SimpleWeapons, level));
-            AddRow(list, "Wojskowe bronie", _class.RankAt(ProficiencyStat.MartialWeapons, level));
-            AddRow(list, "Zaawansowane bronie", _class.RankAt(ProficiencyStat.AdvancedWeapons, level));
-            AddRow(list, "Ataki bez broni", _class.RankAt(ProficiencyStat.UnarmedAttacks, level));
-            AddRow(list, "Bez pancerza", _class.RankAt(ProficiencyStat.Unarmored, level));
-            AddRow(list, "Lekkie pancerze", _class.RankAt(ProficiencyStat.LightArmor, level));
-            AddRow(list, "Średnie pancerze", _class.RankAt(ProficiencyStat.MediumArmor, level));
-            AddRow(list, "Ciężkie pancerze", _class.RankAt(ProficiencyStat.HeavyArmor, level));
+            AddRow(list, "Proste bronie", _character.StatRank(_class, ProficiencyStat.SimpleWeapons));
+            AddRow(list, "Wojskowe bronie", _character.StatRank(_class, ProficiencyStat.MartialWeapons));
+            AddRow(list, "Zaawansowane bronie", _character.StatRank(_class, ProficiencyStat.AdvancedWeapons));
+            AddRow(list, "Ataki bez broni", _character.StatRank(_class, ProficiencyStat.UnarmedAttacks));
+            AddRow(list, "Bez pancerza", _character.StatRank(_class, ProficiencyStat.Unarmored));
+            AddRow(list, "Lekkie pancerze", _character.StatRank(_class, ProficiencyStat.LightArmor));
+            AddRow(list, "Średnie pancerze", _character.StatRank(_class, ProficiencyStat.MediumArmor));
+            AddRow(list, "Ciężkie pancerze", _character.StatRank(_class, ProficiencyStat.HeavyArmor));
             if (_class.SpellcastingProficiency != ProficiencyRank.Untrained)
-                AddRow(list, "Zaklęcia", _class.RankAt(ProficiencyStat.Spellcasting, level));
-            AddRow(list, "Class DC", _class.RankAt(ProficiencyStat.ClassDc, level));
+                AddRow(list, "Zaklęcia", _character.StatRank(_class, ProficiencyStat.Spellcasting));
+            AddRow(list, "Class DC", _character.StatRank(_class, ProficiencyStat.ClassDc));
         }
 
         private static void AddRow(VBoxContainer list, string title, ProficiencyRank rank)
@@ -257,14 +261,16 @@ namespace Tracefinder.UI
         {
             VBoxContainer list = GetNode<VBoxContainer>("%FeaturesList");
             Clear(list);
-            foreach (string feature in _class.Level1Features)
-                list.AddChild(new Label { Text = feature });
-
-            int level = _character.Level;
+            CharacterBuild build = _character.Build(_class);
+            BuildPanel panel = new(_picker, Refresh, false);
+            foreach (CharacterOption option in build.Options.Where(o => o is not Feat and not Ancestry and not Background and not ClassData))
+                panel.AddOption(list, option, "", build);
             list.AddChild(new HSeparator());
-            list.AddChild(new Label { Text = $"Miejsca na featy: rodowód {Progression.FeatSlots(FeatCategory.Ancestry, level, _class)}, klasa {Progression.FeatSlots(FeatCategory.Class, level, _class)}, umiejętności {Progression.FeatSlots(FeatCategory.Skill, level, _class)}, ogólne {Progression.FeatSlots(FeatCategory.General, level, _class)}" });
-            foreach (Feat feat in _character.Feats)
-                list.AddChild(new Label { Text = $"{feat.Name}: {feat.Summary}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            list.AddChild(new Label { Text = "Featy", ThemeTypeVariation = "SideTitle" });
+            foreach (Feat feat in build.Options.OfType<Feat>())
+                panel.AddOption(list, feat, _character.Feats.Contains(feat) ? "" : " (nadany)", build);
+            if (build.Lores.Count > 0)
+                list.AddChild(new Label { Text = "Wiedza: " + string.Join(", ", build.Lores), AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }
 
         private static void Clear(Node node)

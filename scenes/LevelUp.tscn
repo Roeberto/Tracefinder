@@ -151,7 +151,7 @@ theme_type_variation = &"RedBar"
 [node name="Title" type="Label" parent="Margin/Window/Body/Box/Columns/FeatsPanel/Stack/Bar"]
 layout_mode = 2
 theme_type_variation = &"BarLabel"
-text = "FEATY"
+text = "WYBORY I FEATY"
 
 [node name="Body" type="MarginContainer" parent="Margin/Window/Body/Box/Columns/FeatsPanel/Stack"]
 layout_mode = 2

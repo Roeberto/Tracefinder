@@ -160,9 +160,9 @@ namespace Tracefinder.Combat
         public override int ArmorClass => _core.ComputeMaxAc(_classStats);
         public override int Perception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
-        public override string Token => _classStats.Name.ToLowerInvariant();
-        public override bool HasReactiveStrike => _classStats.Name == ClassList.Fighter.Name;
-        public override bool HasShieldBlock => _classStats.Name == ClassList.Fighter.Name;
+        public override string Token => _classStats.Token;
+        public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
+        public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
         public override bool HasShield => _core.ShieldUsable;
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);

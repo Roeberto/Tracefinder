@@ -42,7 +42,12 @@ namespace Tracefinder.Character
         int? CurrentHp = null,
         int Dying = 0,
         int Wounded = 0,
-        int HeroPoints = 0);
+        int HeroPoints = 0,
+        string HeritageName = null,
+        Dictionary<string, string> Choices = null,
+        Dictionary<string, int> SkillFeatsInGeneralSlots = null,
+        AttributePlan AttributePlan = null,
+        List<string> ExtraLanguages = null);
 
     public record WeaponSave(string Name, int PotencyRune, int StrikingRune);
 
@@ -147,7 +152,12 @@ namespace Tracefinder.Character
                 c.Health.CurrentHp,
                 c.Health.Dying,
                 c.Health.Wounded,
-                c.Health.HeroPoints);
+                c.Health.HeroPoints,
+                c.Heritage?.Name,
+                new Dictionary<string, string>(c.Choices),
+                new Dictionary<string, int>(c.SkillFeatsInGeneralSlots),
+                c.AttributePlan?.Copy(),
+                c.ExtraLanguages.ToList());
         }
 
         public static CharacterCore FromSave(CharacterSave s)
@@ -171,6 +181,8 @@ namespace Tracefinder.Character
                 ShieldHp = s.ShieldHp,
                 Silver = s.Silver,
                 FontSlotsUsed = s.FontSlotsUsed,
+                Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == s.HeritageName),
+                AttributePlan = s.AttributePlan?.Copy(),
                 Background = BackgroundList.All.FirstOrDefault(b => b.Name == s.BackgroundName),
                 EquippedArmor = ShopCatalog.Armors.FirstOrDefault(a => a.Name == s.ArmorName)
             };
@@ -198,6 +210,14 @@ namespace Tracefinder.Character
                     core.Feats.Add(feat);
             }
 
+            foreach (KeyValuePair<string, string> choice in s.Choices ?? new Dictionary<string, string>())
+                core.Choices[choice.Key] = choice.Value;
+            foreach (KeyValuePair<string, int> moved in s.SkillFeatsInGeneralSlots ?? new Dictionary<string, int>())
+                core.SkillFeatsInGeneralSlots[moved.Key] = moved.Value;
+            core.ExtraLanguages.AddRange(s.ExtraLanguages ?? new List<string>());
+            if (s.Choices == null)
+                MoveBonusFeats(core);
+
             ClassStats classStats = ClassList.ByName(s.ClassName);
             if (classStats != null)
             {
@@ -206,6 +226,22 @@ namespace Tracefinder.Character
                     core.Health.Restore(s.CurrentHp.Value, s.Dying, s.Wounded, s.HeroPoints);
             }
             return core;
+        }
+
+        // Starsze zapisy trzymały feat z Natural Ambition i General Training na zwykłej liście
+        private static void MoveBonusFeats(CharacterCore core)
+        {
+            foreach ((Feat source, string flag, FeatCategory category) in new[]
+                { (FeatList.NaturalAmbition, "naturalAmbition", FeatCategory.Class), (FeatList.GeneralTraining, "feat", FeatCategory.General) })
+            {
+                if (!core.Feats.Contains(source))
+                    continue;
+                Feat bonus = core.Feats.FindLast(f => f.Category == category && f.Level == 1);
+                if (bonus == null)
+                    continue;
+                core.Feats.Remove(bonus);
+                core.Choices[$"{source.Id}/{flag}"] = bonus.Id;
+            }
         }
 
         private static void LoadWeapons(CharacterCore core, CharacterSave s)

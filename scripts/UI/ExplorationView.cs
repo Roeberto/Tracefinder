@@ -45,7 +45,7 @@ namespace Tracefinder.UI
             _player.GetNode<CanvasItem>("Sprite2D").Visible = false;
             _token = new Sprite2D
             {
-                Texture = MapArt.Token(_campaign.HeroClass.Name.ToLowerInvariant()),
+                Texture = MapArt.Token(_campaign.HeroClass.Token),
                 Scale = Vector2.One * TokenWorldSize / 256f
             };
             _player.AddChild(_token);

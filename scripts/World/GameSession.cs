@@ -1,3 +1,4 @@
+using System.Linq;
 using System;
 using System.Collections.Generic;
 using Tracefinder.Character;
@@ -57,6 +58,30 @@ namespace Tracefinder.World
             core.Inventory.Add(new CarriedWeapon(WeaponList.Dagger));
             core.Inventory.Add(new CarriedWeapon(WeaponList.Shortbow));
             core.EquippedWeapon = core.Inventory[0];
+            core.InitializeHealth(ClassList.Fighter);
+            return core;
+        }
+
+        // Szkic do kreatora: Wojownik z rozdanymi przyrostami cech
+        public static CharacterCore StarterCharacter()
+        {
+            CharacterCore core = new()
+            {
+                ClassID = ClassList.Fighter.Name,
+                SelectedKeyAbility = AbilityScore.Strength,
+                Ancestry = AncestryList.Human,
+                Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == "Versatile Human"),
+                Background = BackgroundList.All.FirstOrDefault(b => b.Name == "Warrior"),
+                AttributePlan = new AttributePlan
+                {
+                    Ancestry = [AbilityScore.Strength, AbilityScore.Dexterity],
+                    Background = [AbilityScore.Strength, AbilityScore.Constitution],
+                    Free = [AbilityScore.Strength, AbilityScore.Dexterity, AbilityScore.Constitution, AbilityScore.Wisdom]
+                }
+            };
+            core.AttributePlan.Apply(core);
+            core.EquippedWeapon = new CarriedWeapon(WeaponList.Longsword);
+            core.Inventory.Add(core.EquippedWeapon);
             core.InitializeHealth(ClassList.Fighter);
             return core;
         }

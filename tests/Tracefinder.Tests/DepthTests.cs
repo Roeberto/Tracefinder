@@ -86,14 +86,23 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
-        public void NaturalAmbitionAndGeneralTrainingAddSlots()
+        public void NaturalAmbitionAndGeneralTrainingGrantChosenFeat()
         {
-            CharacterCore c = Core(ClassList.Fighter);
-            c.Ancestry = AncestryList.Human;
-            c.Feats.Add(FeatList.ViciousSwing);
-            Assert.Equal(0, LevelUp.AvailableFeatSlots(c, ClassList.Fighter, FeatCategory.Class));
+            CharacterCore c = Tracefinder.World.GameSession.ExampleCharacter();
             Assert.True(LevelUp.TakeFeat(c, ClassList.Fighter, FeatList.NaturalAmbition));
+            BuildChoice choice = Assert.Single(LevelUp.OpenChoices(c, ClassList.Fighter), o => o.Owner == FeatList.NaturalAmbition);
+            Assert.False(LevelUp.Choose(c, ClassList.Fighter, choice, FeatList.NimbleDodge.Id));
+            Assert.True(LevelUp.Choose(c, ClassList.Fighter, choice, FeatList.ReactiveShield.Id));
+            Assert.True(c.HasFeat(FeatList.ReactiveShield));
             Assert.Equal(1, LevelUp.AvailableFeatSlots(c, ClassList.Fighter, FeatCategory.Class));
+
+            c.Level = 5;
+            Assert.True(LevelUp.TakeFeat(c, ClassList.Fighter, FeatList.GeneralTraining));
+            choice = Assert.Single(LevelUp.OpenChoices(c, ClassList.Fighter), o => o.Owner == FeatList.GeneralTraining);
+            int before = c.ComputeMaxHp(ClassList.Fighter);
+            Assert.True(LevelUp.Choose(c, ClassList.Fighter, choice, FeatList.Toughness.Id));
+            Assert.Equal(before + 5, c.ComputeMaxHp(ClassList.Fighter));
+            Assert.Equal(1, LevelUp.AvailableFeatSlots(c, ClassList.Fighter, FeatCategory.General));
         }
 
         [Fact]

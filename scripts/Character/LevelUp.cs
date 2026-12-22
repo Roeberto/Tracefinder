@@ -14,56 +14,168 @@ namespace Tracefinder.Character
 
         public static int AvailableFeatSlots(CharacterCore core, ClassStats classStats, FeatCategory category)
         {
-            int taken = core.Feats.Count(f => f.Category == category);
-            int bonus = 0;
-            if (category == FeatCategory.Class && core.HasFeat(FeatList.NaturalAmbition))
-                bonus = 1;
-            if (category == FeatCategory.General && core.HasFeat(FeatList.GeneralTraining))
-                bonus = 1;
-            return Math.Max(Progression.FeatSlots(category, core.Level, classStats) + bonus - taken, 0);
+            return Math.Max(Progression.FeatSlots(category, core.Level, classStats) - TakenLevels(core, category).Count, 0);
         }
 
-        public static List<Feat> AvailableFeats(CharacterCore core, ClassStats classStats, FeatCategory category)
+        // Poziomy featów zajmujących miejsca danej kategorii. Feat umiejętności może zająć miejsce ogólne.
+        private static List<int> TakenLevels(CharacterCore core, FeatCategory slot)
         {
-            string source = category switch
+            Dictionary<string, int> moved = new(core.SkillFeatsInGeneralSlots);
+            List<int> levels = new();
+            foreach (Feat feat in core.Feats)
             {
-                FeatCategory.Ancestry => core.Ancestry?.Name,
-                FeatCategory.Class => classStats.Name,
-                FeatCategory.Skill => "Skill",
-                _ => "General"
-            };
+                FeatCategory used = feat.Category;
+                if (used == FeatCategory.Skill && moved.GetValueOrDefault(feat.Name) > 0)
+                {
+                    moved[feat.Name]--;
+                    used = FeatCategory.General;
+                }
+                if (used == slot)
+                    levels.Add(feat.Level);
+            }
+            return levels;
+        }
 
+        // Featy, które można wziąć na wolne miejsce tej kategorii. Miejsce ogólne przyjmuje też featy umiejętności,
+        // a klasowe featy archetypów.
+        public static List<Feat> AvailableFeats(CharacterCore core, ClassStats classStats, FeatCategory slot)
+        {
+            CharacterBuild build = core.Build(classStats);
+            List<int> slots = Progression.FeatLevels(slot, core.Level, classStats);
+            List<int> taken = TakenLevels(core, slot);
             return FeatList.All
-                .Where(f => f.Category == category && f.Source == source && f.Level <= core.Level)
-                .Where(f => core.Feats.All(owned => owned.Name != f.Name))
-                .Where(f => f.RequiredSkill == null || core.GetSkillRank(f.RequiredSkill.Value, classStats) >= f.RequiredRank)
-                .Where(f => HasSlotForLevel(core, classStats, f))
+                .Where(f => FitsSlot(f, slot, build, classStats) && HasSlotForLevel(slots, taken, f.Level) && build.CanGain(f))
                 .ToList();
         }
 
-        // Feat poziomu N zajmuje slot zdobyty na poziomie N albo wyższym. Sloty z Natural Ambition
-        // i General Training są poziomu 1, więc nie wystarczą na wyższy feat.
-        private static bool HasSlotForLevel(CharacterCore core, ClassStats classStats, Feat feat)
+        private static bool FitsSlot(Feat feat, FeatCategory slot, CharacterBuild build, ClassStats classStats)
         {
-            for (int level = 2; level <= feat.Level; level++)
+            return slot switch
             {
-                int slots = Progression.FeatSlots(feat.Category, core.Level, classStats) - Progression.FeatSlots(feat.Category, level - 1, classStats);
-                int used = core.Feats.Count(f => f.Category == feat.Category && f.Level >= level);
-                if (used >= slots)
+                FeatCategory.Ancestry => feat.IsForAncestry(build),
+                FeatCategory.Class => feat.IsForClass(classStats) || (feat.Category == FeatCategory.Class && feat.IsArchetype),
+                FeatCategory.Skill => feat.Category == FeatCategory.Skill,
+                _ => feat.Category is FeatCategory.General or FeatCategory.Skill
+            };
+        }
+
+        // Feat poziomu N zajmuje miejsce zdobyte na poziomie N albo wyższym
+        private static bool HasSlotForLevel(List<int> slots, List<int> taken, int featLevel)
+        {
+            if (taken.Count >= slots.Count)
+                return false;
+            for (int level = 2; level <= featLevel; level++)
+            {
+                if (taken.Count(l => l >= level) >= slots.Count(l => l >= level))
                     return false;
             }
             return true;
         }
 
-        public static bool TakeFeat(CharacterCore core, ClassStats classStats, Feat feat)
+        public static bool TakeFeat(CharacterCore core, ClassStats classStats, Feat feat, FeatCategory? slot = null)
         {
-            if (AvailableFeatSlots(core, classStats, feat.Category) <= 0)
-                return false;
-            if (!AvailableFeats(core, classStats, feat.Category).Contains(feat))
+            FeatCategory category = slot ?? feat.Category;
+            if (!AvailableFeats(core, classStats, category).Contains(feat))
                 return false;
 
+            if (feat.Category == FeatCategory.Skill && category == FeatCategory.General)
+                core.SkillFeatsInGeneralSlots[feat.Name] = core.SkillFeatsInGeneralSlots.GetValueOrDefault(feat.Name) + 1;
             core.Feats.Add(feat);
             core.RefreshHealth(classStats);
+            return true;
+        }
+
+        // Cofnięcie wyboru w kreatorze. Featy, które przestały spełniać wymagania, usuwa DropInvalidFeats.
+        public static void RemoveFeat(CharacterCore core, ClassStats classStats, Feat feat)
+        {
+            int index = core.Feats.FindLastIndex(f => f == feat);
+            if (index < 0)
+                return;
+            core.Feats.RemoveAt(index);
+            if (core.SkillFeatsInGeneralSlots.GetValueOrDefault(feat.Name) > 0 && --core.SkillFeatsInGeneralSlots[feat.Name] == 0)
+                core.SkillFeatsInGeneralSlots.Remove(feat.Name);
+            foreach (string key in core.Choices.Keys.Where(k => k.StartsWith(feat.Id + "/")).ToList())
+                core.Choices.Remove(key);
+        }
+
+        // Po zmianie klasy, rodowodu albo cech: bierze featy od nowa po kolei i pomija te, które już nie pasują
+        public static void DropInvalidFeats(CharacterCore core, ClassStats classStats)
+        {
+            List<Feat> feats = core.Feats.ToList();
+            Dictionary<string, int> general = new(core.SkillFeatsInGeneralSlots);
+            core.Feats.Clear();
+            core.SkillFeatsInGeneralSlots.Clear();
+            foreach (Feat feat in feats)
+            {
+                bool inGeneral = general.GetValueOrDefault(feat.Name) > 0;
+                if (inGeneral)
+                    general[feat.Name]--;
+                TakeFeat(core, classStats, feat, inGeneral ? FeatCategory.General : null);
+            }
+            // Wybrany element mógł przestać być dostępny, np. dziedzictwo innego rodowodu
+            HashSet<string> keys = core.Build(classStats).Choices.Select(c => c.Key).ToHashSet();
+            foreach (string key in core.Choices.Keys.Where(k => !keys.Contains(k)).ToList())
+                core.Choices.Remove(key);
+        }
+
+        // ---------- wybory wewnątrz opcji: podklasy, bóstwo, umiejętności z featów ----------
+
+        public static List<BuildChoice> OpenChoices(CharacterCore core, ClassStats classStats)
+        {
+            return core.Build(classStats).Choices.Where(c => c.Selected == null).ToList();
+        }
+
+        public static bool Choose(CharacterCore core, ClassStats classStats, BuildChoice choice, string value)
+        {
+            if (!core.Build(classStats).OptionsFor(choice).Exists(o => o.Value == value))
+                return false;
+            core.Choices[choice.Key] = value;
+            core.RefreshHealth(classStats);
+            return true;
+        }
+
+        public static void ClearChoice(CharacterCore core, ClassStats classStats, BuildChoice choice)
+        {
+            core.Choices.Remove(choice.Key);
+            core.RefreshHealth(classStats);
+        }
+
+        // Uzupełnia otwarte wybory: domyślnym działaniem albo pierwszą dostępną opcją, najchętniej działającym featem
+        public static void ChooseDefaults(CharacterCore core, ClassStats classStats)
+        {
+            const int limit = 200;
+            HashSet<string> skipped = new();
+            for (int i = 0; i < limit; i++)
+            {
+                BuildChoice choice = OpenChoices(core, classStats).Find(c => !skipped.Contains(c.Key));
+                if (choice == null)
+                    return;
+                List<OptionValue> options = core.Build(classStats).OptionsFor(choice);
+                OptionValue pick = options.Find(o => o.Value == choice.Default)
+                    ?? options.OrderByDescending(o => OptionData.Find(o.Value) is Feat feat ? (int)feat.Status : 0).FirstOrDefault();
+                if (pick == null || !Choose(core, classStats, choice, pick.Value))
+                    skipped.Add(choice.Key);
+            }
+        }
+
+        // ---------- umiejętności wyszkolone ----------
+
+        // Klasa daje stałą liczbę plus modyfikator INT, a powtórzone wyszkolenie zamienia się na dowolne inne
+        public static int TrainedSkillLimit(CharacterCore core, ClassStats classStats)
+        {
+            return Math.Max(classStats.BonusSkillCount + core.AbilityModifier(AbilityScore.Intelligence), 0) + core.Build(classStats).OverlappingTrainings;
+        }
+
+        public static int AvailableTrainings(CharacterCore core, ClassStats classStats)
+        {
+            return Math.Max(TrainedSkillLimit(core, classStats) - core.ExtraTrainedSkills.Count, 0);
+        }
+
+        public static bool TrainSkill(CharacterCore core, ClassStats classStats, SkillName skill)
+        {
+            if (AvailableTrainings(core, classStats) == 0 || core.GetSkillRank(skill, classStats) != ProficiencyRank.Untrained)
+                return false;
+            core.ExtraTrainedSkills.Add(skill);
             return true;
         }
 
@@ -138,11 +250,18 @@ namespace Tracefinder.Character
 
         public static int PendingChoices(CharacterCore core, ClassStats classStats)
         {
-            int total = AvailableSkillIncreases(core, classStats) + AvailableAttributeBoosts(core);
+            CharacterBuild build = core.Build(classStats);
+            int total = AvailableSkillIncreases(core, classStats) + AvailableAttributeBoosts(core) + AvailableTrainings(core, classStats);
+            if (core.Heritage == null && core.Ancestry != null)
+                total++;
+            // Wybór z domyślnym działaniem można zmienić, ale nie trzeba
+            total += OpenChoices(core, classStats).Count(c => c.Default == null && build.OptionsFor(c).Count > 0);
             foreach (FeatCategory category in Enum.GetValues<FeatCategory>())
             {
+                int slots = AvailableFeatSlots(core, classStats, category);
                 // Pusty slot liczy się tylko wtedy, gdy jest z czego wybierać
-                total += Math.Min(AvailableFeatSlots(core, classStats, category), AvailableFeats(core, classStats, category).Count);
+                if (slots > 0)
+                    total += Math.Min(slots, AvailableFeats(core, classStats, category).Count);
             }
             return total;
         }

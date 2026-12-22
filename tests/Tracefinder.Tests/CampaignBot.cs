@@ -351,9 +351,18 @@ namespace Tracefinder.Tests
             ClassStats cls = World.Campaign.ClassOf(h);
             foreach (FeatCategory category in Enum.GetValues<FeatCategory>())
             {
-                while (LevelUp.AvailableFeatSlots(h, cls, category) > 0 && LevelUp.AvailableFeats(h, cls, category).Count > 0)
-                    LevelUp.TakeFeat(h, cls, LevelUp.AvailableFeats(h, cls, category).OrderByDescending(f => f.Level).First());
+                while (LevelUp.AvailableFeatSlots(h, cls, category) > 0)
+                {
+                    // Najpierw featy, które coś w grze robią
+                    Feat best = LevelUp.AvailableFeats(h, cls, category).OrderByDescending(f => f.Status).ThenByDescending(f => f.Level).FirstOrDefault();
+                    if (best == null || !LevelUp.TakeFeat(h, cls, best, category))
+                        break;
+                }
             }
+            h.Heritage ??= OptionData.Heritages.FirstOrDefault(o => o.AncestryName == h.Ancestry?.Name);
+            LevelUp.ChooseDefaults(h, cls);
+            foreach (SkillName skill in SkillCatalog.All)
+                LevelUp.TrainSkill(h, cls, skill);
             foreach (AbilityScore ability in new[] { h.SelectedKeyAbility, AbilityScore.Constitution, AbilityScore.Dexterity, AbilityScore.Strength, AbilityScore.Wisdom, AbilityScore.Intelligence, AbilityScore.Charisma })
                 LevelUp.Boost(h, cls, ability);
             while (LevelUp.AvailableSkillIncreases(h, cls) > 0 && LevelUp.IncreaseSkill(h, cls, SkillName.Medicine))
