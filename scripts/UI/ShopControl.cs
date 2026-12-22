@@ -246,8 +246,9 @@ namespace Tracefinder.UI
                 string text = $"{potion.Name} ({potion.HealingFormula.Replace('d', 'k')} HP), masz {_hero.Potions.GetValueOrDefault(potion.Name)}, {UiText.Money(potion.PriceSp)}";
                 AddRow(list, text, "Kup", _hero.Silver >= potion.PriceSp, () => Apply(() => Shop.BuyPotion(_hero, captured)), "Potion" + potion.Name.Replace(" ", ""));
             }
-            AddCatalog(list, "Mikstury, eliksiry i oleje...", "BuyElixir", () => Consumables(c => !c.IsBomb && !c.IsPoison), BuyConsumable);
+            AddCatalog(list, "Mikstury, eliksiry i oleje...", "BuyElixir", () => Consumables(c => !c.IsBomb && !c.IsPoison && !c.IsAmmo), BuyConsumable);
             AddCatalog(list, "Bomby i trucizny...", "BuyBomb", () => Consumables(c => c.IsBomb || c.IsPoison), BuyConsumable);
+            AddCatalog(list, "Magiczna amunicja...", "BuyAmmo", () => Consumables(c => c.IsAmmo), BuyConsumable);
             if (Spellcasting.IsCaster(_class))
             {
                 AddCatalog(list, "Zwoje...", "BuyScroll", () => SpellItems(false), key => Shop.BuyScroll(_hero, SpellItem.Parse(key)));

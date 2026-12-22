@@ -327,7 +327,7 @@ namespace Tracefinder.Combat
             // Twin: druga taka sama broń w tej samej turze bije mocniej
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
-            typed.AddRange(RuneDamage(attacker, strike, target));
+            typed.AddRange(RuneDamage(attacker, strike, target, result.Ammo));
             bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
                 bonus += MonsterStrikeDamage(monster, target, strike, result, typed, ref extras);
@@ -388,7 +388,7 @@ namespace Tracefinder.Combat
             extras += PrickAttacker(attacker, target);
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
-            extras += WeaponPoisonAfter(attacker, target, strike, result);
+            extras += WeaponPoisonAfter(attacker, target, strike, result) + AmmoAfterShot(attacker, target, strike, result);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
                 extras += MonsterStrikeEffects(monster, target, strike, result);
             if (result.Hit)

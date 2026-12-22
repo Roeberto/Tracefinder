@@ -18,6 +18,8 @@ namespace Tracefinder.Items
         // Trucizna nałożona na ostrze; znika po trafieniu albo krytycznym pudle
         public Consumable Poison { get; set; }
         public int PoisonDc { get; set; }
+        public Consumable Ammo { get; set; } // aktywowana magiczna amunicja, czeka na strzał
+        public Tracefinder.Character.SpellItem AmmoSpell { get; set; }
         public int? Ammunition { get; set; }
         public bool IsLoaded { get; private set; } = true;
         public WeaponDamageType CurrentDamageType { get; private set; }
@@ -88,6 +90,8 @@ namespace Tracefinder.Items
             BoostedRunes = 0;
             HasTigerGrip = false;
             BorrowedMaterial = ActiveGem = null;
+            Ammo = null;
+            AmmoSpell = null;
         }
 
         // Pełna nazwa z runami, np. +1 Striking Flaming Longsword

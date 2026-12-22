@@ -86,7 +86,7 @@ namespace Tracefinder.Tests
     // Każdy przedmiot z katalogu użyty naprawdę
     public class ItemCatalogTests
     {
-        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Select(c => c.Kind).Distinct().Select(k => new object[] { k });
+        public static IEnumerable<object[]> Kinds => ItemCatalog.Consumables.Where(c => !c.IsAmmo).Select(c => c.Kind).Distinct().Select(k => new object[] { k });
 
         [Theory]
         [MemberData(nameof(Kinds))]
@@ -131,7 +131,7 @@ namespace Tracefinder.Tests
             Assert.Equal(97, WeaponList.All.Count);
             Assert.Equal(WeaponList.All.Count, WeaponList.All.Select(w => w.Name).Distinct().Count());
             Assert.Equal(77, ItemCatalog.File.Runes.Count);
-            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.Effect != null, c.Name));
+            Assert.All(ItemCatalog.Consumables, c => Assert.True(c.IsBomb || c.IsPoison || c.IsAmmo || c.Effect != null, c.Name));
             foreach (string kind in new[] { "potency", "striking", "armor-potency", "resilient" })
                 Assert.All(Enumerable.Range(1, 3), v => Assert.NotNull(ItemCatalog.FundamentalRune(kind, v)));
             Assert.All(ItemCatalog.File.Worn, w => Assert.True(w.Bonuses.Count > 0 || w.Apex != null, w.Name));
@@ -696,7 +696,13 @@ namespace Tracefinder.Tests
                 Combatant foe = foes.FirstOrDefault(f => !f.IsOut);
                 foreach (Consumable item in ItemCatalog.Consumables.Where(c => core.CountOf(c) > 0))
                 {
-                    if (item.IsBomb && e.BombRefusal(item, foe) == null && hero.Actions.MainActions >= Encounter.BombCost(hero))
+                    if (item.IsAmmo)
+                    {
+                        SpellItem spell = item.Ammo.Rule == "spellstrike" ? Encounter.AmmoSpells(hero, item).OrderBy(_ => random.Next()).FirstOrDefault() : null;
+                        if (e.AmmoRefusal(item, core.EquippedWeapon, spell) == null && hero.Actions.MainActions >= Encounter.AmmoCost(item))
+                            moves.Add(() => e.LoadAmmo(item, core.EquippedWeapon, spell));
+                    }
+                    else if (item.IsBomb && e.BombRefusal(item, foe) == null && hero.Actions.MainActions >= Encounter.BombCost(hero))
                         moves.Add(() => e.ThrowBomb(item, foe));
                     else if (item.IsPoison && e.PoisonRefusal(item, core.EquippedWeapon) == null && hero.Actions.MainActions >= Encounter.PoisonCost(hero))
                         moves.Add(() => e.ApplyPoison(item, core.EquippedWeapon));

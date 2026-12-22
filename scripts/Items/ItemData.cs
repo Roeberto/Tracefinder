@@ -179,6 +179,17 @@ namespace Tracefinder.Items
     }
 
     // Mikstura, eliksir, mutagen, olej, trucizna albo bomba. Skutek ma ten sam zapis co zaklęcie, więc działa na tych samych zasadach.
+    // Magiczna amunicja: do jakiej broni pasuje, zasada w kodzie i koszt aktywacji
+    public sealed class AmmoData
+    {
+        [JsonPropertyName("g")] public List<string> Groups { get; init; } = new();
+        [JsonPropertyName("x")] public string Rule { get; init; }
+        [JsonPropertyName("a")] public int Cost { get; init; }
+        [JsonPropertyName("v")] public int[] Values { get; init; } = [];
+
+        public bool Fits(Equipment.Weapon weapon) => weapon.Kind == WeaponKind.Ranged && !weapon.HasTrait<ThrownTrait>() && Groups.Contains(weapon.Group.ToString());
+    }
+
     public class Consumable : ItemData
     {
         [JsonPropertyName("k")] public string Kind { get; init; } = "";
@@ -192,10 +203,12 @@ namespace Tracefinder.Items
         [JsonPropertyName("dc")] public int Dc { get; init; }
         [JsonPropertyName("mx")] public int MaxRounds { get; init; }
         [JsonPropertyName("st")] public List<PoisonStage> Stages { get; init; } = new();
+        [JsonPropertyName("am")] public AmmoData Ammo { get; init; }
 
         [JsonIgnore] public Spell Effect => SpellId != null ? SpellList.Find(SpellId) : OwnEffect;
         [JsonIgnore] public bool IsBomb => Bomb != null;
         [JsonIgnore] public bool IsPoison => Kind == "poison";
+        [JsonIgnore] public bool IsAmmo => Ammo != null;
         [JsonIgnore] public bool IsMutagen => Kind == "mutagen";
         [JsonIgnore] public bool IsAlchemical => Traits.Contains("alchemical");
         // Leczenie jako wzór, np. 2d8+5; puste, gdy przedmiot nie leczy

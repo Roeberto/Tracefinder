@@ -63,6 +63,19 @@ namespace Tracefinder.UI
                         Refusal = p => _encounter.BombRefusal(item, _encounter.UnitAt(p)), Use = p => _encounter.ThrowBomb(item, _encounter.UnitAt(p), null, UsesHeroPoint())
                     };
                 }
+                else if (item.IsAmmo)
+                {
+                    foreach (CarriedWeapon weapon in new[] { core.EquippedWeapon, core.OffHandWeapon }.Where(w => w != null && item.Ammo.Fits(w.Template)))
+                    {
+                        if (item.Ammo.Rule != "spellstrike")
+                            yield return new ItemUse { Key = name + weapon.Name, Label = $"{label} do {weapon.Name}", Details = details, Cost = Encounter.AmmoCost(item), Use = _ => _encounter.LoadAmmo(item, weapon) };
+                        else
+                        {
+                            foreach (SpellItem spell in Encounter.AmmoSpells(player, item))
+                                yield return new ItemUse { Key = name + weapon.Name + spell.Key, Label = $"{label}: {spell.Spell.Name} ({spell.Rank})", Details = details, Cost = Encounter.AmmoCost(item), Use = _ => _encounter.LoadAmmo(item, weapon, spell) };
+                        }
+                    }
+                }
                 else if (item.IsPoison)
                 {
                     foreach (CarriedWeapon weapon in new[] { core.EquippedWeapon, core.OffHandWeapon }.Where(w => w != null && _encounter.PoisonRefusal(item, w) == null))

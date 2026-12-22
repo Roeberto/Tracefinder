@@ -36,6 +36,29 @@ namespace Tracefinder.UI
                     parts.Add($"tylko na istoty {bomb.OnlyTrait}");
                 return $"Bomba, atak {UiText.Signed(bomb.AttackBonus)}: {string.Join(", ", parts)}.";
             }
+            if (item.IsAmmo)
+            {
+                string groups = string.Join(", ", item.Ammo.Groups.Select(g => g switch { "Bow" => "łuki", "Crossbow" => "kusze", "Sling" => "proce", _ => "dmuchawki" }));
+                string save = item.Dc > 0 ? $" (DC {item.Dc})" : "";
+                string damage = item.OwnEffect?.Damage.FirstOrDefault()?.Formula is string formula ? Dice(formula) : "";
+                string shot = item.Ammo.Rule switch
+                {
+                    "antler" => $"trafienie przygważdża cel, chyba że obroni się Reflexem{save}",
+                    "beacon" => "trafiony cel przez minutę nie korzysta z niewyraźności",
+                    "slumber" => $"zamiast ranić spowalnia żywy cel{save}",
+                    "vine" => $"trafienie spowalnia o {item.Ammo.Values[0]} stóp, a krytyczne unieruchamia, Escape{save}",
+                    "viper" => "trafienie zatruwa jadem żmii, a sama żmija walczy po twojej stronie przez minutę",
+                    "fear" => $"zraniony cel się boi, Will{save}",
+                    "corrosive" => "trafienie dokłada ciągłe 1k8 od kwasu",
+                    "burst" => $"trafienie wybucha na 10 stóp: {damage} od ognia, Reflex{save}, rani też swoich",
+                    "storm" => $"trafienie dokłada {damage} od elektryczności, Reflex{save}",
+                    "line" => $"jeden strzał przeszywa wszystkich na linii 60 stóp, omija {item.Ammo.Values[0]} odporności i wywołuje krwawienie 1k6",
+                    "ghost" => "strzał nie zważa na zasłonę i działa jak Ghost Touch",
+                    "spellstrike" => $"wkładasz w pocisk własne zaklęcie do rangi {item.Ammo.Values[0]}; trafienie rzuca je w cel",
+                    _ => item.SpellId != null ? $"trafienie działa jak {item.Effect.Name}{save}" : $"trafiony cel może zostać spowolniony, Fortitude{save}"
+                };
+                return $"Amunicja ({groups}), zużywa ją najbliższy strzał: {shot}.";
+            }
             if (item.IsPoison)
             {
                 IEnumerable<string> stages = item.Stages.Select((s, i) => $"{i + 1}: {string.Join(", ", s.Damage.Select(d => $"{Dice(d[0])} ({DamageTypes.DisplayName(d[1])})").Concat(s.Conditions.Select(ConditionText)))}");

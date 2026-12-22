@@ -77,7 +77,7 @@ namespace Tracefinder.Combat
 
         private static bool RaisesShield(Combatant unit, string rule) => unit is PlayerCombatant { ShieldRaised: true, HasShield: true } player && player.Core.Shield.Follows(rule);
 
-        private static IEnumerable<string> StrikeTags(StrikeOption strike) => strike.RuneSource?.DamageTags ?? [];
+        private static IEnumerable<string> StrikeTags(StrikeOption strike, StrikeResult result = null) => (strike.RuneSource?.DamageTags ?? []).Concat(result?.Ammo?.Ammo.Rule == "ghost" ? ["ghost-touch"] : []);
 
         // Lodestone Shield ściąga na siebie strzał w sojusznika obok; trafienie od razu blokuje tarczą
         private Combatant DrawnTo(Combatant attacker, Combatant target)

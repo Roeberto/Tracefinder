@@ -121,6 +121,7 @@ namespace Tracefinder.Combat
                 _turnIndex = 0;
                 Round++;
                 Write($"Runda {Round}");
+                DismissVipers();
                 RunHazards();
             }
         }

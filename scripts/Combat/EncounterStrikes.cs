@@ -126,6 +126,12 @@ namespace Tracefinder.Combat
             if (ranged)
             {
                 strike.Carried?.Fire();
+                if (strike.Carried?.Ammo is Consumable loaded)
+                {
+                    (result.Ammo, result.AmmoSpell) = (loaded, strike.Carried.AmmoSpell);
+                    strike.Carried.Ammo = null;
+                    strike.Carried.AmmoSpell = null;
+                }
                 if (weapon.HasTrait<ThrownTrait>() && strike.Carried?.HasRune("returning") == true)
                     strike.Carried.Reload();
             }
@@ -233,7 +239,7 @@ namespace Tracefinder.Combat
             bool rangedAttack = thrown || weapon.Kind == WeaponKind.Ranged;
             bool offGuard = spec.OffGuard || IsOffGuardAgainst(attacker, target, strike, thrown);
             CoverLevel cover = EffectiveCover(attacker.Position, target, attacker, rangedAttack);
-            if (spec.IgnoresCover || IgnoresPhysicalCover(attacker, strike, rangedAttack) || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
+            if (spec.IgnoresCover || result.Ammo?.Ammo.Rule == "ghost" || IgnoresPhysicalCover(attacker, strike, rangedAttack) || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
                 cover = CoverLevel.None;
             int coverBonus = CoverBonus(cover);
             if (weapon.Group == WeaponGroup.Bomb)
@@ -294,7 +300,9 @@ namespace Tracefinder.Combat
             if (roll.Degree >= DegreeOfSuccess.Success)
                 damageBonus += StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref extras);
             int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : DamageWeapon(attacker, weapon), damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike));
-            if (spec.NoDamage)
+            // Slumber Arrow zamiast ranić tylko usypia
+            bool harmless = spec.NoDamage || result.Ammo?.Ammo.Rule == "slumber";
+            if (harmless)
                 amount = 0;
             if (roll.Degree == DegreeOfSuccess.Failure)
                 amount = spec.GlancingDamage;
@@ -307,13 +315,15 @@ namespace Tracefinder.Combat
                 parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
                 AddSplash(parts, spec.Splash);
                 parts = DeflectCritical(target, parts, critical, ref extras);
-                amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(strike));
+                if (harmless && !spec.NoDamage)
+                    parts.Clear();
+                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(strike, result)));
                 if (!rangedAttack)
                     extras += TakeThorns(attacker, target) + (critical ? StingBack(attacker, target) : "");
             }
             else if (amount > 0)
             {
-                amount = DealDamage(attacker, target, [new DamagePart(amount, strike.DamageTypeOr(type))], tags: StrikeTags(strike));
+                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, [new DamagePart(amount, strike.DamageTypeOr(type))], tags: StrikeTags(strike, result)));
             }
             result.Dealt = amount;
             AfterResolved(attacker, target, strike, spec, critical, result, ref extras);

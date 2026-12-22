@@ -187,6 +187,9 @@ namespace Tracefinder.Combat
                 return attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible ? ConcealedDc : 0;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
+            // Iskry Beacon Shot zdradzają niewyraźny cel
+            if (target.HasModifier(BeaconKind) && !attacker.Has(Condition.Dazzled))
+                return 0;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
                 return catEye && !attacker.Has(Condition.Dazzled) ? 0 : ConcealedDc;
             return 0;

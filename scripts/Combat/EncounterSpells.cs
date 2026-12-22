@@ -928,6 +928,7 @@ namespace Tracefinder.Combat
                 "dull" => $"-{modifier.Value} obrażeń za kość broni",
                 "breath" => $"zionięcie {modifier.Value}k6 ({DamageTypes.DisplayName(modifier.Type)})",
                 "fortune" => "dwa rzuty na następny atak",
+                "beacon" => "iskry zdradzają cel",
                 "echo" => "wyczuwa ukrytych",
                 "waterwalk" => "chodzi po wodzie",
                 "nimble" => "nie zważa na trudny teren",

@@ -13,6 +13,8 @@ namespace Tracefinder.Combat
         public bool Thrown { get; init; }
         public Check.Result Roll { get; set; }
         public int Dealt { get; set; }
+        public Consumable Ammo { get; set; } // magiczna amunicja zużyta tym strzałem
+        public SpellItem AmmoSpell { get; set; }
         public bool OffGuard { get; set; }
         public bool SneakAttack { get; set; }
         public string Summary { get; set; } = "";

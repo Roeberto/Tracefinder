@@ -36,7 +36,7 @@ namespace Tracefinder.Combat
         {
             if (Current is not PlayerCombatant player || player.Core.CountOf(item) <= 0)
                 return "Nie ma takiego przedmiotu.";
-            if (item.IsBomb || item.IsPoison)
+            if (item.IsBomb || item.IsPoison || item.IsAmmo)
                 return "Tego się nie pije.";
             if (player.Form != null)
                 return "W formie bojowej to niemożliwe.";
@@ -626,9 +626,9 @@ namespace Tracefinder.Combat
             return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Prey == target ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
         }
 
-        private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target)
+        private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target, Consumable ammo = null)
         {
-            foreach (Rune rune in RunesOn(attacker, strike, target))
+            foreach (Rune rune in RunesOn(attacker, strike, target).Where(r => ammo?.Ammo.Rule != "storm" || r.Rule != "arc"))
             {
                 if (rune.Damage != null)
                     yield return new DamagePart(DiceFormula.Roll(rune.Damage[0]), rune.Damage[1], rune.IgnoresResistance > 0);

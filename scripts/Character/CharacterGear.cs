@@ -348,12 +348,12 @@ namespace Tracefinder.Character
     {
         public const int MaxRank = 3;
 
-        public static List<SpellItem> Storable(CharacterCore core, ClassStats classStats)
+        public static List<SpellItem> Storable(CharacterCore core, ClassStats classStats, int maxRank = MaxRank)
         {
             if (!Spellcasting.IsCaster(classStats))
                 return new List<SpellItem>();
             return Spellcasting.Known(core, classStats).Where(s => !s.IsFocus && s.WorksInCombat && s.MinActions <= 2 && s.Who is "any" or "all" && s.IsHostile && s.AreaAt(1, s.MinActions) == null)
-                .SelectMany(s => core.CastingRanks(s, classStats).Where(r => r <= MaxRank).Select(r => new SpellItem(s, r))).ToList();
+                .SelectMany(s => core.CastingRanks(s, classStats).Where(r => r <= maxRank).Select(r => new SpellItem(s, r))).ToList();
         }
 
         public static bool Store(CharacterCore core, ClassStats classStats, CarriedWeapon weapon, SpellItem spell)
