@@ -871,7 +871,7 @@ namespace Tracefinder.Combat
                 Spell = spell,
                 Item = cast.Item,
                 Rank = cast.Rank,
-                Dc = cast.Dc,
+                Dc = spell.EscapeDc > 0 ? spell.EscapeDc : cast.Dc,
                 Save = spell.Save,
                 End = end,
                 Turns = turns,

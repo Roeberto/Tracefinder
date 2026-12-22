@@ -76,6 +76,11 @@ namespace Tracefinder.UI
                         }
                     }
                 }
+                else if (item.IsSnare)
+                {
+                    if (Encounter.SnareCost(player) > 0)
+                        yield return new ItemUse { Key = name, Label = label, Details = details, Cost = Encounter.SnareCost(player), Refusal = p => _encounter.SnareRefusal(item, p), Use = p => _encounter.SetSnare(item, p) };
+                }
                 else if (item.IsPoison)
                 {
                     foreach (CarriedWeapon weapon in new[] { core.EquippedWeapon, core.OffHandWeapon }.Where(w => w != null && _encounter.PoisonRefusal(item, w) == null))

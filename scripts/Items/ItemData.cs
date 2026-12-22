@@ -204,11 +204,15 @@ namespace Tracefinder.Items
         [JsonPropertyName("mx")] public int MaxRounds { get; init; }
         [JsonPropertyName("st")] public List<PoisonStage> Stages { get; init; } = new();
         [JsonPropertyName("am")] public AmmoData Ammo { get; init; }
+        [JsonPropertyName("hz")] public HazardData Snare { get; init; }
 
         [JsonIgnore] public Spell Effect => SpellId != null ? SpellList.Find(SpellId) : OwnEffect;
         [JsonIgnore] public bool IsBomb => Bomb != null;
         [JsonIgnore] public bool IsPoison => Kind == "poison";
         [JsonIgnore] public bool IsAmmo => Ammo != null;
+        [JsonIgnore] public bool IsSnare => Snare != null;
+        // Coś, co się wypija albo czym się kogoś smaruje
+        [JsonIgnore] public bool IsTaken => !IsBomb && !IsPoison && !IsAmmo && !IsSnare;
         [JsonIgnore] public bool IsMutagen => Kind == "mutagen";
         [JsonIgnore] public bool IsAlchemical => Traits.Contains("alchemical");
         // Leczenie jako wzór, np. 2d8+5; puste, gdy przedmiot nie leczy

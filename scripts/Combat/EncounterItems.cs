@@ -36,7 +36,7 @@ namespace Tracefinder.Combat
         {
             if (Current is not PlayerCombatant player || player.Core.CountOf(item) <= 0)
                 return "Nie ma takiego przedmiotu.";
-            if (item.IsBomb || item.IsPoison || item.IsAmmo)
+            if (!item.IsTaken)
                 return "Tego się nie pije.";
             if (player.Form != null)
                 return "W formie bojowej to niemożliwe.";

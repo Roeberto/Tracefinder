@@ -318,7 +318,8 @@ namespace Tracefinder.UI
         // Zagrożenia bez mechaniki GM może postawić w walce jako znacznik i rozstrzygnąć sam
         public static IEnumerable<PickEntry> HazardEntries(bool workingOnly)
         {
-            return HazardList.All.Where(h => h.Works || !workingOnly).Select(h => new PickEntry(h.Name, $"{h.Name} ({h.Level}{(h.IsComplex ? ", złożone" : "")})",
+            IEnumerable<HazardData> snares = workingOnly ? [] : ItemCatalog.Consumables.Where(c => c.IsSnare).Select(c => HazardList.ByName(c.Name));
+            return HazardList.All.Where(h => h.Works || !workingOnly).Concat(snares).Select(h => new PickEntry(h.Name, $"{h.Name} ({h.Level}{(h.IsComplex ? ", złożone" : "")})",
                 $"[b]{h.Name}[/b]\n{(h.Works ? "" : "Tylko znacznik na mapie: skutki rozstrzyga GM.\n")}Wykrycie DC {h.StealthDc} ({h.StealthRank}){(h.CanBeBroken ? $", AC {h.ArmorClass}, HP {h.MaxHp}, twardość {h.Hardness}" : "")}\n"
                 + $"Rozbrajanie: {string.Join(", ", h.Disables.Select(d => $"{UiText.SkillName(d.Skill)} DC {d.Dc} ({d.Rank})"))}{(h.DisableSuccesses > 1 ? $", sukcesów: {h.DisableSuccesses}" : "")}\n{h.Description}\n{string.Join("\n", h.Texts.Select(t => $"[b]{t[0]}[/b] {t[1]}"))}"));
         }

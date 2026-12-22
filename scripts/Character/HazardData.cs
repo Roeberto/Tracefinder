@@ -21,6 +21,7 @@ namespace Tracefinder.Character
         [JsonPropertyName("ctr")] public int CenteredOnVictim { get; init; }
         [JsonPropertyName("gr")] public int GroundOnly { get; init; }
         [JsonPropertyName("lv")] public int LivingOnly { get; init; }
+        [JsonPropertyName("med")] public int UpToMedium { get; init; } // większych istot nie przewróci
         // Liczba ciosów w każdy cel i odepchnięcie po trafieniu
         [JsonPropertyName("st")] public int Strikes { get; init; }
         [JsonPropertyName("push")] public int PushFeet { get; init; }
@@ -75,6 +76,12 @@ namespace Tracefinder.Character
             .Select(d => new HazardDisable(Enum.Parse<SkillName>(d[0].GetString(), true), d[1].GetInt32(), (ProficiencyRank)d[2].GetInt32())).ToList();
 
         // Ciało do bicia i zadawania ciosów, bez miejsca w kolejce tur
+        // Pułapka postawiona przez kogoś: wykrywa się ją przeciw DC jego Rzemiosła
+        public HazardData WithStealth(int dc) => new()
+        {
+            Name = Name, Level = Level, Traits = Traits, Description = Description, Strike = Strike, Effect = Effect, StealthDc = dc
+        };
+
         public Statblock ToStatblock() => new()
         {
             Name = Name,
@@ -97,6 +104,9 @@ namespace Tracefinder.Character
 
         public static IReadOnlyList<HazardData> All => _all ??= OptionData.Load<HazardData>("hazards");
 
-        public static HazardData ByName(string name) => All.FirstOrDefault(h => h.Name == name);
+        public static HazardData ByName(string name) => All.FirstOrDefault(h => h.Name == name) ?? Snare(name);
+
+        // Snare położony przez GM-a ma zwykłe DC swojego poziomu
+        private static HazardData Snare(string name) => Tracefinder.Items.ItemCatalog.Find(name)?.Snare is HazardData snare ? snare.WithStealth(Tracefinder.Gameplay.Check.LevelDc(snare.Level)) : null;
     }
 }

@@ -59,6 +59,13 @@ namespace Tracefinder.UI
                 };
                 return $"Amunicja ({groups}), zużywa ją najbliższy strzał: {shot}.";
             }
+            if (item.IsSnare)
+            {
+                HazardEffect fx = item.Snare.Effect;
+                string damage = fx.Save == null ? $"Strike {UiText.Signed(item.Snare.Strike.AttackBonus)}, {Dice(item.Snare.Strike.Damage[0])}" : string.Join(" i ", fx.Save.Damage.Select(d => $"{Dice(d.Formula)} ({DamageTypes.DisplayName(d.Type)})").DefaultIfEmpty("bez obrażeń"));
+                return $"Pułapka na jednym polu obok, uruchamia ją pierwsza istota, która na nie wejdzie{(fx.AreaFeet > 0 ? $", działa na {fx.AreaFeet} stóp" : "")}: {damage}{(fx.Save == null ? "" : $", {fx.Save.Save} DC {fx.Dc}")}. "
+                    + "W walce stawia ją za 3 akcje postać ze Snare Genius albo Snarecrafter Dedication, a z Lightning Snares za 1. Wrogowie o niej nie wiedzą.";
+            }
             if (item.IsPoison)
             {
                 IEnumerable<string> stages = item.Stages.Select((s, i) => $"{i + 1}: {string.Join(", ", s.Damage.Select(d => $"{Dice(d[0])} ({DamageTypes.DisplayName(d[1])})").Concat(s.Conditions.Select(ConditionText)))}");

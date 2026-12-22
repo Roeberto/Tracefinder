@@ -20,6 +20,7 @@ namespace Tracefinder.Combat
         public int Successes { get; internal set; }
         // Złożone zagrożenie działa co rundę, dopóki ktoś go nie rozbroi
         public bool Running { get; internal set; }
+        internal Combatant SetBy { get; set; } // kto postawił pułapkę; druga strona o niej nie wie
         internal int ReadyRound { get; set; }
         internal bool Struck { get; set; }
         internal HashSet<Combatant> Inside { get; } = new();
@@ -108,14 +109,14 @@ namespace Tracefinder.Combat
         private bool Threatens(Hazard hazard, Combatant unit)
         {
             HazardEffect effect = hazard.Data.Effect;
-            return !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
+            return !(effect.UpToMedium > 0 && unit.Width > 1) && !(hazard.SetBy != null && unit.Flies) && !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
         }
 
         // Pola, na które ta jednostka świadomie nie wejdzie, jeśli ma inną drogę
         private HashSet<GridPos> HazardsAvoidedBy(Combatant unit)
         {
             HashSet<GridPos> cells = new();
-            foreach (Hazard hazard in _hazards.Where(h => (h.Found || unit.Side == Side.Enemies) && IsArmed(h) && !h.Inside.Contains(unit) && Threatens(h, unit)))
+            foreach (Hazard hazard in _hazards.Where(h => (h.Found && unit.Side == Side.Party || unit.Side == Side.Enemies && h.SetBy?.Side != Side.Party) && IsArmed(h) && !h.Inside.Contains(unit) && Threatens(h, unit)))
                 cells.UnionWith(hazard.Cells);
             return cells;
         }
