@@ -325,7 +325,7 @@ namespace Tracefinder.World
                 string name = plan.Enemies.Count(e => e.Name == enemy.Name) > 1 ? $"{enemy.Name} {i + 1}" : enemy.Name;
                 units.Add(new MonsterCombatant(enemy, places[i], name));
             }
-            return new Encounter(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1] };
+            return new Encounter(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1], GmPlaysMonsters = GmPlaysMonsters };
         }
 
         public VictoryReward ResolveVictory(EncounterPlan plan, int levelBeforeFight)
@@ -590,7 +590,7 @@ namespace Tracefinder.World
                 FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed,
                 _party.Skip(1).Select(CharacterRepository.ToSave).ToList(),
                 _quests.ToList(), new Dictionary<string, int>(_boardRounds), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue,
-                _postedQuests.ToList(), _gmEncounters.ToList(), AmbushesOff);
+                _postedQuests.ToList(), _gmEncounters.ToList(), AmbushesOff, GmPlaysMonsters);
         }
 
         public static Campaign FromSave(CampaignSave save)
@@ -609,7 +609,8 @@ namespace Tracefinder.World
                 StepsSinceWork = save.StepsSinceWork,
                 Sneaking = save.Sneaking,
                 Epilogue = save.Epilogue,
-                AmbushesOff = save.AmbushesOff
+                AmbushesOff = save.AmbushesOff,
+                GmPlaysMonsters = save.GmPlaysMonsters
             };
             foreach (CharacterSave companionSave in (save.Companions ?? new List<CharacterSave>()).Take(MaxPartySize - 1))
             {
@@ -652,5 +653,6 @@ namespace Tracefinder.World
         bool Epilogue = false,
         List<Quest> PostedQuests = null,
         List<GmEncounter> GmEncounters = null,
-        bool AmbushesOff = false);
+        bool AmbushesOff = false,
+        bool GmPlaysMonsters = false);
 }

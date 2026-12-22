@@ -24,8 +24,8 @@ namespace Tracefinder.Combat
             return attacker.Has(Condition.Confused) || target.Side != attacker.EffectiveSide;
         }
 
-        // Tury tych jednostek prowadzi gra: przeciwników, przywołanych istot i postaci, które nad sobą nie panują
-        public bool IsAutomatic(Combatant unit) => unit is not PlayerCombatant || unit.ActsOnItsOwn;
+        // Tury tych jednostek prowadzi gra: potworów (chyba że gra nimi GM), zwierząt i postaci, które nad sobą nie panują
+        public bool IsAutomatic(Combatant unit) => unit.ActsOnItsOwn || unit is not PlayerCombatant && !GmControls(unit);
 
         // ---------- obrażenia ----------
 

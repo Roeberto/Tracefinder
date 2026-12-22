@@ -21,7 +21,8 @@ namespace Tracefinder.Combat
         // Akcje, które ta jednostka zna, także gdy teraz nie może ich użyć
         public List<CombatAction> KnownActions(Combatant unit)
         {
-            return AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).ToList();
+            IEnumerable<CombatAction> own = unit is MonsterCombatant monster ? MonsterActions(monster) : [];
+            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit))).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)
@@ -173,6 +174,8 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Wskaż cel.");
 
             ActionContext context = ContextFor(action, point, chosen);
+            if (action.PaysItself)
+                return action.Run(context);
             Combatant unit = context.Unit;
             unit.Actions.UseMainAction(action.Cost);
             unit.Memory.UsedThisTurn.Add(action.Name);
@@ -410,9 +413,9 @@ namespace Tracefinder.Combat
         {
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
-            return Grid.AllCells().Where(pos => pos != unit.Position && Grid.IsPassable(pos) && UnitAt(pos) == null
-                && BattleGrid.DistanceFeet(unit, pos) <= feet && Grid.HasLineOfSight(unit, pos)
-                && Grid.CellsBetween(unit.Position, pos).All(cell => !Grid.IsSolid(cell) && UnitAt(cell) == null)).ToList();
+            return Grid.AllCells().Where(pos => pos != unit.Position && BattleGrid.DistanceFeet(unit.Position, pos) <= feet && CanStand(unit, pos)
+                && Grid.HasLineOfSight(unit.Position, pos)
+                && Grid.CellsBetween(unit.Position, pos).All(cell => !Grid.IsSolid(cell) && !IsOtherAt(unit, cell))).ToList();
         }
 
         // Zwraca opis, gdy jednostka padła przed skokiem
@@ -437,8 +440,8 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, LongJumpDc);
             int feet = roll.Degree >= DegreeOfSuccess.Success ? Math.Min(roll.Total / 5 * 5, unit.SpeedFeet) : LeapFeet(unit);
             List<GridPos> line = Grid.CellsBetween(unit.Position, c.Point).Append(c.Point).ToList();
-            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit, p) <= feet && Grid.IsPassable(p) && UnitAt(p) == null, unit.Position);
-            int jumped = BattleGrid.DistanceFeet(unit, landing);
+            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit.Position, p) <= feet && CanStand(unit, p), unit.Position);
+            int jumped = BattleGrid.DistanceFeet(unit.Position, landing);
             string stopped = Jump(unit, landing);
             if (stopped == null && roll.Degree == DegreeOfSuccess.CriticalFailure)
                 unit.IsProne = true;
@@ -452,12 +455,12 @@ namespace Tracefinder.Combat
                 return null;
             (MovePath Approach, GridPos Exit)? best = null;
             double bestScore = double.MinValue;
-            foreach (GridPos exit in Grid.AllCells().Where(p => BattleGrid.DistanceFeet(p, foe) <= 5 && Grid.IsPassable(p) && UnitAt(p) == null))
+            Func<GridPos, MovePath> approaches = Movement.PathsFrom(Grid, unit.Position, unit.SpeedFeet, pos => IsFoeAt(unit, pos), pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
+            foreach (GridPos exit in Grid.AllCells().Where(p => p != unit.Position && FeetFrom(unit, p, foe) is > 0 and <= 5 && CanStand(unit, p)))
             {
-                GridPos entry = new(Mirror(exit.X, 1, foe.Position.X, foe.Width), Mirror(exit.Y, 1, foe.Position.Y, foe.Width));
-                MovePath approach = entry == unit.Position ? new MovePath([entry], 0)
-                    : PathFor(unit, unit.SpeedFeet, entry);
-                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 10 * foe.Width - 5;
+                GridPos entry = new(Mirror(exit.X, unit.Width, foe.Position.X, foe.Width) - unit.Width / 2, Mirror(exit.Y, unit.Width, foe.Position.Y, foe.Width) - unit.Width / 2);
+                MovePath approach = entry == unit.Position ? new MovePath([entry], 0) : approaches(entry);
+                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 10 * foe.Width - 5 * unit.Width;
                 if (left < 0)
                     continue;
                 // Najlepiej tam, gdzie po drugiej stronie stoi sojusznik, a potem najbliżej

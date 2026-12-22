@@ -62,8 +62,25 @@ namespace Tracefinder.Combat
         {
             if (destination == start || Any(destination, width, isOccupied))
                 return null;
+            return PathsFrom(grid, start, budgetFeet, isBlocked, isOccupied, terrain, width)(destination);
+        }
 
+        // Jedno przeszukanie dla wielu celów: zwraca funkcję, która podaje najtańszą drogę do pola albo null
+        public static Func<GridPos, MovePath> PathsFrom(
+            BattleGrid grid,
+            GridPos start,
+            int budgetFeet,
+            Func<GridPos, bool> isBlocked,
+            Func<GridPos, bool> isOccupied,
+            MoveTerrain terrain = null,
+            int width = 1)
+        {
             SearchResult search = Search(grid, [start], budgetFeet, isBlocked, isOccupied, null, true, terrain, width);
+            return destination => destination == start || Any(destination, width, isOccupied) ? null : PathTo(search, destination);
+        }
+
+        private static MovePath PathTo(SearchResult search, GridPos destination)
+        {
             (GridPos Pos, bool OddDiagonal)? best = null;
             int bestCost = int.MaxValue;
             foreach (bool oddDiagonal in new[] { false, true })

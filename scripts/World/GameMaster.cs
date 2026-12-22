@@ -60,6 +60,8 @@ namespace Tracefinder.World
         public IReadOnlyList<Quest> PostedQuests => _postedQuests;
         // Bez losowych zasadzek w drodze i w obozie
         public bool AmbushesOff { get; set; }
+        // Tury potworów w walce prowadzi GM
+        public bool GmPlaysMonsters { get; set; }
 
         // ---------- starcia ----------
 

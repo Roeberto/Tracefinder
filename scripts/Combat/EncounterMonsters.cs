@@ -188,23 +188,40 @@ namespace Tracefinder.Combat
         }
 
         // Trzymany cel zostaje w uścisku na kolejną turę, bez testu
+        public string KeepHoldRefusal()
+        {
+            return Current is MonsterCombatant { Held: { } held } monster && held.HoldTurnsLeft <= 1 && monster.Strikes.Any(s => s.Monster.Effects.Any(e => e.EndsWith("grab")))
+                ? null : "Nie ma czego przedłużać.";
+        }
+
         public ActionResult KeepHold()
         {
             if (CheckCanAct(1) is ActionResult refused)
                 return refused;
-            if (Current is not MonsterCombatant { Held: { } held } monster || held.HoldTurnsLeft > 1 || !monster.Strikes.Any(s => s.Monster.Effects.Any(e => e.EndsWith("grab"))))
-                return new ActionResult(false, "Nie ma czego przedłużać.");
+            if (KeepHoldRefusal() is string refusal)
+                return new ActionResult(false, refusal);
+            MonsterCombatant monster = (MonsterCombatant)Current;
+            Combatant held = monster.Held;
             monster.Actions.UseMainAction(1);
             held.HoldTurnsLeft = 2;
             return Done($"{monster.Name} nie puszcza {held.Name}.");
+        }
+
+        public string ConstrictRefusal()
+        {
+            if (Current is not MonsterCombatant { Held: not null, Statblock.Constrict.Formula: not null } monster)
+                return "Nie ma kogo zgnieść.";
+            return monster.HasConstricted ? "Raz na turę." : null;
         }
 
         public ActionResult UseConstrict()
         {
             if (CheckCanAct(1) is ActionResult refused)
                 return refused;
-            if (Current is not MonsterCombatant { Held: { } held } monster || monster.Statblock.Constrict.Formula == null || monster.HasConstricted)
-                return new ActionResult(false, "Nie ma kogo zgnieść.");
+            if (ConstrictRefusal() is string refusal)
+                return new ActionResult(false, refusal);
+            MonsterCombatant monster = (MonsterCombatant)Current;
+            Combatant held = monster.Held;
             monster.Actions.UseMainAction(1);
             monster.HasConstricted = true;
             (string formula, string type, int dc) = monster.Statblock.Constrict;
@@ -216,12 +233,15 @@ namespace Tracefinder.Combat
         }
 
         // Rend: po dwóch trafieniach tym samym atakiem w ten sam cel jego obrażenia wchodzą jeszcze raz
+        public string RendRefusal() => Current is MonsterCombatant { RendTarget: { Hits: >= 2, Target.IsOut: false } } ? null : "Rend wymaga dwóch trafień z rzędu.";
+
         public ActionResult UseRend()
         {
             if (CheckCanAct(1) is ActionResult refused)
                 return refused;
-            if (Current is not MonsterCombatant { RendTarget: { Hits: >= 2, Target.IsOut: false } } monster)
-                return new ActionResult(false, "Rend wymaga dwóch trafień z rzędu.");
+            if (RendRefusal() is string refusal)
+                return new ActionResult(false, refusal);
+            MonsterCombatant monster = (MonsterCombatant)Current;
             (Combatant target, _, StrikeOption strike) = monster.RendTarget;
             monster.RendTarget = default;
             monster.Actions.UseMainAction(1);
@@ -234,14 +254,19 @@ namespace Tracefinder.Combat
         }
 
         // Draconic Frenzy: trzy ataki za dwie akcje, zwykła kara MAP
+        private List<StrikeOption> FrenzyStrikes(MonsterCombatant monster, Combatant target)
+        {
+            return monster.Statblock.Frenzy
+                .SelectMany(f => Enumerable.Repeat(monster.Strikes.FirstOrDefault(s => s.Name == f.Strike), f.Count)).Where(s => s != null && StrikeReach(monster, target, s).Refusal == null).ToList();
+        }
+
         public ActionResult UseFrenzy(Combatant target)
         {
             if (CheckCanAct(2) is ActionResult refused)
                 return refused;
             if (Current is not MonsterCombatant monster || monster.Statblock.Frenzy.Count == 0)
                 return new ActionResult(false, "Ta jednostka nie ma takiej zdolności.");
-            List<StrikeOption> strikes = monster.Statblock.Frenzy
-                .SelectMany(f => Enumerable.Repeat(monster.Strikes.FirstOrDefault(s => s.Name == f.Strike), f.Count)).Where(s => s != null && StrikeReach(monster, target, s).Refusal == null).ToList();
+            List<StrikeOption> strikes = FrenzyStrikes(monster, target);
             if (strikes.Count < 2)
                 return new ActionResult(false, "Cel jest poza zasięgiem.");
             monster.Actions.UseMainAction(2);

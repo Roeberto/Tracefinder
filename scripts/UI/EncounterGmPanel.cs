@@ -61,6 +61,19 @@ namespace Tracefinder.UI
             GmButton(place, "GmRemove", "Usuń z walki", () => GmAct(u => _encounter.GmRemove(u)));
             GmButton(place, "GmEndFight", "Zakończ wygraną", () => GmAct(_ => _encounter.GmEndFight()));
 
+            HFlowContainer play = GmRow();
+            CheckBox control = new() { Name = "GmPlaysMonsters", Text = "Potworami gra GM", ButtonPressed = GameSession.Campaign?.GmPlaysMonsters ?? false, TooltipText = "Tury potworów prowadzisz tymi samymi przyciskami co bohaterów. Reakcje dzieją się same." };
+            control.Toggled += on =>
+            {
+                _encounter.GmPlaysMonsters = on;
+                if (GameSession.Campaign != null)
+                    GameSession.Campaign.GmPlaysMonsters = on;
+                GmAct(_ => new ActionResult(true, on ? "Tury potworów prowadzi GM." : "Tury potworów prowadzi gra."));
+            };
+            play.AddChild(control);
+            GmButton(play, "GmHandOver", "Dokończ turę za mnie", () => GmAct(_ => _encounter.GmHandOver()));
+            GmButton(play, "GmAbilities", "Opisy zdolności...", ShowAbilities);
+
             HFlowContainer reinforcements = GmRow();
             _gmAdjustment = new OptionButton { Name = "GmAdjustment" };
             foreach ((string text, CreatureAdjustment _) in GameMasterControl.Adjustments)
@@ -78,6 +91,17 @@ namespace Tracefinder.UI
 
             _gmMessage = new Label { Name = "GmMessage", AutowrapMode = TextServer.AutowrapMode.WordSmart, Text = "Kliknij jednostkę na mapie albo wybierz ją z listy. Liczba to też wartość stanu." };
             _gmBox.AddChild(_gmMessage);
+        }
+
+        // Zdolności, których gra nie wykonuje: GM rozstrzyga je sam i wpisuje skutki tym panelem
+        private void ShowAbilities()
+        {
+            if (GmSelected() is not MonsterCombatant monster || monster.Statblock.OtherAbilities.Count == 0)
+            {
+                _gmMessage.Text = "Ta jednostka nie ma zdolności do rozstrzygnięcia przez GM-a.";
+                return;
+            }
+            _picker.Open($"{monster.Name}: zdolności do rozstrzygnięcia przez GM-a", monster.Statblock.OtherAbilities.Select(o => new PickEntry(o.Name, o.Name, o.Text)), name => _gmMessage.Text = $"{monster.Name}: {name}");
         }
 
         private HFlowContainer GmRow()
