@@ -121,7 +121,7 @@ namespace Tracefinder.Character
             if (!IsCaster(classStats))
                 return 0;
             if (rank == 0)
-                return CantripCount + (core.Build(classStats).Has("Cantrip Expansion") ? 2 : 0);
+                return CantripCount + (core.Build(classStats).Has("Cantrip Expansion") ? 2 : 0) + (Familiar.Has(core, classStats, FamiliarAbility.CantripConnection) ? 1 : 0);
             int slots = SpellSlots.SlotsAt(core.Level, rank, SlotsPerRank(classStats));
             // Dar rodu i zaklęcia misterium wliczają się do repertuaru
             bool gift = SlotsPerRank(classStats) == 4 && SourcesOf(core.Build(classStats)).Any(s => s.Learn.ContainsKey(rank));

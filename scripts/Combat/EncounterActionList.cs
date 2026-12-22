@@ -15,7 +15,7 @@ namespace Tracefinder.Combat
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction

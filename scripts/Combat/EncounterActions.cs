@@ -358,9 +358,10 @@ namespace Tracefinder.Combat
 
         private string SeekRefusal(Combatant unit) => _order.Any(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)) ? null : "Nikt się przed tą jednostką nie ukrywa.";
 
-        private ActionResult Seek(ActionContext c)
+        private ActionResult Seek(ActionContext c) => Done(SeekText(c.Unit));
+
+        private string SeekText(Combatant unit)
         {
-            Combatant unit = c.Unit;
             unit.Memory.Sought = true;
             int natural = Dice.Roll(Dice.DiceSize.D20, 1);
             List<string> found = new();
@@ -372,7 +373,7 @@ namespace Tracefinder.Combat
                 hidden.HiddenFrom.Remove(unit);
                 found.Add(hidden.Name);
             }
-            return Done(found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.");
+            return found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.";
         }
 
         // ---------- ruch ----------
@@ -609,10 +610,10 @@ namespace Tracefinder.Combat
         private static readonly SkillName[] KnowledgeSkills = [SkillName.Arcana, SkillName.Nature, SkillName.Occultism, SkillName.Religion, SkillName.Society];
 
         // Uproszczenie: nieumarłych rozpoznaje Religia, a pozostałych Natura albo Społeczeństwo, co lepsze
-        private ActionResult RecallKnowledge(ActionContext c, int extra = 0)
+        private ActionResult RecallKnowledge(ActionContext c, int extra = 0) => Done(RecallText(c.Unit, c.Target, extra));
+
+        private string RecallText(Combatant unit, Combatant target, int extra = 0)
         {
-            Combatant unit = c.Unit;
-            Combatant target = c.Target;
             unit.Memory.Recalled.Add(target);
             SkillName skill = target.IsUndead ? SkillName.Religion
                 : SkillOf(unit, SkillName.Nature, target) > SkillOf(unit, SkillName.Society, target) ? SkillName.Nature : SkillName.Society;
@@ -620,7 +621,7 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, LevelDc(target.Level));
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
-                return Done(text);
+                return text;
 
             unit.Memory.Identified.Add(target);
             SaveType weakest = Enum.GetValues<SaveType>().OrderBy(s => target.SaveBonus(s)).First();
@@ -633,7 +634,7 @@ namespace Tracefinder.Combat
                 target.AddEffect(new ActiveEffect { Name = "Mastermind", Source = unit, End = EffectEnd.SourceTurnStart, Turns = critical ? 10 : 1, OffGuardTo = unit });
                 text += " Cel jest off-guard wobec tej postaci.";
             }
-            return Done(text);
+            return text;
         }
 
         private ActionResult Stabilize(ActionContext c)

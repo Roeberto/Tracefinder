@@ -158,7 +158,7 @@ namespace Tracefinder.Character
     {
         public static bool Knows(CharacterCore core) => core.HasOption("Quick Alchemy");
         public static int MaxVials(CharacterCore core) => 2 + Math.Max(core.AbilityModifier(AbilityScore.Intelligence), 0);
-        public static int VialsLeft(CharacterCore core) => Knows(core) ? Math.Max(MaxVials(core) - core.UsedToday(CharacterCore.VialKey), 0) : 0;
+        public static int VialsLeft(CharacterCore core) => Knows(core) ? Math.Max(MaxVials(core) + (Familiar.Has(core, core.OwnClass, FamiliarAbility.ExtraVial) ? 1 : 0) - core.UsedToday(CharacterCore.VialKey), 0) : 0;
 
         public static List<Consumable> Formulas(CharacterCore core)
         {

@@ -261,7 +261,7 @@ namespace Tracefinder.Combat
                 extras += " Hero Point: przerzut.";
             }
 
-            roll = AdjustCritical(attacker, target, strike, roll, thrown, ref extras);
+            roll = AdjustCritical(attacker, target, strike, NudgeFate(attacker, roll, true), thrown, ref extras);
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             result.Roll = roll;
             result.OffGuard = offGuard;
@@ -455,7 +455,7 @@ namespace Tracefinder.Combat
                 && _order.Any(c => c != attacker && c != target && c.Side == attacker.Side && !c.IsOut
                     && (attacker.HasGangUp || c.HasGangUp) && ReadyMeleeStrike(c, target) != null))
                 return true;
-            return IsFlankedFrom(attacker.Position, attacker, target) || CompanionFlanks(attacker, target);
+            return IsFlankedFrom(attacker.Position, attacker, target) || CompanionFlanks(attacker, target) || ScriptFlanks(attacker, target);
         }
 
         private bool IsFlankedFrom(GridPos from, Combatant attacker, Combatant target)

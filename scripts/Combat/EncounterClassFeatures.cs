@@ -88,6 +88,7 @@ namespace Tracefinder.Combat
         private Check.Result TrySaveReaction(Combatant unit, Check.Result roll, bool againstSpell, SaveType save)
         {
             bool leavesStance = false;
+            roll = NudgeFate(unit, roll);
             string name = unit.Knows("Charmed Life") ? "Charmed Life" : againstSpell && unit.Knows("Divine Grace") ? "Divine Grace"
                 : save == SaveType.Reflex && unit.Knows("Nimble Roll") ? "Nimble Roll" : null;
             if (name == null && save == SaveType.Reflex && unit.Stance != null && unit.Knows("Prevailing Position"))
@@ -379,6 +380,7 @@ namespace Tracefinder.Combat
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;
+            extras += PrickAttacker(attacker, target);
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
             extras += WeaponPoisonAfter(attacker, target, strike, result);

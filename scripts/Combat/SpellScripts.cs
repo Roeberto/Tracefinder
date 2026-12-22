@@ -69,6 +69,46 @@ namespace Tracefinder.Combat
                     caster.AddEffect(fortune);
                     return "następny atak w tej turze ma dwa rzuty";
 
+                case "nudge-fate":
+                    // Nowe rzucenie kończy poprzednie
+                    foreach (Combatant other in _order)
+                        RemoveWhere(other, e => e.Source == caster && e.Spell == cast.Spell);
+                    ActiveEffect fate = NewEffect(cast, EffectEnd.SourceTurnStart, 10);
+                    fate.Modifiers.Add(new EffectModifier("nudge", Array.Empty<string>(), 1));
+                    target.AddEffect(fate);
+                    return $"los sprzyja: {target.Name}, najbliższa porażka o włos będzie sukcesem";
+
+                case "discern":
+                    List<Combatant> advised = SpellTargets(cast, target);
+                    foreach (Combatant ally in advised)
+                    {
+                        ActiveEffect secrets = NewEffect(cast, EffectEnd.SourceTurnStart, 10);
+                        secrets.Modifiers.Add(new EffectModifier("mod", ["perception", "skill.religion", "skill.nature", "skill.society"], 1, "status"));
+                        ally.AddEffect(secrets);
+                        ActiveEffect immunity = new() { Name = "Odporność na Discern Secrets", Source = caster, End = EffectEnd.SourceTurnStart, Turns = 10 };
+                        immunity.Modifiers.Add(new EffectModifier("discerned", [], 1));
+                        ally.AddEffect(immunity);
+                        Combatant unknown = _order.Where(o => o.Side != ally.Side && !o.IsOut && !ally.Memory.Recalled.Contains(o) && Grid.HasLineOfSight(ally.Position, o.Position))
+                            .OrderBy(o => BattleGrid.DistanceFeet(o.Position, ally.Position)).FirstOrDefault();
+                        if (SeekRefusal(ally) == null)
+                            texts.Add(SeekText(ally).TrimEnd('.'));
+                        else if (unknown != null)
+                            texts.Add(RecallText(ally, unknown).TrimEnd('.'));
+                        else
+                            texts.Add($"{ally.Name} ma +1 do Percepcji i wiedzy");
+                    }
+                    StartSustaining(cast, advised, null);
+                    return string.Join("; ", texts);
+
+                case "needle":
+                    Combatant named = _order.Where(o => o.Side == caster.Side && !o.IsOut).OrderBy(o => BattleGrid.DistanceFeet(o.Position, target.Position)).First();
+                    target.AddEffect(new ActiveEffect
+                    {
+                        Name = cast.Spell.Name, Source = caster, Spell = cast.Spell, Rank = cast.Rank, Dc = cast.Dc, Save = SaveType.Will, End = EffectEnd.SourceTurnStart, Turns = 10, Avenges = named
+                    });
+                    StartSustaining(cast, new List<Combatant> { target }, null);
+                    return $"igła czeka, aż {target.Name} zaatakuje: {named.Name}";
+
                 case "spirit-link":
                     ActiveEffect link = NewEffect(cast, EffectEnd.SourceTurnStart, 100);
                     link.Modifiers.Add(new EffectModifier("link", Array.Empty<string>(), 2 * cast.Rank));

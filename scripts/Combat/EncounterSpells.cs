@@ -56,8 +56,14 @@ namespace Tracefinder.Combat
             int cost = actions ?? spell.Actions;
             int range = spell.RangeAt(rank ?? DefaultRank(spell), cost);
             // Reach Spell to dodatkowa akcja, więc działa tylko wtedy, gdy na nią starcza
-            bool reach = range > 0 && Current is PlayerCombatant player && player.Core.HasFeat(FeatList.ReachSpell) && player.Actions.CanUseMainAction(cost + 1);
-            return range + (reach ? 30 : 0);
+            bool spare = range > 0 && Current is PlayerCombatant && Current.Actions.CanUseMainAction(cost + 1);
+            if (!spare)
+                return range;
+            PlayerCombatant player = (PlayerCombatant)Current;
+            if (player.Core.HasFeat(FeatList.ReachSpell))
+                return range + 30;
+            // Spell Delivery: za dodatkową akcję chowaniec zanosi zaklęcie dotykowe do celu
+            return range <= 5 ? Math.Max(range, Familiar.DeliveryFeet(player.Core, player.ClassStats)) : range;
         }
 
         private int DefaultRank(Spell spell)
@@ -120,6 +126,8 @@ namespace Tracefinder.Combat
             }
             if (spell.Script == "dispel" && Dispellable(target, ally) == null)
                 return $"Na {target.Name} nie ma czego rozproszyć.";
+            if (spell.Script == "discern" && target.HasModifier("discerned"))
+                return $"{target.Name} przez minutę nie skorzysta z tego ponownie.";
             if (!spell.IsHostile)
                 return ally || spell.Who == "any" ? null : "To zaklęcie rzuca się na siebie i sojuszników.";
             if (ally)
@@ -370,7 +378,7 @@ namespace Tracefinder.Combat
             _casting = trace;
             string summary = Resolve(cast, target);
             _casting = null;
-            summary += ApplySpellshape(caster, shape, spell, trace) + AfterCasting(caster, spell, trace);
+            summary += ApplySpellshape(caster, shape, spell, trace) + AfterCasting(caster, spell, trace) + (spell.IsHex ? PatronFamiliar(caster, target) : "");
             // Lingering i Fortissimo Composition wzmacniają tylko następną kompozycję
             if (spell.IsComposition && spell.Script is not ("lingering" or "fortissimo"))
             {
@@ -1087,7 +1095,7 @@ namespace Tracefinder.Combat
                 }
                 RefreshAreas();
             }
-            ActionResult result = Done(repeated == null ? text + "." : $"{text}: {repeated}.");
+            ActionResult result = Done((repeated == null ? text + "." : $"{text}: {repeated}.") + (spell.Spell.IsHex ? PatronFamiliar(caster, target ?? spell.Targets.FirstOrDefault(t => !t.IsOut)) : ""));
             ReportFallen();
             CheckVictory();
             return result;
