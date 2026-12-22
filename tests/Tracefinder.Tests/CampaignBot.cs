@@ -248,7 +248,7 @@ namespace Tracefinder.Tests
                     && h.CastingRank(SpellList.Heal, player.ClassStats) > 0 && e.SpellTargetRefusal(SpellList.Heal, fallen) == null
                     && e.CastSpell(SpellList.Heal, fallen).Success)
                     continue;
-                Potion potion = ShopCatalog.Potions.LastOrDefault(p => h.Potions.GetValueOrDefault(p.Name) > 0);
+                Consumable potion = ShopCatalog.Potions.LastOrDefault(p => h.Potions.GetValueOrDefault(p.Name) > 0);
                 if (h.Health.CurrentHp < h.Health.MaxHp * 0.4)
                 {
                     if (player.ClassStats.Name == "Cleric" && player.Actions.MainActions >= 2 && h.CastingRank(SpellList.Heal, player.ClassStats) > 0)
@@ -356,7 +356,10 @@ namespace Tracefinder.Tests
             Shop.BuyPotencyRune(h, h.EquippedWeapon);
             Shop.BuyStrikingRune(h, h.EquippedWeapon);
 
-            Potion potion = ShopCatalog.Potions.LastOrDefault(p => Shop.IsAvailable(p.ItemLevel, h));
+            Shop.BuyArmorPotency(h);
+            Shop.BuyResilient(h);
+
+            Consumable potion = ShopCatalog.Potions.LastOrDefault(p => Shop.IsAvailable(p.ItemLevel, h));
             while (potion != null && h.Potions.GetValueOrDefault(potion.Name) < 3 && h.Silver >= potion.PriceSp)
                 Shop.BuyPotion(h, potion);
         }

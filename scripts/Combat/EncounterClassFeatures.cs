@@ -50,9 +50,9 @@ namespace Tracefinder.Combat
         }
 
         // Rzut obronny przeciw zdolności, a nie zaklęciu. Incapacitation chroni cele o wyższym poziomie niż używający.
-        private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, bool mental = false)
+        private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
         {
-            Check.Result roll = Check.Roll(target.SaveBonus(save, mental), dc);
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = UpgradeSave(target, save, roll, false);
             if (incapacitation && target.Level > source.Level)
@@ -75,6 +75,9 @@ namespace Tracefinder.Combat
         {
             if (roll.Degree != DegreeOfSuccess.Success || unit is not PlayerCombatant player)
                 return roll;
+            // Juggernaut Mutagen od stopnia Greater
+            if (unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains(save.ToString().ToLowerInvariant())))
+                return roll with { Degree = DegreeOfSuccess.CriticalSuccess };
             bool better = player.Build.Options.Any(o => SaveFeatures.TryGetValue(o.Name, out SaveType[] saves) && saves.Contains(save))
                 || player.Knows("Path to Perfection") && player.Build.HasRoll("path-to-perfection:" + save.ToString().ToLowerInvariant())
                 || fear && save == SaveType.Will && player.Knows("Bravery");
@@ -101,6 +104,7 @@ namespace Tracefinder.Combat
 
         private void UseInitiativeFeatures()
         {
+            ApplyArmorRunes();
             foreach (Combatant unit in _order.ToList())
             {
                 if (unit.Knows("Vivacious Speed"))
@@ -299,9 +303,13 @@ namespace Tracefinder.Combat
                 extras += " Sneak Attack.";
             }
             if (weapon.HasTrait<BackstabberTrait>() && result.OffGuard)
-                bonus += (strike.Carried?.PotencyRune ?? 0) >= 3 ? 2 : 1;
+                bonus += (strike.RuneSource?.PotencyRune ?? 0) >= 3 ? 2 : 1;
             if (weapon.HasTrait<ForcefulTrait>() && !spec.IsReaction)
                 bonus += Math.Min(attacksBefore, 2) * weaponDice;
+            // Twin: druga taka sama broń w tej samej turze bije mocniej
+            if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
+                bonus += weaponDice;
+            typed.AddRange(RuneDamage(strike, target));
 
             foreach ((int amount, string type) in target.Effects.Where(e => e.Source == attacker).Select(e => e.SourceDamage).Where(d => d.Amount > 0))
             {
@@ -354,6 +362,11 @@ namespace Tracefinder.Combat
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;
+            if (strike.Carried != null)
+                attacker.Memory.StruckWith.Add(strike.Carried);
+            extras += WeaponPoisonAfter(attacker, target, strike, result);
+            if (result.Hit)
+                extras += RunesAfterHit(attacker, target, strike, critical, result);
             attacker.Memory.MissedWith = result.Hit ? null : strike.Weapon;
             bool melee = strike.Weapon.Kind == WeaponKind.Melee && !result.Thrown;
 
@@ -364,6 +377,8 @@ namespace Tracefinder.Combat
                 bool fumbled = result.Degree == DegreeOfSuccess.CriticalFailure && melee;
                 if (fumbled && target.Knows("Opportune Riposte"))
                     _pending.Enqueue(() => { if (ReactionStrike(target, attacker, "Opportune Riposte") is { Hit: true }) GainPanache(target); });
+                else if (fumbled && target.Knows("Twin Riposte") && target.Effects.Any(e => e.Name == "Twin Parry"))
+                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Twin Riposte"));
                 else if (fumbled && target.Knows("Dueling Riposte") && target.Effects.Any(e => e.Name == "Dueling Parry"))
                     _pending.Enqueue(() => ReactionStrike(target, attacker, "Dueling Riposte"));
                 return;

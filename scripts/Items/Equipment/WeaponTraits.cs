@@ -34,6 +34,8 @@ namespace Tracefinder.Items
     public sealed record TripTrait : WeaponTrait;
     public sealed record TwinTrait : WeaponTrait;
     public sealed record UnarmedTrait : WeaponTrait;
+    // Rodowód albo mnich: liczy się tylko do biegłości
+    public sealed record AncestralTrait(string Name) : WeaponTrait;
 
 
 // clasa pomocnicza

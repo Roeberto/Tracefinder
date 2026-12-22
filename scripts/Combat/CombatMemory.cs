@@ -42,6 +42,9 @@ namespace Tracefinder.Combat
         public bool SkipsResistance { get; init; }
         // Obrażenia przy zwykłej porażce
         public int GlancingDamage { get; init; }
+        // Rozbryzg bomby: dochodzi do trafienia raz, bez podwajania
+        public DamagePart Splash { get; init; }
+        public bool NoDamage { get; init; }
         public Dice.DiceSize? FatalDie { get; init; }
         // Ten sam rzut k20 porównany z drugim celem (Swipe, Impaling Finisher)
         public int? Natural { get; init; }
@@ -60,6 +63,7 @@ namespace Tracefinder.Combat
         // ---------- czyszczone na początku tury ----------
         public HashSet<Combatant> AttackedThisTurn { get; } = new();
         public Equipment.Weapon MissedWith { get; set; }
+        public HashSet<CarriedWeapon> StruckWith { get; } = new();
         public bool UsedFlourish { get; set; }
         public bool UsedFinisher { get; set; }
         public bool Sought { get; set; }
@@ -86,11 +90,13 @@ namespace Tracefinder.Combat
         public HashSet<string> UsedThisFight { get; } = new();
         public int RageCooldown { get; set; }
         public int DragonRoarCooldown { get; set; }
+        public int BreathCooldown { get; set; }
         public bool Delayed { get; set; }
 
         public void StartTurn()
         {
             AttackedThisTurn.Clear();
+            StruckWith.Clear();
             UsedThisTurn.Clear();
             MissedWith = null;
             UsedFlourish = UsedFinisher = Sought = UsedMaster = false;

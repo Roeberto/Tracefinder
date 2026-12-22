@@ -48,6 +48,8 @@ public class Dice
         }
     }
 
+    public static DiceSize SizeOf(int sides) => Enum.Parse<DiceSize>("D" + sides);
+
     public static int Roll(DiceSize diceSize, int diceNumber)
         {
             return Roll(NumerOfSides(diceSize), diceNumber);

@@ -537,8 +537,8 @@ namespace Tracefinder.Tests
             HashSet<string> used = new();
             for (int seed = 0; seed < 400 && used.Count < Encounter.AllActions.Count; seed++)
                 PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, 10, seed, used);
-            // Te wymagają rzadkich okoliczności i mają własne testy wyżej
-            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding"]).Except(NeedSetup));
+            // Te wymagają rzadkich okoliczności albo ekwipunku i mają własne testy
+            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
             Assert.True(missing == "", missing);
         }
     }

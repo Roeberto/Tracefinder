@@ -6,13 +6,13 @@ namespace Tracefinder.Gameplay
 	public static class Damage
 	{
 		// strikingDice: dodatkowe kości z runy Striking (0 brak, 1 striking, 2 greater, 3 major)
-		public static int Roll(Equipment.Weapon weapon, int bonus, DegreeOfSuccess degree, int strikingDice = 0)
+		public static int Roll(Equipment.Weapon weapon, int bonus, DegreeOfSuccess degree, int strikingDice = 0, Dice.DiceSize? twoHanded = null)
 		{
 			if (degree != DegreeOfSuccess.Success && degree != DegreeOfSuccess.CriticalSuccess)
 				return 0;
 
 			bool critical = degree == DegreeOfSuccess.CriticalSuccess;
-			Dice.DiceSize die = weapon.DamageDice;
+			Dice.DiceSize die = twoHanded ?? weapon.DamageDice;
 			int extraAfterDoubling = 0;
 
 			if (critical)

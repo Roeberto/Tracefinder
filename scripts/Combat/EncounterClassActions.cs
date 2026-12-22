@@ -309,7 +309,7 @@ namespace Tracefinder.Combat
             List<string> scared = new();
             foreach (Combatant foe in Watchers(c.Unit).Where(f => BattleGrid.DistanceFeet(c.Unit.Position, f.Position) <= 15 && !f.IsImmune("mental")).ToList())
             {
-                Check.Result save = AbilitySave(c.Unit, foe, SaveType.Will, dc, mental: true);
+                Check.Result save = AbilitySave(c.Unit, foe, SaveType.Will, dc, against: "mental");
                 if (save.Degree >= DegreeOfSuccess.Success)
                     continue;
                 Inflict(foe, Condition.Frightened, save.Degree == DegreeOfSuccess.CriticalFailure ? 2 : 1);
@@ -378,7 +378,7 @@ namespace Tracefinder.Combat
         private ActionResult BonMot(ActionContext c)
         {
             int bonus = SkillBonusFor(c.Unit, SkillName.Diplomacy, "Bon Mot", c.Target);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, true));
+            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
             Combatant hurt = roll.Degree == DegreeOfSuccess.CriticalFailure ? c.Unit : roll.Degree >= DegreeOfSuccess.Success ? c.Target : null;
             string text = $"{c.Unit.Name} rzuca ripostę: {RollText(roll, bonus)}.";
             if (hurt != null)
@@ -410,7 +410,7 @@ namespace Tracefinder.Combat
         {
             c.Unit.Memory.UsedThisFight.Add("perform:" + _order.IndexOf(c.Target));
             int bonus = SkillBonusFor(c.Unit, SkillName.Performance, "Perform", c.Target);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, true));
+            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
             string text = $"{c.Unit.Name} popisuje się przed {c.Target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && c.Unit.Knows("Fascinating Performance") && c.Target.Level <= c.Unit.Level && !c.Target.IsImmune("mental"))
             {

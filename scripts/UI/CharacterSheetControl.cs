@@ -223,13 +223,24 @@ namespace Tracefinder.UI
             foreach (CarriedWeapon weapon in _character.Inventory)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = weapon.Name, SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                row.AddChild(new Label { Text = weapon.FullName, SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
                 bool equipped = weapon == _character.EquippedWeapon;
                 Button button = new() { Text = equipped ? "Założona" : "Załóż", Disabled = equipped };
                 CarriedWeapon captured = weapon;
+                bool off = weapon == _character.OffHandWeapon;
+                if (off || _character.EquippedWeapon != null && _character.OffHandRefusal(weapon) == null)
+                {
+                    Button second = new() { Text = off ? "Odłóż" : "Druga ręka" };
+                    second.Pressed += () => Change(() =>
+                    {
+                        _character.OffHandWeapon = off ? null : captured;
+                        CharacterStorage.SaveIfAlreadyStored(_character);
+                    });
+                    row.AddChild(second);
+                }
                 button.Pressed += () => Change(() =>
                 {
-                    _character.EquippedWeapon = captured;
+                    _character.Wield(captured);
                     CharacterStorage.SaveIfAlreadyStored(_character);
                 });
                 row.AddChild(button);
@@ -239,7 +250,7 @@ namespace Tracefinder.UI
             foreach (Armor armor in _character.OwnedArmors)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = $"{armor.Name} (AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap})", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                row.AddChild(new Label { Text = $"{armor.Name} (AC +{armor.AcBonus + (_character.ArmorRuneSets.GetValueOrDefault(armor.Name)?.Potency ?? 0)}, limit ZRĘ {armor.DexCap})", SizeFlagsHorizontal = SizeFlags.ExpandFill });
                 bool worn = armor == _character.EquippedArmor;
                 Button button = new() { Text = worn ? "Założony" : "Załóż", Disabled = worn };
                 Armor captured = armor;
@@ -252,13 +263,25 @@ namespace Tracefinder.UI
                 list.AddChild(row);
             }
 
+            if (_character.Handwraps != null)
+                list.AddChild(new Label { Text = _character.Handwraps.FullName, AutowrapMode = TextServer.AutowrapMode.WordSmart });
             if (_character.HasShield)
-                list.AddChild(new Label { Text = $"Stalowa tarcza: {_character.ShieldHp} z {ShopCatalog.ShieldMaxHp} HP" });
-            foreach (KeyValuePair<string, int> potion in _character.Potions)
             {
-                if (potion.Value > 0)
-                    list.AddChild(new Label { Text = $"{potion.Key} x{potion.Value}" });
+                HBoxContainer row = new();
+                row.AddChild(new Label { Text = $"{_character.Shield.Name}: {_character.ShieldHp} z {_character.Shield.MaxHp} HP{(_character.ShieldInHand ? "" : ", schowana")}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                Button stow = new() { Text = _character.ShieldStowed ? "Noś w ręku" : "Schowaj" };
+                stow.Pressed += () => Change(() =>
+                {
+                    _character.ShieldStowed = !_character.ShieldStowed;
+                    CharacterStorage.SaveIfAlreadyStored(_character);
+                });
+                row.AddChild(stow);
+                list.AddChild(row);
             }
+            foreach (WornItem item in _character.Worn)
+                list.AddChild(new Label { Text = $"{item.Name}: {ItemText.Bonuses(item)}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            foreach (string item in ShopControl.OwnedItems(_character))
+                list.AddChild(new Label { Text = item, AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }
 
         private void FillFeatures()

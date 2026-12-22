@@ -469,10 +469,10 @@ namespace Tracefinder.Character
                 return false;
             return parts[1] switch
             {
-                "base" => Slugify(weapon.Name) == parts[2],
+                "base" => Slugify(weapon.Name) == parts[2] || parts[2] == "alchemical-bomb" && weapon.Group == WeaponGroup.Bomb,
                 "category" => weapon.Category.ToString().ToLowerInvariant() == parts[2],
                 "group" => weapon.Group.ToString().ToLowerInvariant() == parts[2],
-                "trait" => weapon.TraitList != null && weapon.TraitList.Any(t => t.GetType().Name.ToLowerInvariant() == parts[2].Replace("-", "") + "trait"),
+                "trait" => weapon.TraitList != null && weapon.TraitList.Any(t => t is AncestralTrait own ? own.Name == parts[2] : t.GetType().Name.ToLowerInvariant() == parts[2].Replace("-", "") + "trait"),
                 "usage" => parts[^1] == "2" && weapon.Handedness == WeaponHandedness.TwoHanded,
                 _ => false
             };

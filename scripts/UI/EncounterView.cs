@@ -23,6 +23,7 @@ namespace Tracefinder.UI
             Disarm,
             Medicine,
             Technique,
+            Item,
             Grapple
         }
 
@@ -42,6 +43,7 @@ namespace Tracefinder.UI
         private int _levelBeforeFight;
 
         private const double EnemyActionDelaySeconds = 0.45;
+        private const int SwapOffHand = 1000;
         private static readonly Regex DegreePattern = new("krytyczny sukces|krytyczna porażka|sukces|porażka");
         private static readonly Regex DamagePattern = new(@"obrażenia: \d+");
         private static readonly Color StrikeChip = new(0.11f, 0.17f, 0.42f);
@@ -112,7 +114,9 @@ namespace Tracefinder.UI
             GetNode<Button>("%EscapeButton").Pressed += () => Act(() => _encounter.Escape());
             GetNode<Button>("%CoverButton").Pressed += () => Act(() => _encounter.TakeCover());
             GetNode<Button>("%StandButton").Pressed += () => Act(() => _encounter.Stand());
-            GetNode<Button>("%PotionButton").Pressed += OnDrink;
+            GetNode<Button>("%PotionButton").Pressed += OnUseItem;
+            GetNode<Button>("%ItemListButton").Pressed += OnItemList;
+            GetNode<OptionButton>("%PotionOption").ItemSelected += _ => { _mode = Mode.None; Refresh(); };
             GetNode<Button>("%SwapButton").Pressed += OnSwap;
             GetNode<OptionButton>("%SpellOption").ItemSelected += _ => { RebuildRanks(); Refresh(); };
             GetNode<Button>("%EndTurnButton").Pressed += OnEndTurn;
@@ -319,19 +323,15 @@ namespace Tracefinder.UI
                 SetMode(Mode.Medicine);
         }
 
-        private void OnDrink()
-        {
-            OptionButton option = GetNode<OptionButton>("%PotionOption");
-            if (option.Selected >= 0)
-                Act(() => _encounter.DrinkPotion(ShopCatalog.Potions[option.GetItemId(option.Selected)]));
-        }
-
         private void OnSwap()
         {
             OptionButton option = GetNode<OptionButton>("%SwapOption");
             if (option.Selected < 0 || _encounter.Current is not PlayerCombatant player)
                 return;
-            Act(() => _encounter.EquipWeapon(player.Core.Inventory[option.GetItemId(option.Selected)]));
+            // Numery od SwapOffHand wzwyż oznaczają drugą rękę
+            int id = option.GetItemId(option.Selected);
+            CarriedWeapon weapon = player.Core.Inventory[id % SwapOffHand];
+            Act(() => id < SwapOffHand ? _encounter.EquipWeapon(weapon) : _encounter.EquipOffHand(player.Core.OffHandWeapon == weapon ? null : weapon));
             RebuildStrikeOptions();
             Refresh();
         }
@@ -438,6 +438,7 @@ namespace Tracefinder.UI
             ActionGroup.Class => "Klasa i featy",
             ActionGroup.Stance => "Postawa",
             ActionGroup.Skill => "Umiejętność",
+            ActionGroup.Item => "Przedmiot",
             _ => "Podstawowa"
         };
 
@@ -508,6 +509,10 @@ namespace Tracefinder.UI
 
         private IEnumerable<GridPos> SpellPreview(GridPos pos)
         {
+            if (_mode == Mode.Item)
+                return SelectedItem() is { Preview: not null } item && item.Refusal(pos) == null ? item.Preview(pos) : new List<GridPos>();
+            if (_mode == Mode.Technique && SelectedTechnique()?.Name == "Energy Breath")
+                return _encounter.BreathCells(pos);
             Spell spell = _mode == Mode.Spell ? SelectedSpell() : null;
             if (spell == null || _encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) != null)
                 return new List<GridPos>();
@@ -553,23 +558,15 @@ namespace Tracefinder.UI
             if (_encounter.Current is not PlayerCombatant)
                 return;
 
-            OptionButton potions = GetNode<OptionButton>("%PotionOption");
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
-            int chosenPotion = potions.Selected;
             string chosenSpell = SelectedSpell()?.Id;
-            potions.Clear();
             swap.Clear();
             spells.Clear();
 
             if (_encounter.Current is PlayerCombatant player)
             {
-                for (int i = 0; i < ShopCatalog.Potions.Count; i++)
-                {
-                    int count = player.Core.Potions.GetValueOrDefault(ShopCatalog.Potions[i].Name);
-                    if (count > 0)
-                        potions.AddItem($"{ShopCatalog.Potions[i].Name} x{count}", i);
-                }
+                RebuildItems(player);
                 for (int i = 0; i < player.Core.Inventory.Count; i++)
                 {
                     CarriedWeapon weapon = player.Core.Inventory[i];
@@ -577,6 +574,10 @@ namespace Tracefinder.UI
                         swap.AddItem(weapon.Name, i);
                     else if (player.DisarmedWeapon == weapon.Template)
                         swap.AddItem($"{weapon.Name} (zmiana chwytu)", i);
+                    if (weapon == player.Core.OffHandWeapon)
+                        swap.AddItem($"Odłóż z drugiej ręki: {weapon.Name}", i + SwapOffHand);
+                    else if (player.Core.EquippedWeapon != null && player.Core.OffHandRefusal(weapon) == null)
+                        swap.AddItem($"Druga ręka: {weapon.Name}", i + SwapOffHand);
                 }
                 RebuildTechniques(player);
                 _spells = Spellcasting.Castable(player.Core, player.ClassStats);
@@ -584,8 +585,6 @@ namespace Tracefinder.UI
                     spells.AddItem($"{spell.Name} ({SpellText.Rank(spell)})");
             }
 
-            if (chosenPotion >= 0 && chosenPotion < potions.ItemCount)
-                potions.Select(chosenPotion);
             int restored = _spells.FindIndex(s => s.Id == chosenSpell);
             if (restored >= 0)
                 spells.Select(restored);
@@ -637,6 +636,9 @@ namespace Tracefinder.UI
                 case Mode.Technique:
                     if (SelectedTechnique() is CombatAction technique)
                         UseTechnique(technique, pos);
+                    return;
+                case Mode.Item:
+                    UseSelectedItem(pos);
                     return;
                 case Mode.Medicine:
                     Combatant patient = _encounter.PatientAt(pos);
@@ -827,7 +829,7 @@ namespace Tracefinder.UI
             AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
             AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
-            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
+            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
         }
 
         private static void AddChip(HFlowContainer chips, string text, Color color)
@@ -870,9 +872,7 @@ namespace Tracefinder.UI
             GetNode<HBoxContainer>("%SwapRow").Visible = player != null && swap.ItemCount > 0;
             GetNode<Button>("%SwapButton").Disabled = !canAct;
 
-            OptionButton potions = GetNode<OptionButton>("%PotionOption");
-            GetNode<HBoxContainer>("%PotionRow").Visible = player != null && potions.ItemCount > 0;
-            GetNode<Button>("%PotionButton").Disabled = !canAct;
+            RefreshItems(player);
 
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
             GetNode<VBoxContainer>("%SpellBox").Visible = player != null && spells.ItemCount > 0;
@@ -939,6 +939,8 @@ namespace Tracefinder.UI
             }
             foreach (PersistentDamage persistent in unit.Persistent.Values)
                 states.Add($"obrażenia ciągłe ({DamageTypes.DisplayName(persistent.Type)})");
+            foreach (Affliction affliction in unit.Afflictions)
+                states.Add($"{affliction.Name}, etap {affliction.Stage}");
             foreach (ActiveEffect effect in unit.Effects)
                 states.Add($"{effect.Name} ({effect.DurationText})");
             return states.Count == 0 ? "" : $"\nStany: {string.Join(", ", states)}";
@@ -948,7 +950,7 @@ namespace Tracefinder.UI
         {
             int map = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), unit.Actions.AttacksThisTurn);
             int attack = unit.AttackBonus(strike, false);
-            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0);
+            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0);
             if (strike.Carried != null && !strike.Carried.IsLoaded)
                 return "Broń trzeba przygotować.";
             string traits = UiText.TraitList(strike.Weapon);
@@ -1004,6 +1006,10 @@ namespace Tracefinder.UI
                 case Mode.Technique:
                     if (SelectedTechnique() is CombatAction technique)
                         cells.UnionWith(_encounter.ActionCells(technique, strike));
+                    break;
+                case Mode.Item:
+                    if (SelectedItem() is { Refusal: not null } item)
+                        cells.UnionWith(System.Linq.Enumerable.Where(_encounter.Grid.AllCells(), p => item.Refusal(p) == null));
                     break;
                 case Mode.Medicine:
                     foreach (Combatant other in MedicineTargets())

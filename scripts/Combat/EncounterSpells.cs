@@ -18,6 +18,7 @@ namespace Tracefinder.Combat
         private sealed class Cast
         {
             public PlayerCombatant Caster { get; init; }
+            public Consumable Item { get; init; }
             public Spell Spell { get; init; }
             public int Rank { get; init; }
             public int Actions { get; init; }
@@ -280,7 +281,7 @@ namespace Tracefinder.Combat
             return CastSpellAt(spell, point, target, chosenRank, actions, choice);
         }
 
-        private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice)
+        private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice, SpellItem item = null, bool wand = false)
         {
             int cost = actions ?? spell.Actions;
             ActionResult refused = CheckHands(cost);
@@ -299,7 +300,7 @@ namespace Tracefinder.Combat
             if (caster.UsedHex && spell.IsHex)
                 return new ActionResult(false, "W jednej turze można rzucić tylko jeden heks.");
 
-            List<int> ranks = caster.Core.CastingRanks(spell, caster.ClassStats);
+            List<int> ranks = item != null ? [item.Rank] : caster.Core.CastingRanks(spell, caster.ClassStats);
             int rank = chosenRank ?? (ranks.Count > 0 ? ranks[0] : 0);
             if (!ranks.Contains(rank))
                 return new ActionResult(false, spell.IsFocus ? "Brak punktów skupienia." : $"Brak wolnych slotów na {spell.Name}.");
@@ -329,7 +330,12 @@ namespace Tracefinder.Combat
             bool reached = needsTarget && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster.Position, point) > baseRange
                 && spell.AreaAt(rank, cost)?.Shape is not ("cone" or "line");
             caster.Actions.UseMainAction(cost + (reached ? 1 : 0));
-            caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
+            if (item == null)
+                caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
+            else if (wand)
+                caster.Core.UseToday(item.Key);
+            else
+                caster.Core.Scrolls[item.Key]--;
             if (spell.IsHex)
                 caster.UsedHex = true;
 
@@ -512,10 +518,16 @@ namespace Tracefinder.Combat
         private Check.Result RollSave(Combatant unit, SaveType save, int dc, Spell spell, int rank, int bonus = 0)
         {
             bool mental = spell?.Traits.Contains("mental") == true;
-            Check.Result roll = Check.Roll(unit.SaveBonus(save, mental) + bonus, dc);
+            List<string> against = spell == null ? new() : ["magic", .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
+            if (spell?.Basic > 0 && save == SaveType.Reflex)
+                bonus += BulwarkBonus(unit);
+            Check.Result roll = Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus, dc);
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = TrySaveReaction(unit, roll, spell != null);
             roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
+            // Serene Mutagen od stopnia Greater
+            if (mental && roll.Degree == DegreeOfSuccess.Success && unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains("mental")))
+                roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
             // Incapacitation: cel o poziomie wyższym niż dwukrotność rangi ma wynik o stopień lepszy
             if (spell?.Traits.Contains("incapacitation") == true && unit.Level > rank * 2)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
@@ -643,6 +655,8 @@ namespace Tracefinder.Combat
             List<string> cured = new();
             foreach (string name in names)
             {
+                if (name is "poison" or "poisoned" && CurePoison(unit))
+                    cured.Add("trucizna");
                 if (name is "grabbed" or "restrained" && unit.IsHeld)
                 {
                     unit.BreakHold();
@@ -769,7 +783,7 @@ namespace Tracefinder.Combat
                     return (EffectEnd.SourceTurnEnd, cast.Spell.IsHostile ? 2 : 1);
             }
             if (rounds == 0)
-                rounds = cast.Spell.RoundsAt(cast.Rank);
+                rounds = cast.Item?.Rounds > 0 ? cast.Item.Rounds : cast.Spell.RoundsAt(cast.Rank);
             if (cast.Spell.IsComposition && rounds == 1 && cast.Caster.CompositionRounds > 0)
                 rounds = cast.Caster.CompositionRounds;
             if (rounds == 0)
@@ -785,6 +799,7 @@ namespace Tracefinder.Combat
                 Name = spell.Name,
                 Source = cast.Caster,
                 Spell = spell,
+                Item = cast.Item,
                 Rank = cast.Rank,
                 Dc = cast.Dc,
                 Save = spell.Save,
@@ -834,6 +849,14 @@ namespace Tracefinder.Combat
                 "heal" => $"+{modifier.Value} do leczenia",
                 "brand" => "piętno",
                 "dazzle" => "olśniewa sąsiadów",
+                "armor" => $"łuski: +{modifier.Value} do AC zamiast pancerza",
+                "upgrade" => "sukcesy w rzutach stają się krytyczne",
+                "cateye" => "widzi ukrytych do 30 stóp",
+                "bombcover" => "bomby omijają zasłonę",
+                "stonefist" => "kamienne pięści",
+                "keen" => "ostrze krytykuje przy 19",
+                "dull" => $"-{modifier.Value} obrażeń za kość broni",
+                "breath" => $"zionięcie {modifier.Value}k6 ({DamageTypes.DisplayName(modifier.Type)})",
                 "fortune" => "dwa rzuty na następny atak",
                 _ => modifier.Kind
             };
@@ -851,6 +874,13 @@ namespace Tracefinder.Combat
                 "saves" => "rzuty obronne",
                 "saves.mental" => "rzuty przeciw efektom psychicznym",
                 "will" => "Will",
+                "fortitude" => "Fortitude",
+                "reflex" => "Reflex",
+                "saves.poison" => "rzuty przeciw truciznom",
+                "saves.fear" => "rzuty przeciw strachowi",
+                "attack.unarmed" => "ataki bez broni",
+                "attack.dexterity" => "ataki ze Zręczności",
+                "escape" => "Escape",
                 "perception" => "Percepcja",
                 "skill" => "umiejętności",
                 "speed" => "szybkość",

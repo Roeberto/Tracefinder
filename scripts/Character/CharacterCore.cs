@@ -5,7 +5,7 @@ using Tracefinder.Items;
 
 namespace Tracefinder.Character
 {
-    public class CharacterCore
+    public partial class CharacterCore
     {
         public const int DefaultSpeedFeet = 25;
 
@@ -28,12 +28,8 @@ namespace Tracefinder.Character
         public Ancestry Ancestry { get; set; }
         public List<Feat> Feats = new();
         public List<CarriedWeapon> Inventory = new();
-        public CarriedWeapon EquippedWeapon { get; set; }
         public Armor EquippedArmor { get; set; }
         public List<Armor> OwnedArmors = new();
-        public bool HasShield { get; set; }
-        public int ShieldHp { get; set; } = ShopCatalog.ShieldMaxHp;
-        public Dictionary<string, int> Potions = new(); // nazwa mikstury i ile sztuk
         // Drużyna ma wspólną sakiewkę: towarzysze wskazują na ten sam obiekt co bohater
         public Purse Purse { get; set; } = new();
         public int Silver
@@ -59,7 +55,7 @@ namespace Tracefinder.Character
         {
             get
             {
-                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + Build(OwnClass).Flat("speed");
+                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + Build(OwnClass).Flat("speed") + ItemBonus("speed") + (ShieldInHand ? Shield.SpeedPenalty : 0);
                 if (EquippedArmor != null)
                 {
                     int penalty = EquippedArmor.SpeedPenalty;
@@ -71,9 +67,6 @@ namespace Tracefinder.Character
                 return Math.Max(5, speed);
             }
         }
-
-        // Tarcza poniżej progu jest uszkodzona i nie daje premii, dopóki kowal w osadzie jej nie naprawi
-        public bool ShieldUsable => HasShield && ShieldHp > ShopCatalog.ShieldBrokenThreshold;
 
         public bool HasFeat(Feat feat)
         {
@@ -103,6 +96,8 @@ namespace Tracefinder.Character
             hash.Add(Heritage);
             hash.Add(Background);
             hash.Add(EquippedWeapon?.Template);
+            foreach (WornItem item in Worn)
+                hash.Add(item);
             foreach (Feat feat in Feats)
                 hash.Add(feat);
             foreach (SkillName skill in ExtraTrainedSkills)
@@ -174,7 +169,10 @@ namespace Tracefinder.Character
         // Wylicz jaki jest dodatek do AbilityScore zależnie od lvl i proficiency
         public int AbilityModifier(AbilityScore ability)
         {
-            return ProficiencyMath.AbilityModifier(GetScore(ability));
+            int modifier = ProficiencyMath.AbilityModifier(GetScore(ability));
+            // Przedmiot apex: +1 do modyfikatora, a słabą cechę podnosi od razu do +4. Działa jeden na postać.
+            WornItem apex = Worn.Find(w => w.Apex != null);
+            return apex?.Apex == ability ? Math.Max(modifier + 1, 4) : modifier;
         }
 
         // Doomed obniża próg śmierci tylko na czas walki
@@ -188,15 +186,19 @@ namespace Tracefinder.Character
             return build.AncestryHitPoints + (AbilityModifier(AbilityScore.Constitution) + classStats.HitPointsPerLevel) * Level + build.Flat("hp");
         }
 
-        public int ComputeMaxAc(ClassStats classStats)
+        public int ComputeMaxAc(ClassStats classStats, int scales = 0)
         {
             int dexterity = AbilityModifier(AbilityScore.Dexterity);
+            // Łuski z Drakeheart Mutagen zastępują słabszy pancerz i ograniczają ZRĘ do +2
+            int item = Math.Max(ArmorItemBonus, scales);
+            if (scales > 0)
+                dexterity = Math.Min(dexterity, 2);
             if (EquippedArmor == null)
-                return 10 + dexterity + Bonus(classStats, ProficiencyStat.Unarmored);
+                return 10 + dexterity + Bonus(classStats, ProficiencyStat.Unarmored) + item;
 
             int capped = Math.Min(dexterity, EquippedArmor.DexCap);
             ProficiencyRank rank = Build(classStats).Rank("defense." + EquippedArmor.Category.ToString().ToLowerInvariant());
-            return 10 + capped + ProficiencyMath.Bonus(rank, Level) + EquippedArmor.AcBonus;
+            return 10 + capped + ProficiencyMath.Bonus(rank, Level) + item;
         }
 
         public int ComputeClassDc(ClassStats classStats)
@@ -206,22 +208,22 @@ namespace Tracefinder.Character
 
         public int ComputeFortitude(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution) + Build(classStats).Flat("save.fortitude");
+            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution) + Build(classStats).Flat("save.fortitude") + ItemBonus("saves");
         }
 
         public int ComputeReflex(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity) + Build(classStats).Flat("save.reflex");
+            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity) + Build(classStats).Flat("save.reflex") + ItemBonus("saves");
         }
 
         public int ComputeWill(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("save.will");
+            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("save.will") + ItemBonus("saves");
         }
 
         public int ComputePerception(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("perception");
+            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("perception") + ItemBonus("perception");
         }
 
         public int ComputeInitiative(ClassStats classStats)
@@ -344,6 +346,7 @@ namespace Tracefinder.Character
         public void Rest()
         {
             Health.FullRest();
+            RenewDailyItems();
             SpellSlotsUsed.Clear();
             CurriculumSlotsUsed.Clear();
             FontSlotsUsed = 0;
@@ -380,7 +383,7 @@ namespace Tracefinder.Character
             int bonus = ProficiencyMath.Bonus(rank, Level);
             int bonusFromAbilityScore = AbilityModifier(SkillCatalog.KeyAbilityFor(skill));
             int armorPenalty = attackTrait ? 0 : ArmorCheckPenalty(skill);
-            return bonus + bonusFromAbilityScore + armorPenalty;
+            return bonus + bonusFromAbilityScore + armorPenalty + ItemBonus("skill." + skill.ToString().ToLowerInvariant());
         }
 
         // Escape: atak bez broni (pięść jest finesse), Akrobatyka albo Atletyka, co lepsze. Test ma cechę attack, więc bez kary pancerza.
@@ -389,7 +392,7 @@ namespace Tracefinder.Character
             int unarmed = Bonus(classStats, ProficiencyStat.UnarmedAttacks)
                 + Math.Max(AbilityModifier(AbilityScore.Strength), AbilityModifier(AbilityScore.Dexterity));
             return Math.Max(unarmed, Math.Max(
-                ComputeSkillBonus(SkillName.Acrobatics, classStats, attackTrait: true),
+                ComputeSkillBonus(SkillName.Acrobatics, classStats, attackTrait: true) + ItemBonus("escape"),
                 ComputeSkillBonus(SkillName.Athletics, classStats, attackTrait: true)));
         }
 
@@ -456,7 +459,8 @@ namespace Tracefinder.Character
             if (weapon.Kind == WeaponKind.Melee && !thrown && weapon.HasTrait<FinesseTrait>() && ClassID == ClassList.Rogue.Name && HasOption("Thief"))
                 return Math.Max(strength, AbilityModifier(AbilityScore.Dexterity));
 
-            if (weapon.Kind == WeaponKind.Melee || thrown)
+            // Oszczep i inna broń miotana jest dystansowa, ale dodaje Siłę jak rzut
+            if (weapon.Kind == WeaponKind.Melee || thrown || weapon.HasTrait<ThrownTrait>())
                 return strength;
 
             if (weapon.HasTrait<PropulsiveTrait>())

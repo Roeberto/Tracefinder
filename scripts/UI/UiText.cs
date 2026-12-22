@@ -100,6 +100,12 @@ namespace Tracefinder.UI
                     return $"Deadly {Die(deadly.Die)}";
                 case FatalTrait fatal:
                     return $"Fatal {Die(fatal.Die)}";
+                case TwoHandTrait twoHand:
+                    return $"Two-Hand {Die(twoHand.Die)}";
+                case JoustingTrait jousting:
+                    return $"Jousting {Die(jousting.Die)}";
+                case AncestralTrait own:
+                    return char.ToUpperInvariant(own.Name[0]) + own.Name[1..];
                 case VersatileTrait versatile:
                     return $"Versatile {versatile.Damage.ToString().Substring(0, 1)}";
                 case VolleyTrait volley:

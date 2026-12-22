@@ -37,7 +37,7 @@ namespace Tracefinder.Combat
             {
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
                     continue;
-                int change = skipResistance ? 0 : target.Weakness(part.Type) - target.Resistance(part.Type);
+                int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
                 total += Math.Max(part.Amount + change, 0);
             }
             if (total <= 0)
@@ -151,10 +151,12 @@ namespace Tracefinder.Combat
         public int ConcealmentDc(Combatant attacker, Combatant target)
         {
             bool seesInvisible = attacker.HasModifier("see");
+            // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
+            bool catEye = attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 30;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
-                return HiddenDc;
+                return catEye ? ConcealedDc : HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
-                return ConcealedDc;
+                return catEye && !attacker.Has(Condition.Dazzled) ? 0 : ConcealedDc;
             return 0;
         }
 
@@ -182,6 +184,8 @@ namespace Tracefinder.Combat
             unit.Memory.StartTurn();
             if (unit.Memory.RageCooldown > 0)
                 unit.Memory.RageCooldown--;
+            if (unit.Memory.BreathCooldown > 0)
+                unit.Memory.BreathCooldown--;
             if (unit.Memory.DragonRoarCooldown > 0)
                 unit.Memory.DragonRoarCooldown--;
             // Revitalizing Rage: wystarczy jedna tura bez szału
@@ -205,7 +209,8 @@ namespace Tracefinder.Combat
 
             if (unit.CannotReact)
                 unit.Actions.UseReaction();
-            if (unit.Has(Condition.Quickened))
+            // Quickstrike daje akcję tylko na atak; uproszczenie: tak jak Haste także na ruch
+            if (unit.Has(Condition.Quickened) || unit is PlayerCombatant armed && (armed.Core.EquippedWeapon?.HasRune("quickstrike") == true || armed.Core.OffHandWeapon?.HasRune("quickstrike") == true))
                 unit.Actions.GrantHaste();
             if (unit.IsHelpless)
             {
@@ -233,6 +238,7 @@ namespace Tracefinder.Combat
                 // Po Delay obrażenia ciągłe zadziałały już przy odłożeniu tury
                 if (!unit.Memory.Delayed)
                     TickPersistentDamage(unit);
+                TickAfflictions(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
                 RepeatSaves(unit);

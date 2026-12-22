@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Gameplay;
+using Tracefinder.Items;
 
 namespace Tracefinder.Combat
 {
@@ -54,13 +55,14 @@ namespace Tracefinder.Combat
 
     public record PersistentDamage(string Type, string Formula);
 
-    public readonly record struct DamagePart(int Amount, string Type);
+    public readonly record struct DamagePart(int Amount, string Type, bool IgnoresResistance = false);
 
     public class ActiveEffect
     {
         public string Name { get; init; } = "";
         public Combatant Source { get; init; }
         public Spell Spell { get; init; }
+        public Consumable Item { get; init; } // przedmiot, z którego pochodzi efekt
         public int Rank { get; init; }
         public int Dc { get; init; }
         public SaveType Save { get; init; }

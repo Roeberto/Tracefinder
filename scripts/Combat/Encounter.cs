@@ -541,7 +541,7 @@ namespace Tracefinder.Combat
 
             unit.Actions.UseMainAction(1);
             unit.ShieldRaised = true;
-            return Done($"{unit.Name} podnosi tarczę (+{ShopCatalog.ShieldAcBonus} do AC).");
+            return Done($"{unit.Name} podnosi tarczę (+{unit.ShieldAcBonus} do AC).");
         }
 
         public ActionResult EquipWeapon(CarriedWeapon weapon)
@@ -563,7 +563,7 @@ namespace Tracefinder.Combat
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} przerywa dobywanie {weapon.Name}.");
 
-            player.Core.EquippedWeapon = weapon;
+            player.Core.Wield(weapon);
             // Dobycie dowolnej broni kończy stan wytrącenia; inaczej późniejsze RecoverWeapon
             // mogłoby podmienić nową broń na starą.
             player.DisarmedWeapon = null;
@@ -768,15 +768,7 @@ namespace Tracefinder.Combat
         }
 
         // Tarcza i broń albo broń dwuręczna zajmują obie ręce.
-        private static bool HasFreeHand(PlayerCombatant player)
-        {
-            CarriedWeapon equipped = player.Core.EquippedWeapon;
-            if (equipped == null)
-                return true;
-            if (equipped.Template.HandsToCarry >= 2)
-                return false;
-            return !player.HasShield;
-        }
+        private static bool HasFreeHand(PlayerCombatant player) => player.Core.HasFreeHand;
 
         private static int ManeuverBonus(ManeuverType type, Combatant attacker, Combatant target, ManeuverSetup setup)
         {
@@ -961,7 +953,7 @@ namespace Tracefinder.Combat
         private static int EscapeBonus(Combatant unit)
         {
             return unit is PlayerCombatant player
-                ? player.Core.ComputeEscapeBonus(player.ClassStats)
+                ? player.Core.ComputeEscapeBonus(player.ClassStats) + player.Bonus("escape")
                 : unit.Strikes.Select(s => unit.AttackBonus(s, false)).DefaultIfEmpty(unit.SaveBonus(SaveType.Reflex)).Max();
         }
 
@@ -1135,29 +1127,6 @@ namespace Tracefinder.Combat
         {
             string sign = bonus >= 0 ? "+" : "-";
             return $"{attacker.Name} {verb} {target.Name}: {roll.Natural} {sign} {Math.Abs(bonus)} = {roll.Total} przeciw DC {roll.Dc}, {DegreeName(roll.Degree)}.{extras}";
-        }
-
-        public ActionResult DrinkPotion(Potion potion)
-        {
-            ActionResult refused = CheckHands(1);
-            if (refused != null)
-                return refused;
-
-            if (Current is not PlayerCombatant player || player.Core.Potions.GetValueOrDefault(potion.Name) <= 0)
-                return new ActionResult(false, "Nie ma takiej mikstury.");
-
-            player.Actions.UseMainAction(1);
-            ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
-            if (reaction == ReactiveStrikeOutcome.UnitFell)
-                return Done($"{player.Name} pada, zanim wypije miksturę.");
-
-            player.Core.Potions[potion.Name]--;
-            if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
-                return Done($"{player.Name} przerywa picie {potion.Name}; mikstura przepada.");
-
-            int healed = Dice.Roll(potion.Die, potion.Dice) + potion.Flat;
-            player.Health.HealDamage(healed);
-            return Done($"{player.Name} pije {potion.Name} i odzyskuje {healed} HP.");
         }
 
         // Null oznacza, że Battle Medicine można teraz użyć na tym celu

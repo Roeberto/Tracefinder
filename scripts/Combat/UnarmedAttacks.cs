@@ -12,6 +12,9 @@ namespace Tracefinder.Combat
         public static readonly Equipment.Weapon Fist = Make("Fist", Dice.DiceSize.D4, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed);
         private static readonly Equipment.Weapon PowerfulFist = Make("Fist", Dice.DiceSize.D6, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed);
 
+        // Stone Fist Elixir
+        private static readonly Equipment.Weapon StoneFist = Make("Fist", Dice.DiceSize.D6, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Unarmed);
+
         public static readonly IReadOnlyList<Stance> Stances =
         [
             new("Crane Stance", Make("Crane Wing", Dice.DiceSize.D6, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed), true),
@@ -80,7 +83,7 @@ namespace Tracefinder.Combat
             };
         }
 
-        public static Equipment.Weapon FistOf(Combatant unit) => unit.Knows("Powerful Fist") ? PowerfulFist : Fist;
+        public static Equipment.Weapon FistOf(Combatant unit) => unit.HasModifier("stonefist") ? StoneFist : unit.Knows("Powerful Fist") ? PowerfulFist : Fist;
 
         public static bool IsAnimalAttack(Equipment.Weapon weapon) => AnimalWeapons.Values.Any(list => list.Contains(weapon));
 
@@ -90,20 +93,28 @@ namespace Tracefinder.Combat
             List<StrikeOption> strikes = new();
             Stance stance = unit.Stance;
             if (stance is { Exclusive: true })
-                return [new StrikeOption(stance.Weapon.Name, stance.Weapon, null, null)];
+                return [Unarmed(unit, stance.Weapon)];
 
             string animal = unit.IsRaging && unit.Knows("Animal Instinct")
                 ? unit.Build.Choices.FirstOrDefault(c => c.Definition.Flag == "animalInstinct")?.Value : null;
             CarriedWeapon weapon = unit.Core.EquippedWeapon;
             if (animal != null && AnimalWeapons.TryGetValue((animal, unit.Level >= 7), out List<Equipment.Weapon> attacks))
-                strikes.AddRange(attacks.Select(w => new StrikeOption(w.Name, w, null, null)));
-            else if (weapon != null)
-                strikes.Add(new StrikeOption(weapon.Name, weapon.Template, weapon, null));
+                strikes.AddRange(attacks.Select(w => Unarmed(unit, w)));
+            else
+            {
+                foreach (CarriedWeapon held in new[] { weapon, unit.Core.OffHandWeapon }.Where(w => w != null))
+                    strikes.Add(new StrikeOption(held.Name, held.Template, held, null));
+            }
+            // Bestial Mutagen: jego kości nie rosną od runy striking
+            foreach (Consumable mutagen in unit.Effects.Where(e => e.Item != null).Select(e => e.Item))
+                strikes.AddRange(mutagen.Attacks.Select(w => Unarmed(unit, w) with { FixedDice = true }));
             if (stance?.Weapon != null)
-                strikes.Add(new StrikeOption(stance.Weapon.Name, stance.Weapon, null, null));
+                strikes.Add(Unarmed(unit, stance.Weapon));
             Equipment.Weapon fist = FistOf(unit);
-            strikes.Add(new StrikeOption(fist.Name, fist, null, null));
+            strikes.Add(Unarmed(unit, fist));
             return strikes;
         }
+
+        private static StrikeOption Unarmed(PlayerCombatant unit, Equipment.Weapon weapon) => new(weapon.Name, weapon, null, null, Wraps: unit.Core.Handwraps);
     }
 }

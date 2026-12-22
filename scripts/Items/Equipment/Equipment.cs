@@ -11,6 +11,8 @@ namespace Tracefinder.Items
         public class Weapon
         {
             public string Name;
+            public string Text = "";
+            public bool IsCommon = true;
             public WeaponCategory Category;
             public WeaponGroup Group;
             public WeaponKind Kind;

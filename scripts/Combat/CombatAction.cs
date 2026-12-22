@@ -18,7 +18,8 @@ namespace Tracefinder.Combat
         Basic,
         Skill,
         Class,
-        Stance
+        Stance,
+        Item
     }
 
     // Jakiej broni wymaga Strike wchodzący w skład akcji
@@ -33,6 +34,8 @@ namespace Tracefinder.Combat
         FreeHand,
         OneHanded,
         Precise,
+        TwoWeapons,
+        Parry,
         Stance
     }
 
@@ -58,6 +61,8 @@ namespace Tracefinder.Combat
         public StrikeNeed Need { get; init; }
         // Cecha klasy albo feat, który daje akcję; null oznacza akcję dostępną każdemu
         public string Requires { get; init; }
+        // Akcja z przedmiotu: widoczna tylko dla tego, kto go ma
+        public Func<Combatant, bool> Available { get; init; }
         public bool Flourish { get; init; }
         public bool Press { get; init; }
         public bool Finisher { get; init; }

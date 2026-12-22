@@ -178,10 +178,16 @@ layout_mode = 2
 size_flags_horizontal = 3
 clip_text = true
 
+[node name="ItemListButton" type="Button" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/PotionRow"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Opis"
+custom_minimum_size = Vector2(60, 0)
+
 [node name="PotionButton" type="Button" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box/PotionRow"]
 unique_name_in_owner = true
 layout_mode = 2
-text = "Wypij"
+text = "Użyj"
 custom_minimum_size = Vector2(86, 0)
 
 [node name="TechniqueBox" type="VBoxContainer" parent="Root/ActionPanel/Body/Box"]

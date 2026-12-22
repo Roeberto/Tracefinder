@@ -27,7 +27,7 @@ namespace Tracefinder.World
 
     public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site);
 
-    public record VictoryReward(int Silver, int LevelsGained, Potion Potion, bool CampaignComplete);
+    public record VictoryReward(int Silver, int LevelsGained, Consumable Potion, bool CampaignComplete);
 
     public record TreatmentResult(CharacterCore Patient, HealingResult Result);
 
@@ -317,11 +317,11 @@ namespace Tracefinder.World
             int silver = Rewards.TreasureGp(levelBeforeFight, plan.Threat) * ShopCatalog.SilverPerGold * TreasureMultiplier;
             Hero.Silver += silver;
 
-            Potion potion = null;
+            Consumable potion = null;
             if (Roller.Next(100) < PotionDropPercent)
             {
-                potion = ShopCatalog.Potions.Last(p => p.ItemLevel <= Math.Max(PartyLevel, 1));
-                Hero.Potions[potion.Name] = Hero.Potions.GetValueOrDefault(potion.Name) + 1;
+                potion = FoundItem();
+                Hero.AddItem(potion);
             }
 
             int levels = Math.Max(PartyLevel - levelBeforeFight, 0);
@@ -339,6 +339,16 @@ namespace Tracefinder.World
                     Completed = true;
             }
             return new VictoryReward(silver, levels, potion, Completed);
+        }
+
+        // Połowa znalezisk to mikstury leczenia, a reszta dowolny zwykły przedmiot zużywalny z poziomu drużyny (własna zasada, nie PF2e)
+        private Consumable FoundItem()
+        {
+            int level = Math.Max(PartyLevel, 1);
+            if (Roller.Next(2) == 0)
+                return ShopCatalog.Potions.Last(p => p.ItemLevel <= level);
+            List<Consumable> fitting = ItemCatalog.Consumables.Where(c => c.IsCommon && c.ItemLevel <= level && c.ItemLevel >= level - 3).ToList();
+            return fitting[Roller.Next(fitting.Count)];
         }
 
         // Po wygranej drużyna cuci nieprzytomnych. Umarłego ratują jego Hero Pointy, a bez nich czeka na wskrzeszenie w osadzie.
@@ -390,7 +400,7 @@ namespace Tracefinder.World
             {
                 member.Rest();
                 if (member.HasShield)
-                    member.ShieldHp = ShopCatalog.ShieldMaxHp;
+                    member.ShieldHp = member.Shield.MaxHp;
             }
         }
 

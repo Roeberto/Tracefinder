@@ -1,5 +1,6 @@
-using System.Collections.Generic;
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.Items;
@@ -7,10 +8,12 @@ using Tracefinder.World;
 
 namespace Tracefinder.UI
 {
+    // Sklep: krótkie listy są od razu na ekranie, a długie katalogi otwierają się w oknie wyboru
     public partial class ShopControl : Control
     {
         private CharacterCore _hero;
         private ClassStats _class;
+        private OptionPicker _picker;
 
         public override void _Ready()
         {
@@ -24,6 +27,7 @@ namespace Tracefinder.UI
                 GetNode<Label>("%ShopMessage").Text = "";
                 Refresh();
             });
+            _picker = OptionPicker.AddTo(this);
             Refresh();
         }
 
@@ -54,6 +58,39 @@ namespace Tracefinder.UI
             list.AddChild(row);
         }
 
+        private static void AddHeading(VBoxContainer list, string text)
+        {
+            list.AddChild(new HSeparator());
+            list.AddChild(new Label { Text = text, ThemeTypeVariation = "SideTitle", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+        }
+
+        private static void AddNote(VBoxContainer list, string text) => list.AddChild(new Label { Text = text, AutowrapMode = TextServer.AutowrapMode.WordSmart });
+
+        // Przycisk otwierający katalog; zakup następuje po wybraniu pozycji w oknie
+        private void AddCatalog(VBoxContainer list, string text, string nodeName, Func<IEnumerable<PickEntry>> entries, Func<string, bool> buy)
+        {
+            Button button = new() { Text = text, Name = nodeName };
+            button.Pressed += () =>
+            {
+                List<PickEntry> all = entries().ToList();
+                if (all.Count == 0)
+                    GetNode<Label>("%ShopMessage").Text = "Sprzedawca nie ma teraz nic odpowiedniego.";
+                else
+                    _picker.Open(text.TrimEnd('.'), all, value => Apply(() => buy(value)));
+            };
+            list.AddChild(button);
+        }
+
+        private string Priced(string name, int level, int price)
+        {
+            string note = price > _hero.Silver ? ", za drogie" : "";
+            return $"{name} ({(level > 0 ? $"poz. {level}, " : "")}{UiText.Money(price)}{note})";
+        }
+
+        private PickEntry Entry(ItemData item, string summary, int? price = null) => new(item.Name, Priced(item.Name, item.ItemLevel, price ?? item.PriceSp), ItemText.Describe(item, summary));
+
+        // ---------- pancerz i tarcza ----------
+
         private void FillArmor()
         {
             VBoxContainer list = GetNode<VBoxContainer>("%ArmorList");
@@ -70,7 +107,7 @@ namespace Tracefinder.UI
                 ProficiencyRank rank = _class.ArmorRankAt(armor.Category, _hero.Level);
                 string note = rank == ProficiencyRank.Untrained ? ", brak biegłości" : "";
                 string text = $"{armor.Name}: AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap}, {ArmorPenalties(armor)}{note}, {UiText.Money(armor.PriceSp)}";
-                string nodeName = "Armor" + armor.Name.Replace(" ", "");
+                string nodeName = "Armor" + armor.Name.Replace(" ", "").Replace("'", "");
                 if (_hero.OwnedArmors.Contains(armor))
                 {
                     bool worn = _hero.EquippedArmor == armor;
@@ -85,6 +122,7 @@ namespace Tracefinder.UI
                     AddRow(list, text, "Kup", _hero.Silver >= armor.PriceSp, () => Apply(() => Shop.BuyArmor(_hero, captured)), nodeName);
                 }
             }
+            FillArmorRunes(list);
         }
 
         // Skrócony opis kar pancerza w sklepie: testy, szybkość i wymagany modyfikator Siły.
@@ -93,70 +131,186 @@ namespace Tracefinder.UI
             return $"kary testów {armor.CheckPenalty}, szybkość {armor.SpeedPenalty} stóp, wymóg SIŁ {UiText.Signed(armor.StrengthRequired)}";
         }
 
+        private void AddUpgrade(VBoxContainer list, string kind, int current, string text, bool possible, Func<bool> buy, string nodeName)
+        {
+            if (Shop.NextRune(kind, current) is not (Rune next, int price) || !Shop.IsAvailable(next.ItemLevel, _hero))
+                return;
+            AddRow(list, $"{next.Name}: {text}, {UiText.Money(price)}", "Kup", possible && _hero.Silver >= price, () => Apply(buy), nodeName);
+        }
+
+        private void FillArmorRunes(VBoxContainer list)
+        {
+            // Pierwsza runa pancerza pojawia się dopiero w towarze dla poziomu 4
+            if (_hero.EquippedArmor == null || _hero.EquippedArmorRunes == null && !Shop.IsAvailable(ItemCatalog.FundamentalRune("armor-potency", 1).ItemLevel, _hero))
+                return;
+            ArmorRunes runes = _hero.EquippedArmorRunes;
+            AddHeading(list, $"Runy pancerza ({_hero.EquippedArmor.Name})");
+            if (runes?.Potency > 0)
+                AddNote(list, $"Założone: potency +{runes.Potency}" + (runes.Resilient > 0 ? $", resilient +{runes.Resilient}" : "") + string.Concat(runes.Properties.Select(r => $", {r.Name}")));
+            AddUpgrade(list, "armor-potency", runes?.Potency ?? 0, "premia do AC", true, () => Shop.BuyArmorPotency(_hero), "ArmorRunePotency");
+            AddUpgrade(list, "resilient", runes?.Resilient ?? 0, "premia do rzutów obronnych", runes?.Potency > 0, () => Shop.BuyResilient(_hero), "ArmorRuneResilient");
+            if (runes?.Potency > 0)
+            {
+                AddCatalog(list, "Runa właściwości pancerza...", "ArmorProperties",
+                    () => ItemCatalog.File.Runes.Where(r => Shop.IsOffered(r, _hero) && Shop.ArmorPropertyRefusal(_hero, r) == null).Select(r => Entry(r, ItemText.Summary(r), Shop.PropertyPrice(runes.Properties, r))),
+                    name => Shop.BuyArmorProperty(_hero, ItemCatalog.FindRune(name)));
+            }
+        }
+
+        // ---------- broń ----------
+
         private void FillWeapons()
         {
             VBoxContainer list = GetNode<VBoxContainer>("%WeaponList");
             Clear(list);
-            foreach (Equipment.Weapon weapon in WeaponList.All)
+            AddCatalog(list, "Kup broń...", "BuyWeapon",
+                () => WeaponList.All.Where(w => w.IsCommon).Select(w => new PickEntry(w.Name, WeaponLabel(w), ItemText.Describe(w))),
+                name => Shop.BuyWeapon(_hero, WeaponList.Named(name)));
+            foreach (CarriedWeapon weapon in _hero.Inventory)
             {
-                Equipment.Weapon captured = weapon;
-                CarriedWeapon owned = _hero.Inventory.Find(w => w.Template == weapon);
-                string text = $"{weapon.Name}: {UiText.DamageText(weapon, 0)}, {UiText.Money(ShopCatalog.WeaponPriceSp(weapon))}";
-                string nodeName = "Weapon" + weapon.Name;
-                if (owned != null)
+                CarriedWeapon captured = weapon;
+                bool held = _hero.EquippedWeapon == weapon;
+                bool off = _hero.OffHandWeapon == weapon;
+                AddRow(list, $"{weapon.FullName}: {UiText.DamageText(weapon.Template, 0, weapon.StrikingRune)}", held ? "W ręku" : "Weź", !held, () => Apply(() =>
                 {
-                    bool held = _hero.EquippedWeapon == owned;
-                    AddRow(list, text, held ? "W ręku" : "Weź", !held, () => Apply(() =>
+                    _hero.Wield(captured);
+                    return true;
+                }), "Weapon" + weapon.Name.Replace(" ", ""));
+                if (off || _hero.EquippedWeapon != null && _hero.OffHandRefusal(weapon) == null)
+                {
+                    AddRow(list, off ? "    w drugiej ręce" : "    do drugiej ręki", off ? "Odłóż" : "Weź", true, () => Apply(() =>
                     {
-                        _hero.EquippedWeapon = owned;
+                        _hero.OffHandWeapon = off ? null : captured;
                         return true;
-                    }), nodeName);
-                }
-                else
-                {
-                    AddRow(list, text, "Kup", _hero.Silver >= ShopCatalog.WeaponPriceSp(weapon), () => Apply(() => Shop.BuyWeapon(_hero, captured)), nodeName);
+                    }));
                 }
             }
 
-            CarriedWeapon held2 = _hero.EquippedWeapon;
-            list.AddChild(new HSeparator());
-            list.AddChild(new Label { Text = held2 == null ? "Runy: najpierw weź broń do ręki." : $"Runy broni w ręku ({held2.Name})" });
-            if (held2 == null)
-                return;
-
-            if (held2.PotencyRune == 0 && Shop.IsAvailable(ShopCatalog.PotencyRuneLevel, _hero))
-                AddRow(list, $"Potency +1: premia do ataku, {UiText.Money(ShopCatalog.PotencyRunePriceSp)}", "Kup", _hero.Silver >= ShopCatalog.PotencyRunePriceSp, () => Apply(() => Shop.BuyPotencyRune(_hero, held2)), "RunePotency");
-            if (held2.PotencyRune > 0 && held2.StrikingRune == 0 && Shop.IsAvailable(ShopCatalog.StrikingRuneLevel, _hero))
-                AddRow(list, $"Striking: dodatkowa kość obrażeń, {UiText.Money(ShopCatalog.StrikingRunePriceSp)}", "Kup", _hero.Silver >= ShopCatalog.StrikingRunePriceSp, () => Apply(() => Shop.BuyStrikingRune(_hero, held2)), "RuneStriking");
-            if (held2.PotencyRune > 0)
-                list.AddChild(new Label { Text = $"Założone: potency +{held2.PotencyRune}" + (held2.StrikingRune > 0 ? ", striking" : "") });
+            foreach (CarriedWeapon weapon in new[] { _hero.EquippedWeapon, _hero.OffHandWeapon, _hero.Handwraps }.Where(w => w != null))
+                FillWeaponRunes(list, weapon, weapon == _hero.EquippedWeapon ? "" : weapon == _hero.OffHandWeapon ? "Off" : "Wraps");
+            if (_hero.EquippedWeapon == null)
+                AddNote(list, "Runy: najpierw weź broń do ręki.");
+            WeaponData wraps = ItemCatalog.File.Handwraps;
+            if (_hero.Handwraps == null && Shop.IsAvailable(wraps.ItemLevel, _hero))
+                AddRow(list, $"{wraps.Name}: runy dla ataków bez broni, {UiText.Money(wraps.PriceSp)}", "Kup", _hero.Silver >= wraps.PriceSp, () => Apply(() => Shop.BuyHandwraps(_hero)), "BuyHandwraps");
         }
+
+        private string WeaponLabel(Equipment.Weapon weapon)
+        {
+            string note = _hero.Build(_class).WeaponRank(weapon) == ProficiencyRank.Untrained ? ", brak biegłości" : "";
+            return Priced($"{weapon.Name} {UiText.DamageText(weapon, 0)}{note}", 0, ShopCatalog.WeaponPriceSp(weapon));
+        }
+
+        private void FillWeaponRunes(VBoxContainer list, CarriedWeapon weapon, string suffix)
+        {
+            AddHeading(list, $"Runy: {weapon.FullName}");
+            AddUpgrade(list, "potency", weapon.PotencyRune, "premia do ataku i miejsce na runę", true, () => Shop.BuyPotencyRune(_hero, weapon), "RunePotency" + suffix);
+            AddUpgrade(list, "striking", weapon.StrikingRune, "dodatkowa kość obrażeń", weapon.PotencyRune > 0, () => Shop.BuyStrikingRune(_hero, weapon), "RuneStriking" + suffix);
+            if (weapon.PotencyRune > 0)
+            {
+                AddCatalog(list, "Runa właściwości...", "Properties" + suffix,
+                    () => ItemCatalog.File.Runes.Where(r => Shop.IsOffered(r, _hero) && Shop.PropertyRefusal(weapon, r) == null).Select(r => Entry(r, ItemText.Summary(r), Shop.PropertyPrice(weapon.PropertyRunes, r))),
+                    name => Shop.BuyPropertyRune(_hero, weapon, ItemCatalog.FindRune(name)));
+                return;
+            }
+            CarriedWeapon source = weapon == _hero.Handwraps ? null : _hero.Inventory.Where(w => w != weapon && w.PotencyRune > 0).OrderByDescending(Shop.TransferPrice).FirstOrDefault();
+            if (source != null)
+                AddRow(list, $"Przenieś runy z: {source.FullName}, {UiText.Money(Shop.TransferPrice(source))}", "Przenieś", _hero.Silver >= Shop.TransferPrice(source), () => Apply(() => Shop.TransferRunes(_hero, source, weapon)), "Transfer" + suffix);
+        }
+
+        // ---------- reszta ----------
 
         private void FillOther()
         {
             VBoxContainer list = GetNode<VBoxContainer>("%OtherList");
             Clear(list);
-            foreach (Potion potion in ShopCatalog.Potions)
+            foreach (Consumable potion in ShopCatalog.Potions.Where(p => Shop.IsAvailable(p.ItemLevel, _hero)))
             {
-                Potion captured = potion;
-                if (!Shop.IsAvailable(potion.ItemLevel, _hero))
-                    continue;
-                int count = _hero.Potions.GetValueOrDefault(potion.Name);
-                string flat = potion.Flat > 0 ? $"+{potion.Flat}" : "";
-                string text = $"{potion.Name} ({potion.Dice}{potion.Die.ToString().ToLowerInvariant()}{flat} HP), masz {count}, {UiText.Money(potion.PriceSp)}";
+                Consumable captured = potion;
+                string text = $"{potion.Name} ({potion.HealingFormula.Replace('d', 'k')} HP), masz {_hero.Potions.GetValueOrDefault(potion.Name)}, {UiText.Money(potion.PriceSp)}";
                 AddRow(list, text, "Kup", _hero.Silver >= potion.PriceSp, () => Apply(() => Shop.BuyPotion(_hero, captured)), "Potion" + potion.Name.Replace(" ", ""));
             }
+            AddCatalog(list, "Mikstury, eliksiry i oleje...", "BuyElixir", () => Consumables(c => !c.IsBomb && !c.IsPoison), BuyConsumable);
+            AddCatalog(list, "Bomby i trucizny...", "BuyBomb", () => Consumables(c => c.IsBomb || c.IsPoison), BuyConsumable);
+            if (Spellcasting.IsCaster(_class))
+            {
+                AddCatalog(list, "Zwoje...", "BuyScroll", () => SpellItems(false), key => Shop.BuyScroll(_hero, SpellItem.Parse(key)));
+                AddCatalog(list, "Różdżki...", "BuyWand", () => SpellItems(true), key => Shop.BuyWand(_hero, SpellItem.Parse(key)));
+            }
 
-            list.AddChild(new HSeparator());
+            FillShields(list);
+            FillWorn(list);
+            FillBag(list);
+        }
+
+        private IEnumerable<PickEntry> Consumables(Func<Consumable, bool> match)
+        {
+            return ItemCatalog.Consumables.Where(c => match(c) && Shop.IsOffered(c, _hero)).OrderBy(c => c.ItemLevel).ThenBy(c => c.Name).Select(c => Entry(c, ItemText.Summary(c)));
+        }
+
+        private bool BuyConsumable(string name) => Shop.BuyPotion(_hero, ItemCatalog.Find(name));
+
+        private IEnumerable<PickEntry> SpellItems(bool wand)
+        {
+            for (int rank = 1; rank <= (wand ? SpellSlots.MaxRank - 1 : SpellSlots.MaxRank); rank++)
+            {
+                int level = wand ? ShopCatalog.WandLevel(rank) : ShopCatalog.ScrollLevel(rank);
+                if (!Shop.IsAvailable(level, _hero))
+                    yield break;
+                int price = wand ? ShopCatalog.WandPriceSp(rank) : ShopCatalog.ScrollPriceSp(rank);
+                foreach (Spell spell in SpellItem.Offered(_hero, _class, rank))
+                    yield return new PickEntry(new SpellItem(spell, rank).Key, Priced($"{spell.Name}, ranga {rank}", level, price), SpellText.EntryFor(spell).Details);
+            }
+        }
+
+        private void FillShields(VBoxContainer list)
+        {
+            AddHeading(list, "Tarcza");
             if (_hero.HasShield)
             {
-                string state = _hero.ShieldUsable ? "sprawna" : "uszkodzona, odpoczynek w osadzie ją naprawi";
-                list.AddChild(new Label { Text = $"Stalowa tarcza: {_hero.ShieldHp} z {ShopCatalog.ShieldMaxHp} HP, {state}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                string state = !_hero.ShieldUsable ? "uszkodzona, odpoczynek w osadzie ją naprawi" : _hero.ShieldInHand ? "sprawna" : "nie w ręku, bo obie są zajęte";
+                AddNote(list, $"{_hero.Shield.Name}: AC +{_hero.Shield.AcBonus}, twardość {_hero.Shield.Hardness}, {_hero.ShieldHp} z {_hero.Shield.MaxHp} HP, {state}");
             }
             else
             {
-                AddRow(list, $"Stalowa tarcza: AC +{ShopCatalog.ShieldAcBonus} po podniesieniu, {UiText.Money(ShopCatalog.ShieldPriceSp)}", "Kup", _hero.Silver >= ShopCatalog.ShieldPriceSp, () => Apply(() => Shop.BuyShield(_hero)), "BuyShield");
+                ShieldItem steel = ShopCatalog.SteelShield;
+                AddRow(list, $"{steel.Name}: AC +{steel.AcBonus} po podniesieniu, {UiText.Money(steel.PriceSp)}", "Kup", _hero.Silver >= steel.PriceSp, () => Apply(() => Shop.BuyShield(_hero)), "BuyShield");
             }
+            AddCatalog(list, "Inne tarcze...", "BuyOtherShield",
+                () => ShopCatalog.Shields.Where(s => s != _hero.Shield && Shop.IsOffered(s, _hero)).Select(s => Entry(s, $"AC +{s.AcBonus}, twardość {s.Hardness}, {s.MaxHp} HP. Stara tarcza idzie w rozliczeniu za pół ceny.", Shop.ShieldPriceFor(_hero, s))),
+                name => Shop.BuyShield(_hero, ShopCatalog.Shields.First(s => s.Name == name)));
+        }
+
+        private void FillWorn(VBoxContainer list)
+        {
+            AddHeading(list, $"Przedmioty noszone ({_hero.Worn.Count} z {CharacterCore.MaxWornItems})");
+            foreach (WornItem item in _hero.Worn)
+            {
+                WornItem captured = item;
+                AddRow(list, $"{item.Name}: {ItemText.Bonuses(item)}", $"Sprzedaj ({UiText.Money(item.PriceSp / 2)})", true, () => Apply(() => Shop.SellWorn(_hero, captured)));
+            }
+            AddCatalog(list, "Kup przedmiot noszony...", "BuyWorn",
+                () => ItemCatalog.File.Worn.Where(w => Shop.IsOffered(w, _hero) && Shop.WornRefusal(_hero, w) == null).OrderBy(w => w.ItemLevel).Select(w => Entry(w, ItemText.Bonuses(w))),
+                name => Shop.BuyWorn(_hero, ItemCatalog.File.Worn.First(w => w.Name == name)));
+        }
+
+        private void FillBag(VBoxContainer list)
+        {
+            List<string> owned = OwnedItems(_hero);
+            if (owned.Count == 0)
+                return;
+            AddHeading(list, "W torbie");
+            AddNote(list, string.Join(", ", owned));
+        }
+
+        // Rzeczy zużywalne wraz ze zwojami, różdżkami i zapasem alchemika
+        public static List<string> OwnedItems(CharacterCore core)
+        {
+            List<string> owned = core.Potions.Where(p => p.Value > 0).Select(p => $"{p.Key} x{p.Value}").ToList();
+            owned.AddRange(core.Infused.Where(p => p.Value > 0).Select(p => $"{p.Key} x{p.Value} (do odpoczynku)"));
+            owned.AddRange(core.Scrolls.Where(p => p.Value > 0).Select(p => $"{SpellItem.Parse(p.Key)?.ScrollName} x{p.Value}"));
+            owned.AddRange(core.Wands.Select(key => $"{SpellItem.Parse(key)?.WandName}{(core.UsedToday(key) > 0 ? " (zużyta do odpoczynku)" : "")}"));
+            return owned;
         }
 
         private static void Clear(Node node)

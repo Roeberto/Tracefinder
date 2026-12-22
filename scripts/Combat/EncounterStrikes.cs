@@ -113,10 +113,16 @@ namespace Tracefinder.Combat
             }
 
             if (ranged)
+            {
                 strike.Carried?.Fire();
+                if (weapon.HasTrait<ThrownTrait>() && strike.Carried?.HasRune("returning") == true)
+                    strike.Carried.Reload();
+            }
             else if (thrown)
             {
                 strike.Carried?.MarkThrown();
+                if (strike.Carried?.HasRune("returning") == true)
+                    strike.Carried.Reload();
                 // Rzut zużywa amunicję niezależnie od tego, czy trafił.
                 (attacker as MonsterCombatant)?.SpendThrownAmmo();
             }
@@ -209,6 +215,8 @@ namespace Tracefinder.Combat
             if (spec.IgnoresCover || spec.IgnoresLesserCover && cover == CoverLevel.Lesser)
                 cover = CoverLevel.None;
             int coverBonus = CoverBonus(cover);
+            if (weapon.Group == WeaponGroup.Bomb)
+                coverBonus = Math.Max(coverBonus - attacker.ModifierValue("bombcover"), 0);
             int circumstance = CircumstanceArmor(target, coverBonus);
             int armorClass = target.ArmorClass + circumstance - (offGuard ? 2 : 0);
             if (rangedAttack)
@@ -246,17 +254,21 @@ namespace Tracefinder.Combat
                 extras += " Hero Point: przerzut.";
             }
 
+            roll = AdjustCritical(attacker, target, strike, roll, thrown, ref extras);
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             result.Roll = roll;
             result.OffGuard = offGuard;
 
-            int strikingDice = Math.Max(strike.Carried?.StrikingRune ?? 0, BonusWeaponDice(attacker)) + spec.ExtraDice;
+            int strikingDice = (strike.FixedDice ? 0 : Math.Max(strike.RuneSource?.StrikingRune ?? 0, BonusWeaponDice(attacker))) + spec.ExtraDice;
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<DamagePart> typed = new();
             int damageBonus = attacker.DamageBonus(strike, thrown) + spec.DamageModifier;
+            damageBonus -= attacker.ModifierValue("dull") * (weapon.DiceNumber + strikingDice);
             if (roll.Degree >= DegreeOfSuccess.Success)
                 damageBonus += StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref extras);
-            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : weapon, damageBonus, roll.Degree, strikingDice);
+            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : weapon, damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike));
+            if (spec.NoDamage)
+                amount = 0;
             if (roll.Degree == DegreeOfSuccess.Failure)
                 amount = spec.GlancingDamage;
             amount = TryShieldBlock(target, amount, ref extras);
@@ -266,6 +278,7 @@ namespace Tracefinder.Combat
             {
                 List<DamagePart> parts = StrikeDamage(attacker, target, amount, strike.DamageTypeOr(type), critical);
                 parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
+                AddSplash(parts, spec.Splash);
                 amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance);
                 if (!rangedAttack)
                     extras += TakeThorns(attacker, target);
@@ -296,7 +309,7 @@ namespace Tracefinder.Combat
         private static int CircumstanceArmor(Combatant target, int coverBonus)
         {
             int own = target.CircumstanceBonus("ac");
-            int shield = target.ShieldRaised && target.HasShield ? ShopCatalog.ShieldAcBonus : 0;
+            int shield = target.ShieldRaised && target.HasShield ? target.ShieldAcBonus : 0;
             return Math.Max(Math.Max(shield, coverBonus), own) - own;
         }
 
@@ -334,7 +347,7 @@ namespace Tracefinder.Combat
                 ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
-                ("tarcza", 2, canShield)
+                ("tarcza", target.ShieldAcBonus, canShield)
             ];
             foreach ((string name, int bonus, bool usable) in options)
             {
@@ -383,7 +396,7 @@ namespace Tracefinder.Combat
                 target.ExtraBlockReady = false;
             else
                 target.Actions.UseReaction();
-            int reduced = Math.Max(amount - ShopCatalog.ShieldHardness, 0);
+            int reduced = Math.Max(amount - target.ShieldHardness, 0);
             if (target is PlayerCombatant player)
                 player.DamageShield(reduced);
             extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń.";

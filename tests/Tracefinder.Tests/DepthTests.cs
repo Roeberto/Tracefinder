@@ -457,7 +457,7 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(6);
             CharacterCore core = Core(ClassList.Fighter);
-            Potion potion = ShopCatalog.Potions[1];
+            Consumable potion = ShopCatalog.Potions[1];
             core.Potions[potion.Name] = 1;
             core.Health.TakeDamage(1);
             PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
@@ -477,7 +477,7 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(1);
             CharacterCore core = Core(ClassList.Fighter);
-            Potion potion = ShopCatalog.Potions[1];
+            Consumable potion = ShopCatalog.Potions[1];
             core.Potions[potion.Name] = 1;
             PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
             MonsterCombatant guard = Dummy(1, 0, reactive: true, attackBonus: 100);
@@ -497,7 +497,7 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(1);
             CharacterCore core = Core(ClassList.Fighter);
-            Potion potion = ShopCatalog.Potions[1];
+            Consumable potion = ShopCatalog.Potions[1];
             core.Potions[potion.Name] = 1;
             core.Health.TakeDamage(1);
             PlayerCombatant hero = new(core, ClassList.Fighter, new GridPos(0, 0));
@@ -751,7 +751,7 @@ namespace Tracefinder.Tests
         {
             Dice.SetSeed(12);
             CharacterCore core = Core(ClassList.Fighter);
-            Potion potion = ShopCatalog.Potions[1];
+            Consumable potion = ShopCatalog.Potions[1];
             core.Potions[potion.Name] = 1;
             core.Health.TakeDamage(10);
             int before = core.Health.CurrentHp;

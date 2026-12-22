@@ -51,9 +51,20 @@ namespace Tracefinder.Character
         Dictionary<int, int> CurriculumSlotsUsed = null,
         Dictionary<int, List<string>> KnownSpells = null,
         int FocusSpent = 0,
-        bool BondedItemDrained = false);
+        bool BondedItemDrained = false,
+        string ShieldName = null,
+        bool ShieldStowed = false,
+        int OffHandWeaponIndex = -1,
+        WeaponSave Handwraps = null,
+        Dictionary<string, ArmorRuneSave> ArmorRunes = null,
+        List<string> Worn = null,
+        Dictionary<string, int> Infused = null,
+        Dictionary<string, int> Scrolls = null,
+        List<string> Wands = null,
+        Dictionary<string, int> DailyUses = null);
 
-    public record WeaponSave(string Name, int PotencyRune, int StrikingRune);
+    public record WeaponSave(string Name, int PotencyRune, int StrikingRune, List<string> Runes = null);
+    public record ArmorRuneSave(int Potency, int Resilient, List<string> Properties);
 
     // Zapis postaci jako pliki JSON. Starsze pliki bez ekwipunku i HP wczytują się jako postać w pełni sił.
     public class CharacterRepository
@@ -142,7 +153,7 @@ namespace Tracefinder.Character
                 new Dictionary<SkillName, ProficiencyRank>(c.SkillIncreases),
                 c.SkillIncreasesUsed,
                 c.AttributeBoosts.ToList(),
-                c.Inventory.Select(w => new WeaponSave(w.Name, w.PotencyRune, w.StrikingRune)).ToList(),
+                c.Inventory.Select(ToSave).ToList(),
                 c.Inventory.IndexOf(c.EquippedWeapon),
                 c.EquippedArmor?.Name,
                 c.OwnedArmors.Select(a => a.Name).ToList(),
@@ -165,7 +176,50 @@ namespace Tracefinder.Character
                 new Dictionary<int, int>(c.CurriculumSlotsUsed),
                 c.KnownSpells.ToDictionary(p => p.Key, p => p.Value.ToList()),
                 c.FocusSpent,
-                c.BondedItemDrained);
+                c.BondedItemDrained,
+                c.Shield?.Name,
+                c.ShieldStowed,
+                c.Inventory.IndexOf(c.OffHandWeapon),
+                c.Handwraps == null ? null : ToSave(c.Handwraps),
+                c.ArmorRuneSets.ToDictionary(p => p.Key, p => new ArmorRuneSave(p.Value.Potency, p.Value.Resilient, p.Value.Properties.Select(r => r.Name).ToList())),
+                c.Worn.Select(w => w.Name).ToList(),
+                new Dictionary<string, int>(c.Infused),
+                new Dictionary<string, int>(c.Scrolls),
+                c.Wands.ToList(),
+                new Dictionary<string, int>(c.DailyUses));
+        }
+
+        private static WeaponSave ToSave(CarriedWeapon weapon)
+        {
+            return new WeaponSave(weapon.Name, weapon.PotencyRune, weapon.StrikingRune, weapon.PropertyRunes.Select(r => r.Name).ToList());
+        }
+
+        private static CarriedWeapon FromSave(WeaponSave saved, Equipment.Weapon template)
+        {
+            CarriedWeapon weapon = new(template) { PotencyRune = saved.PotencyRune, StrikingRune = saved.StrikingRune };
+            weapon.PropertyRunes.AddRange((saved.Runes ?? new List<string>()).Select(ItemCatalog.FindRune).Where(r => r != null));
+            return weapon;
+        }
+
+        private static void LoadGear(CharacterCore core, CharacterSave s)
+        {
+            core.ShieldStowed = s.ShieldStowed;
+            if (s.Handwraps != null)
+                core.Handwraps = FromSave(s.Handwraps, WeaponList.Handwraps);
+            foreach (KeyValuePair<string, ArmorRuneSave> saved in s.ArmorRunes ?? new Dictionary<string, ArmorRuneSave>())
+            {
+                ArmorRunes runes = new() { Potency = saved.Value.Potency, Resilient = saved.Value.Resilient };
+                runes.Properties.AddRange((saved.Value.Properties ?? new List<string>()).Select(ItemCatalog.FindRune).Where(r => r != null));
+                core.ArmorRuneSets[saved.Key] = runes;
+            }
+            core.Worn.AddRange((s.Worn ?? new List<string>()).Select(n => ItemCatalog.File.Worn.Find(w => w.Name == n)).Where(w => w != null));
+            core.Wands.AddRange((s.Wands ?? new List<string>()).Where(k => SpellItem.Parse(k) != null));
+            foreach (KeyValuePair<string, int> infused in s.Infused ?? new Dictionary<string, int>())
+                core.Infused[infused.Key] = infused.Value;
+            foreach (KeyValuePair<string, int> scroll in s.Scrolls ?? new Dictionary<string, int>())
+                core.Scrolls[scroll.Key] = scroll.Value;
+            foreach (KeyValuePair<string, int> used in s.DailyUses ?? new Dictionary<string, int>())
+                core.DailyUses[used.Key] = used.Value;
         }
 
         public static CharacterCore FromSave(CharacterSave s)
@@ -185,7 +239,8 @@ namespace Tracefinder.Character
                 SelectedKeyAbility = s.KeyAbility,
                 Ancestry = AncestryList.All.FirstOrDefault(a => a.Name == s.AncestryName),
                 SkillIncreasesUsed = s.SkillIncreasesUsed,
-                HasShield = s.HasShield,
+                // Starsze zapisy znały tylko stalową tarczę
+                Shield = s.HasShield ? ShopCatalog.Shields.FirstOrDefault(i => i.Name == s.ShieldName) ?? ShopCatalog.SteelShield : null,
                 ShieldHp = s.ShieldHp,
                 Silver = s.Silver,
                 FontSlotsUsed = s.FontSlotsUsed,
@@ -215,6 +270,7 @@ namespace Tracefinder.Character
             foreach (KeyValuePair<SkillName, ProficiencyRank> increase in s.SkillIncreases ?? new Dictionary<SkillName, ProficiencyRank>())
                 core.SkillIncreases[increase.Key] = increase.Value;
 
+            LoadGear(core, s);
             LoadWeapons(core, s);
 
             foreach (string featName in s.FeatNames ?? new List<string>())
@@ -262,7 +318,7 @@ namespace Tracefinder.Character
         {
             if (s.Weapons == null)
             {
-                Equipment.Weapon weapon = WeaponList.All.FirstOrDefault(w => w.Name == s.WeaponName);
+                Equipment.Weapon weapon = WeaponList.Named(s.WeaponName);
                 if (weapon != null)
                 {
                     core.EquippedWeapon = new CarriedWeapon(weapon);
@@ -273,12 +329,14 @@ namespace Tracefinder.Character
 
             foreach (WeaponSave saved in s.Weapons)
             {
-                Equipment.Weapon template = WeaponList.All.FirstOrDefault(w => w.Name == saved.Name);
+                Equipment.Weapon template = WeaponList.Named(saved.Name);
                 if (template != null)
-                    core.Inventory.Add(new CarriedWeapon(template) { PotencyRune = saved.PotencyRune, StrikingRune = saved.StrikingRune });
+                    core.Inventory.Add(FromSave(saved, template));
             }
             if (s.EquippedWeaponIndex >= 0 && s.EquippedWeaponIndex < core.Inventory.Count)
                 core.EquippedWeapon = core.Inventory[s.EquippedWeaponIndex];
+            if (s.OffHandWeaponIndex >= 0 && s.OffHandWeaponIndex < core.Inventory.Count)
+                core.OffHandWeapon = core.Inventory[s.OffHandWeaponIndex];
         }
     }
 }

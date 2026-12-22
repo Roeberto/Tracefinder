@@ -157,7 +157,7 @@ namespace Tracefinder.Tests
         [Fact]
         public void ManipulateInGrabNeedsFlatCheck()
         {
-            Potion potion = ShopCatalog.Potions[0];
+            Consumable potion = ShopCatalog.Potions[0];
             int lost = 0;
             for (int seed = 0; seed < 100; seed++)
             {

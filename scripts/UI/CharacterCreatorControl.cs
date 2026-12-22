@@ -32,7 +32,7 @@ namespace Tracefinder.UI
             _picker = OptionPicker.AddTo(this);
             _build = new BuildPanel(_picker, Refresh, true);
 
-            foreach (Equipment.Weapon weapon in WeaponList.All)
+            foreach (Equipment.Weapon weapon in StartingWeapons)
                 _weapon.AddItem(weapon.Name);
             _weapon.ItemSelected += index =>
             {
@@ -82,17 +82,20 @@ namespace Tracefinder.UI
             // Postać sprzed przyrostów cech zaczyna rozdawanie od nowa
             _core.AttributePlan ??= new AttributePlan();
             _name.Text = _core.Name;
-            int weapon = WeaponList.All.ToList().FindIndex(w => w.Name == _core.EquippedWeapon?.Name);
+            int weapon = StartingWeapons.FindIndex(w => w.Name == _core.EquippedWeapon?.Name);
             _weapon.Select(Math.Max(weapon, 0));
             if (weapon < 0)
                 SetWeapon(0);
             OnBasicsChanged();
         }
 
+        // Rzadsza broń jest tylko w danych, nie w kreatorze
+        private static readonly List<Equipment.Weapon> StartingWeapons = WeaponList.All.Where(w => w.IsCommon).ToList();
+
         private void SetWeapon(int index)
         {
             _core.Inventory.Clear();
-            _core.EquippedWeapon = new CarriedWeapon(WeaponList.All[index]);
+            _core.EquippedWeapon = new CarriedWeapon(StartingWeapons[index]);
             _core.Inventory.Add(_core.EquippedWeapon);
         }
 

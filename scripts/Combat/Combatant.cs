@@ -14,8 +14,11 @@ namespace Tracefinder.Combat
     }
 
     // Monster jest ustawiony tylko dla potworów, Carried tylko dla postaci gracza
-    public record StrikeOption(string Name, Equipment.Weapon Weapon, CarriedWeapon Carried, MonsterStrike Monster, string EnergyType = null)
+    public record StrikeOption(string Name, Equipment.Weapon Weapon, CarriedWeapon Carried, MonsterStrike Monster, string EnergyType = null, CarriedWeapon Wraps = null, bool FixedDice = false)
     {
+        // Runy z broni, z owijek przy ataku bez broni albo premia z bomby
+        public CarriedWeapon RuneSource => Carried ?? Wraps;
+
         // Typ obrażeń, którego broń nie zna, np. ogień żywiołaka
         public string DamageTypeOr(WeaponDamageType type) => EnergyType ?? type.ToString().ToLowerInvariant();
     }
@@ -133,18 +136,31 @@ namespace Tracefinder.Combat
 
         public int AttackBonus(StrikeOption strike, bool thrown)
         {
-            return BaseAttackBonus(strike, thrown) + BonusWithItem(ItemAttackBonus(strike), "attack", IsRangedAttack(strike, thrown) ? "attack.ranged" : "attack.melee");
+            return BaseAttackBonus(strike, thrown) + BonusWithItem(ItemAttackBonus(strike), AttackStats(strike, thrown));
         }
+
+        private string[] AttackStats(StrikeOption strike, bool thrown)
+        {
+            List<string> stats = ["attack", IsRangedAttack(strike, thrown) ? "attack.ranged" : "attack.melee"];
+            if (strike.Weapon.HasTrait<UnarmedTrait>())
+                stats.Add("attack.unarmed");
+            if (UsesDexterity(strike, thrown))
+                stats.Add("attack.dexterity");
+            return stats.ToArray();
+        }
+
+        protected virtual bool UsesDexterity(StrikeOption strike, bool thrown) => false;
 
         public int DamageBonus(StrikeOption strike, bool thrown)
         {
             return BaseDamageBonus(strike, thrown) + Bonus("damage", IsRangedAttack(strike, thrown) ? "damage.ranged" : "damage.melee");
         }
 
-        public int SaveBonus(SaveType save, bool mental = false)
+        // against: przed czym jest rzut, np. mental, poison, fear albo magic
+        public int SaveBonus(SaveType save, params string[] against)
         {
             string name = save.ToString().ToLowerInvariant();
-            return BaseSaveBonus(save) + (mental ? Bonus("saves", name, "saves.mental") : Bonus("saves", name));
+            return BaseSaveBonus(save) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
         }
 
         private static bool IsRangedAttack(StrikeOption strike, bool thrown) => thrown || strike.Weapon.Kind == WeaponKind.Ranged;
@@ -152,6 +168,7 @@ namespace Tracefinder.Combat
         // Premia przedmiotu już wliczona w wartość bazową; większa z zaklęcia ją zastępuje, a nie dodaje się
         protected virtual int ItemAttackBonus(StrikeOption strike) => 0;
         protected virtual int ItemArmorBonus => 0;
+        protected virtual int OwnItemBonus(string stat) => 0;
 
         // ---------- efekty i stany ----------
 
@@ -237,7 +254,7 @@ namespace Tracefinder.Combat
         public bool HasModifier(string kind) => ModifiersOf(kind).Any();
 
         // Premie i kary jednego rodzaju się nie sumują: liczy się największa premia i największa kara każdego typu
-        public int Bonus(params string[] stats) => BonusWithItem(stats.Contains("ac") ? ItemArmorBonus : 0, stats);
+        public int Bonus(params string[] stats) => BonusWithItem(stats.Contains("ac") ? ItemArmorBonus : stats.Select(OwnItemBonus).DefaultIfEmpty(0).Max(), stats);
 
         // Najwyższa premia sytuacyjna z efektów; zasłona i tarcza nie sumują się z nią
         public int CircumstanceBonus(string stat)
@@ -311,6 +328,10 @@ namespace Tracefinder.Combat
         public virtual bool HasReactiveStrike => false;
         public virtual bool HasShieldBlock => false;
         public virtual bool HasShield => false;
+        public virtual int ShieldAcBonus => ShopCatalog.ShieldAcBonus;
+        public virtual int ShieldHardness => ShopCatalog.ShieldHardness;
+        // Trucizny, które właśnie działają na jednostkę
+        public List<Affliction> Afflictions { get; } = new();
         public virtual bool HasViciousSwing => false;
         public virtual bool HasNimbleDodge => false;
         public virtual bool HasReactiveShield => false;
@@ -363,12 +384,27 @@ namespace Tracefinder.Combat
         public FormStats Form => Effects.Select(e => e.Form).FirstOrDefault(f => f != null);
         public override int BaseSpeedFeet => Form?.SpeedFeet ?? _core.SpeedFeet;
         public override int BaseArmorClass => Form != null ? Form.ArmorClass + Level
-            : _core.ComputeMaxAc(_classStats) - (Stance?.Feat == "Mountain Stance" ? Math.Max(_core.AbilityModifier(AbilityScore.Dexterity) - (Knows("Mountain Stronghold") ? 1 : 0), 0) : 0);
+            : _core.ComputeMaxAc(_classStats, ModifierValue("armor")) - (Stance?.Feat == "Mountain Stance" ? Math.Max(_core.AbilityModifier(AbilityScore.Dexterity) - (Knows("Mountain Stronghold") ? 1 : 0), 0) : 0);
         public override int BasePerception => _core.ComputePerception(_classStats);
         public override int InitiativeBonus => _core.ComputeInitiative(_classStats);
-        protected override int ItemAttackBonus(StrikeOption strike) => strike.Carried?.PotencyRune ?? 0;
-        protected override int ItemArmorBonus => Form != null ? 0 : _core.EquippedArmor?.AcBonus ?? 0;
-        protected override IReadOnlyDictionary<string, int> OwnResistances => _core.Build(_classStats).Resistances;
+        protected override int ItemAttackBonus(StrikeOption strike) => strike.RuneSource?.PotencyRune ?? 0;
+        protected override bool UsesDexterity(StrikeOption strike, bool thrown) => strike.Monster == null && _core.AttackAbility(strike.Weapon, thrown) == AbilityScore.Dexterity;
+        protected override int OwnItemBonus(string stat) => stat is "fortitude" or "reflex" or "will" ? _core.ItemBonus("saves") : _core.ItemBonus(stat);
+        protected override int ItemArmorBonus => Form != null ? 0 : Math.Max(_core.ArmorItemBonus, ModifierValue("armor"));
+        protected override IReadOnlyDictionary<string, int> OwnResistances
+        {
+            get
+            {
+                Dictionary<string, int> own = _core.Build(_classStats).Resistances;
+                List<(string Type, int Value)> runes = _core.ArmorProperties.Where(r => r.Resistance != null).Select(r => r.Resistance.Value).ToList();
+                if (runes.Count == 0)
+                    return own;
+                Dictionary<string, int> all = new(own);
+                foreach ((string type, int value) in runes)
+                    all[type] = Math.Max(all.GetValueOrDefault(type), value);
+                return all;
+            }
+        }
         public int SpellAttack => _core.ComputeSpellAttack(_classStats) + Bonus("spell");
         public int SpellDc => _core.ComputeSpellDc(_classStats) + Bonus("spell");
         public int SkillBonus(SkillName skill, bool attackTrait = false) =>
@@ -376,7 +412,9 @@ namespace Tracefinder.Combat
         public override string Token => _classStats.Token;
         public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
-        public override bool HasShield => _core.ShieldUsable;
+        public override bool HasShield => _core.ShieldUsable && _core.ShieldInHand;
+        public override int ShieldAcBonus => _core.Shield?.AcBonus ?? 0;
+        public override int ShieldHardness => _core.Shield?.Hardness ?? 0;
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);
         public override bool HasReactiveShield => _core.HasFeat(FeatList.ReactiveShield);
@@ -416,7 +454,7 @@ namespace Tracefinder.Combat
             if (strike.Monster != null)
                 return strike.Monster.AttackBonus > 0 ? strike.Monster.AttackBonus : OwnAttackBonus();
             if (strike.Carried == null)
-                return _core.ComputeAttackBonus(strike.Weapon, _classStats, thrown);
+                return _core.ComputeAttackBonus(strike.Weapon, _classStats, thrown) + (strike.Wraps?.PotencyRune ?? 0);
             return _core.ComputeAttackBonus(strike.Carried, _classStats, thrown) + DisarmPenalty(strike.Weapon);
         }
 

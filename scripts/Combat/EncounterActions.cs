@@ -21,7 +21,7 @@ namespace Tracefinder.Combat
         // Akcje, które ta jednostka zna, także gdy teraz nie może ich użyć
         public List<CombatAction> KnownActions(Combatant unit)
         {
-            return AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).ToList();
+            return AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)
@@ -54,7 +54,9 @@ namespace Tracefinder.Combat
                 StrikeNeed.Ranged => !melee,
                 StrikeNeed.Unarmed => melee && weapon.HasTrait<UnarmedTrait>(),
                 StrikeNeed.TwoHanded => melee && strike.Carried != null && weapon.HandsToAttack == 2,
-                StrikeNeed.OneHanded => melee && strike.Carried != null && weapon.HandsToAttack == 1 && unit is PlayerCombatant { HasShield: false },
+                StrikeNeed.OneHanded => melee && strike.Carried != null && weapon.HandsToAttack == 1 && unit is PlayerCombatant holder && HasFreeHand(holder),
+                StrikeNeed.TwoWeapons => strike.Carried != null && unit is PlayerCombatant { Core.HasTwoMeleeWeapons: true },
+                StrikeNeed.Parry => melee && strike.Carried != null && weapon.HasTrait<ParryTrait>(),
                 StrikeNeed.FreeHand => melee && unit is PlayerCombatant player && HasFreeHand(player),
                 StrikeNeed.Precise => IsPreciseWeapon(weapon, false),
                 StrikeNeed.Stance => unit.Stance?.Weapon == weapon,
@@ -70,6 +72,8 @@ namespace Tracefinder.Combat
             StrikeNeed.FreeHand => "Potrzebna jest wolna ręka.",
             StrikeNeed.Precise => "Potrzebna jest broń wręcz agile albo finesse.",
             StrikeNeed.Stance => "Potrzebna jest odpowiednia postawa.",
+            StrikeNeed.TwoWeapons => "Potrzebne są dwie bronie wręcz, po jednej w każdej ręce.",
+            StrikeNeed.Parry => "Potrzebna jest broń z cechą parry.",
             _ => "Brak odpowiedniej broni."
         };
 
@@ -82,6 +86,8 @@ namespace Tracefinder.Combat
             Combatant unit = Current;
             if (action.Requires != null && !action.Requires.Split('|').Any(unit.Knows))
                 return $"Ta postać nie zna {action.Name}.";
+            if (action.Available != null && !action.Available(unit))
+                return "Brak przedmiotu, który daje tę akcję.";
             bool attacks = action.Need != StrikeNeed.None;
             if (unit.IsRestrained && (attacks || action.Manipulate))
                 return "Skrępowana jednostka może tylko próbować się wyrwać.";
@@ -209,7 +215,7 @@ namespace Tracefinder.Combat
         {
             unit.Memory.Demoralized.Add(target);
             int bonus = SkillBonusFor(unit, SkillName.Intimidation, "Demoralize", target) + extra;
-            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Will, true));
+            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Will, "mental"));
             string text = $"{unit.Name} zastrasza {target.Name}: {RollText(roll, bonus)}.";
             if (target.IsImmune("mental"))
                 return text + " Cel jest odporny.";
