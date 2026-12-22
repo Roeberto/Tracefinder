@@ -29,8 +29,12 @@ namespace Tracefinder.Combat
             if (foe == null)
                 return false;
 
+            // Pochwycona jednostka walczy z tym, kogo sięga, a wyrywa się dopiero wtedy, gdy nie ma celu albo jest skrępowana.
+            if (unit.IsHeld && (unit.IsRestrained || BestStrike(encounter, unit, foe) == null))
+                return encounter.Escape().Success;
+
             // Powalona jednostka najpierw wstaje. Przy jednej akcji wstaje zamiast atakować z karą.
-            if (unit.IsProne)
+            if (unit.IsProne && !unit.IsHeld)
                 return encounter.Stand().Success;
 
             // Wytrącona broń wraca tylko wtedy, gdy nie ma już żadnej innej opcji ataku.

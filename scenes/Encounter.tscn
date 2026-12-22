@@ -652,6 +652,69 @@ horizontal_alignment = 1
 theme_type_variation = &"IconLabel"
 text = ""
 
+[node name="GrappleButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Grapple"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/GrappleButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="EscapeButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Escape"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/EscapeButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
+[node name="CoverButton" type="Button" parent="Root/Middle/Hotbar/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+text = "Ukryj się"
+custom_minimum_size = Vector2(92, 70)
+focus_mode = 0
+clip_text = true
+theme_type_variation = &"SlotButton"
+
+[node name="Icon" type="Label" parent="Root/Middle/Hotbar/Row/CoverButton"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 7.0
+offset_bottom = 36.0
+grow_horizontal = 2
+mouse_filter = 2
+horizontal_alignment = 1
+theme_type_variation = &"IconLabel"
+text = ""
+
 [node name="Sidebar" type="VBoxContainer" parent="Root"]
 layout_mode = 2
 theme_override_constants/separation = 0

@@ -32,6 +32,10 @@ namespace Tracefinder.Combat
                 if (_position == value)
                     return;
                 _position = value;
+                // Ruch kończy Take Cover, zrywa własny chwyt i uwalnia z cudzego (uproszczenie: także ruch wymuszony)
+                TakingCover = false;
+                Held?.BreakHold();
+                BreakHold();
                 Moved?.Invoke(value);
             }
         }
@@ -50,6 +54,43 @@ namespace Tracefinder.Combat
         public bool DisarmedWeaponDropped { get; set; }
         // Egzemplarz gracza potrzebny, żeby EquipWeapon/RecoverWeapon mogły go dobyć ponownie.
         public CarriedWeapon DisarmedCarriedWeapon { get; set; }
+
+        // Grapple: kto trzyma tę jednostkę i kogo ona trzyma. Uproszczenie: jedna jednostka trzyma najwyżej jedną.
+        public Combatant HeldBy { get; private set; }
+        public Combatant Held { get; private set; }
+        public bool IsRestrained { get; private set; }
+        public bool IsHeld => HeldBy != null;
+        // Ile końców tury trzymającego chwyt jeszcze przetrwa
+        public int HoldTurnsLeft { get; set; }
+        // Krytyczna porażka Escape blokuje kolejne próby do następnej tury
+        public bool EscapeBlocked { get; set; }
+
+        // Take Cover trwa do ruchu, ataku albo utraty przytomności. CoverFeature: osłania ściana, filar albo zwykła zasłona, a nie samo leżenie.
+        public bool TakingCover { get; set; }
+        public bool CoverFeature { get; set; }
+
+        public void Hold(Combatant target, bool restrained)
+        {
+            if (Held != target)
+                Held?.BreakHold();
+            if (target.HeldBy != this)
+                target.BreakHold();
+            Held = target;
+            target.HeldBy = this;
+            target.IsRestrained = restrained;
+            // Koniec obecnej tury i koniec następnej
+            target.HoldTurnsLeft = 2;
+        }
+
+        // Uwalnia tę jednostkę z chwytu
+        public void BreakHold()
+        {
+            if (HeldBy != null)
+                HeldBy.Held = null;
+            HeldBy = null;
+            IsRestrained = false;
+            HoldTurnsLeft = 0;
+        }
 
         // Kara -2 do ataków wytrąconą bronią. Uproszczenie: porównujemy wzorzec broni.
         protected int DisarmPenalty(Equipment.Weapon weapon)

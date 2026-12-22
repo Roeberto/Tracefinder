@@ -279,6 +279,16 @@ namespace Tracefinder.Character
             return bonus + bonusFromAbilityScore + armorPenalty;
         }
 
+        // Escape: atak bez broni (pięść jest finesse), Akrobatyka albo Atletyka, co lepsze. Test ma cechę attack, więc bez kary pancerza.
+        public int ComputeEscapeBonus(ClassStats classStats)
+        {
+            int unarmed = Bonus(classStats, ProficiencyStat.UnarmedAttacks)
+                + Math.Max(AbilityModifier(AbilityScore.Strength), AbilityModifier(AbilityScore.Dexterity));
+            return Math.Max(unarmed, Math.Max(
+                ComputeSkillBonus(SkillName.Acrobatics, classStats, attackTrait: true),
+                ComputeSkillBonus(SkillName.Athletics, classStats, attackTrait: true)));
+        }
+
         // Kara pancerza dotyczy tylko testów umiejętności opartych na SIŁ i ZRĘ.
         private int ArmorCheckPenalty(SkillName skill)
         {

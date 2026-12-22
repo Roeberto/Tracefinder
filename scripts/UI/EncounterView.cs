@@ -21,7 +21,8 @@ namespace Tracefinder.UI
             Trip,
             Shove,
             Disarm,
-            Medicine
+            Medicine,
+            Grapple
         }
 
         private Encounter _encounter;
@@ -93,6 +94,9 @@ namespace Tracefinder.UI
             GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
             GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
             GetNode<Button>("%DisarmButton").Pressed += () => SetMode(Mode.Disarm);
+            GetNode<Button>("%GrappleButton").Pressed += () => SetMode(Mode.Grapple);
+            GetNode<Button>("%EscapeButton").Pressed += () => Act(() => _encounter.Escape());
+            GetNode<Button>("%CoverButton").Pressed += () => Act(() => _encounter.TakeCover());
             GetNode<Button>("%StandButton").Pressed += () => Act(() => _encounter.Stand());
             GetNode<Button>("%PotionButton").Pressed += OnDrink;
             GetNode<Button>("%SwapButton").Pressed += OnSwap;
@@ -446,18 +450,15 @@ namespace Tracefinder.UI
                 case Mode.Trip:
                 case Mode.Shove:
                 case Mode.Disarm:
+                case Mode.Grapple:
                     Combatant maneuverTarget = _encounter.UnitAt(pos);
                     if (maneuverTarget == null)
                     {
                         _message.Text = "Na tym polu nie ma celu.";
                     }
-                    else
+                    else if (Report(UseManeuver(maneuverTarget)))
                     {
-                        ManeuverType type = _mode == Mode.Trip ? ManeuverType.Trip : _mode == Mode.Shove ? ManeuverType.Shove : ManeuverType.Disarm;
-                        if (Report(type == ManeuverType.Trip
-                            ? _encounter.Trip(maneuverTarget)
-                            : type == ManeuverType.Shove ? _encounter.Shove(maneuverTarget) : _encounter.Disarm(maneuverTarget)))
-                            _mode = Mode.None;
+                        _mode = Mode.None;
                     }
                     break;
                 default:
@@ -465,6 +466,28 @@ namespace Tracefinder.UI
                     break;
             }
             Refresh();
+        }
+
+        private ManeuverType SelectedManeuver()
+        {
+            return _mode switch
+            {
+                Mode.Trip => ManeuverType.Trip,
+                Mode.Shove => ManeuverType.Shove,
+                Mode.Grapple => ManeuverType.Grapple,
+                _ => ManeuverType.Disarm
+            };
+        }
+
+        private ActionResult UseManeuver(Combatant target)
+        {
+            return SelectedManeuver() switch
+            {
+                ManeuverType.Trip => _encounter.Trip(target),
+                ManeuverType.Shove => _encounter.Shove(target),
+                ManeuverType.Grapple => _encounter.Grapple(target),
+                _ => _encounter.Disarm(target)
+            };
         }
 
         private bool Report(ActionResult result)
@@ -534,7 +557,10 @@ namespace Tracefinder.UI
                 _mode = Mode.None;
             // Tryb, którego przycisku nie da się teraz użyć, nie może zostać podświetlony.
             // Powalenie blokuje tylko ruch; atak i manewry wciąż kosztują akcję i są dozwolone.
-            if (!canAct || (prone && _mode is Mode.Stride or Mode.Step))
+            bool held = active && unit.IsHeld;
+            bool restrained = active && unit.IsRestrained;
+            bool stuck = prone || held;
+            if (!canAct || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
                 _mode = Mode.None;
             if (_mode == Mode.Strike)
             {
@@ -549,15 +575,20 @@ namespace Tracefinder.UI
                     _mode = Mode.None;
             }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
-            SetButton("%StrideButton", canAct && !prone, _mode == Mode.Stride);
-            SetButton("%StepButton", canAct && !prone, _mode == Mode.Step);
-            SetButton("%StrikeButton", canAct && strike != null, _mode == Mode.Strike);
-            SetButton("%TripButton", canAct, _mode == Mode.Trip);
-            SetButton("%ShoveButton", canAct, _mode == Mode.Shove);
-            SetButton("%DisarmButton", canAct, _mode == Mode.Disarm);
+            SetButton("%StrideButton", canAct && !stuck, _mode == Mode.Stride);
+            SetButton("%StepButton", canAct && !stuck, _mode == Mode.Step);
+            SetButton("%StrikeButton", canAct && !restrained && strike != null, _mode == Mode.Strike);
+            SetButton("%GrappleButton", canAct && !restrained, _mode == Mode.Grapple);
+            Button escape = GetNode<Button>("%EscapeButton");
+            escape.Visible = playerTurn && held;
+            escape.Disabled = !canAct || (active && unit.EscapeBlocked);
+            GetNode<Button>("%CoverButton").Disabled = !playerTurn || _encounter.TakeCoverRefusal() != null;
+            SetButton("%TripButton", canAct && !restrained, _mode == Mode.Trip);
+            SetButton("%ShoveButton", canAct && !restrained, _mode == Mode.Shove);
+            SetButton("%DisarmButton", canAct && !restrained, _mode == Mode.Disarm);
             Button stand = GetNode<Button>("%StandButton");
             stand.Visible = playerTurn && prone;
-            stand.Disabled = !canAct;
+            stand.Disabled = !canAct || held;
             stand.Modulate = new Color(1, 1, 1);
             GetNode<Button>("%EndTurnButton").Disabled = !playerTurn;
 
@@ -667,6 +698,12 @@ namespace Tracefinder.UI
             List<string> states = new();
             if (unit.IsProne)
                 states.Add("leży");
+            if (unit.IsHeld)
+                states.Add($"{(unit.IsRestrained ? "restrained" : "grabbed")} ({unit.HeldBy.Name})");
+            if (unit.Held != null)
+                states.Add($"trzyma: {unit.Held.Name}");
+            if (unit.TakingCover)
+                states.Add("kryje się");
             if (unit.DisarmedWeaponDropped)
                 states.Add("broń wytrącona");
             else if (unit.DisarmedWeapon != null)
@@ -731,7 +768,8 @@ namespace Tracefinder.UI
                 case Mode.Trip:
                 case Mode.Shove:
                 case Mode.Disarm:
-                    ManeuverType type = _mode == Mode.Trip ? ManeuverType.Trip : _mode == Mode.Shove ? ManeuverType.Shove : ManeuverType.Disarm;
+                case Mode.Grapple:
+                    ManeuverType type = SelectedManeuver();
                     foreach (Combatant other in _encounter.Combatants)
                     {
                         if (other.Side != unit.Side && !other.IsOut && _encounter.ManeuverRefusal(type, other) == null)

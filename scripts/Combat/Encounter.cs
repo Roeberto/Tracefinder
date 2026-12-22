@@ -14,12 +14,13 @@ namespace Tracefinder.Combat
         Finished
     }
 
-    // Greater cover i Take Cover są poza zakresem; Lesser daje tylko +1 do AC
+    // Lesser daje tylko +1 do AC, a Greater wymaga akcji Take Cover
     public enum CoverLevel
     {
         None,
         Lesser,
-        Standard
+        Standard,
+        Greater
     }
 
     // Wynik reakcji wroga: akcja może trwać dalej, zostać przerwana przez krytyk albo jednostka pada.
@@ -34,7 +35,8 @@ namespace Tracefinder.Combat
     {
         Trip,
         Shove,
-        Disarm
+        Disarm,
+        Grapple
     }
 
     public record ActionResult(bool Success, string Message);
@@ -94,6 +96,7 @@ namespace Tracefinder.Combat
         {
             if (State != EncounterState.InProgress)
                 return;
+            ExpireHold(Current);
             AdvanceTurn();
             BeginTurn();
         }
@@ -122,6 +125,7 @@ namespace Tracefinder.Combat
                 combatant.ShieldRaised = false;
                 combatant.ExtraBlockReady = combatant.HasQuickShieldBlock;
                 combatant.OffGuardUntilNextTurn = false;
+                combatant.EscapeBlocked = false;
                 combatant.HasActed = true;
                 // Odliczanie "recharge" zdolności obszarowej na starcie tury potwora.
                 if (combatant is MonsterCombatant monster && monster.RoundsUntilRecharge > 0)
@@ -219,11 +223,30 @@ namespace Tracefinder.Combat
             return level;
         }
 
+        // Zasłona z linii widzenia poprawiona o akcję Take Cover celu
+        private CoverLevel EffectiveCover(GridPos from, Combatant target, Combatant attacker, bool ranged)
+        {
+            CoverLevel level = CoverBetween(from, target, attacker);
+            if (!target.TakingCover)
+                return level;
+            if (level == CoverLevel.Standard || (target.IsProne && ranged))
+                return CoverLevel.Greater;
+            return target.CoverFeature ? CoverLevel.Standard : level;
+        }
+
+        private static void RegisterAttack(Combatant unit)
+        {
+            unit.Actions.RegisterAttack();
+            unit.TakingCover = false;
+        }
+
         // Premia do AC i do rzutu Reflex przeciw efektom obszarowym
         public static int CoverBonus(CoverLevel level)
         {
             switch (level)
             {
+                case CoverLevel.Greater:
+                    return 4;
                 case CoverLevel.Standard:
                     return 2;
                 case CoverLevel.Lesser:
@@ -236,7 +259,7 @@ namespace Tracefinder.Combat
         public Dictionary<GridPos, int> StrideTargets()
         {
             Combatant unit = Current;
-            if (unit == null || unit.IsProne)
+            if (unit == null || unit.IsProne || unit.IsHeld)
                 return new Dictionary<GridPos, int>();
 
             return Movement.Reachable(
@@ -250,7 +273,7 @@ namespace Tracefinder.Combat
         public List<GridPos> StepTargets()
         {
             Combatant unit = Current;
-            if (unit == null || unit.IsProne)
+            if (unit == null || unit.IsProne || unit.IsHeld)
                 return new List<GridPos>();
             return Movement.StepTargets(Grid, unit.Position, pos => UnitAt(pos) != null);
         }
@@ -266,11 +289,24 @@ namespace Tracefinder.Combat
             return null;
         }
 
+        // Skrępowana jednostka (restrained) nie może używać akcji attack ani manipulate
+        private ActionResult CheckHands(int cost)
+        {
+            ActionResult refused = CheckCanAct(cost);
+            if (refused != null)
+                return refused;
+            return Current.IsRestrained ? new ActionResult(false, "Skrępowana jednostka może tylko próbować się wyrwać.") : null;
+        }
+
+        private static readonly ActionResult HeldInPlace = new(false, "Pochwycona jednostka nie może się ruszyć; najpierw się wyrwij.");
+
         public ActionResult Stride(GridPos destination)
         {
             ActionResult refused = CheckCanAct(1);
             if (refused != null)
                 return refused;
+            if (Current.IsHeld)
+                return HeldInPlace;
             if (Current.IsProne)
                 return new ActionResult(false, "Powalona jednostka nie może iść; najpierw wstań.");
 
@@ -330,6 +366,8 @@ namespace Tracefinder.Combat
             ActionResult refused = CheckCanAct(1);
             if (refused != null)
                 return refused;
+            if (Current.IsHeld)
+                return HeldInPlace;
             if (Current.IsProne)
                 return new ActionResult(false, "Powalona jednostka nie może zrobić kroku; najpierw wstań.");
 
@@ -376,7 +414,7 @@ namespace Tracefinder.Combat
             bool useHeroPoint = false)
         {
             int cost = viciousSwing ? 2 : 1;
-            ActionResult refused = CheckCanAct(cost);
+            ActionResult refused = CheckHands(cost);
             if (refused != null)
                 return refused;
 
@@ -422,9 +460,9 @@ namespace Tracefinder.Combat
                 bonus += AttackRules.RangePenalty(increment, distance) + AttackRules.VolleyPenalty(weapon, distance);
 
             attacker.Actions.UseMainAction(cost);
-            attacker.Actions.RegisterAttack();
+            RegisterAttack(attacker);
             if (viciousSwing)
-                attacker.Actions.RegisterAttack();
+                RegisterAttack(attacker);
 
             // Strzał w zasięgu wroga prowokuje Reactive Strike, ale krytyk go nie przerywa
             if ((ranged || thrown) && TriggerReactiveStrikes(attacker) == ReactiveStrikeOutcome.UnitFell)
@@ -450,7 +488,7 @@ namespace Tracefinder.Combat
         // Trafienie wręcz otwiera drogę reakcji sojusznika z Opportune Backstab
         private void TriggerOpportuneBackstab(Combatant attacker, Combatant target)
         {
-            foreach (Combatant ally in _order.Where(c => c.Side == attacker.Side && c != attacker && !c.IsOut && c.HasOpportuneBackstab && c.Actions.Reaction > 0).ToList())
+            foreach (Combatant ally in _order.Where(c => c.Side == attacker.Side && c != attacker && !c.IsOut && !c.IsRestrained && c.HasOpportuneBackstab && c.Actions.Reaction > 0).ToList())
             {
                 if (target.IsOut || State != EncounterState.InProgress)
                     return;
@@ -487,6 +525,9 @@ namespace Tracefinder.Combat
                 _reportedFallen.Add(unit);
                 // Nieprzytomny leży, więc po ocuceniu musi najpierw wstać
                 unit.IsProne = true;
+                unit.TakingCover = false;
+                unit.Held?.BreakHold();
+                unit.BreakHold();
                 Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
             }
             _reportedFallen.RemoveWhere(c => !c.IsOut);
@@ -517,7 +558,7 @@ namespace Tracefinder.Combat
         {
             Equipment.Weapon weapon = strike.Weapon;
             bool offGuard = IsOffGuardAgainst(attacker, target, strike, thrown);
-            int coverBonus = CoverBonus(CoverBetween(attacker.Position, target, attacker));
+            int coverBonus = CoverBonus(EffectiveCover(attacker.Position, target, attacker, thrown || weapon.Kind == WeaponKind.Ranged));
             int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0) + coverBonus;
             // Prone obniża wszystkie rzuty ataku, także Reactive Strike i ataki zaklęciem.
             if (attacker.IsProne)
@@ -634,7 +675,7 @@ namespace Tracefinder.Combat
         public bool IsOffGuardAgainst(Combatant attacker, Combatant target, StrikeOption strike, bool thrown)
         {
             // Off-guard nie kumuluje się: prone i stan po krytycznej porażce Disarm wystarczą.
-            if (target.IsProne || target.OffGuardUntilNextTurn)
+            if (target.IsProne || target.IsHeld || target.OffGuardUntilNextTurn)
                 return true;
 
             // Surprise Attack Zbira. Uproszczenie: działa zawsze w pierwszej rundzie, bez rzutu na inicjatywę z Oszustwa albo Skradania.
@@ -680,7 +721,7 @@ namespace Tracefinder.Combat
         // Krytyk przerywa tylko manipulate; o wyniku decyduje ReactiveStrikeOutcome.
         private ReactiveStrikeOutcome TriggerReactiveStrikes(Combatant mover, bool manipulate = false)
         {
-            foreach (Combatant foe in _order.Where(c => c.Side != mover.Side && !c.IsOut && c.HasReactiveStrike && c.Actions.Reaction > 0))
+            foreach (Combatant foe in _order.Where(c => c.Side != mover.Side && !c.IsOut && !c.IsRestrained && c.HasReactiveStrike && c.Actions.Reaction > 0))
             {
                 StrikeOption melee = foe.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee && (s.Carried == null || s.Carried.CanFire));
                 if (melee == null || BattleGrid.DistanceFeet(foe.Position, mover.Position) > AttackRules.MeleeReachFeet(melee.Weapon))
@@ -696,6 +737,15 @@ namespace Tracefinder.Combat
                 if (manipulate && degree == DegreeOfSuccess.CriticalSuccess)
                     return ReactiveStrikeOutcome.ActionInterrupted;
             }
+
+            // Grabbed: akcja manipulate wymaga płaskiego testu DC 5, po wydaniu akcji, a przed jej skutkiem
+            if (manipulate && mover.IsHeld)
+            {
+                int flat = Dice.Roll(Dice.DiceSize.D20, 1);
+                Write($"{mover.Name} działa w chwycie: {flat} przeciw DC {GrabbedManipulateDc}.");
+                if (flat < GrabbedManipulateDc)
+                    return ReactiveStrikeOutcome.ActionInterrupted;
+            }
             return ReactiveStrikeOutcome.ActionContinues;
         }
 
@@ -705,7 +755,7 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Ta broń jest już gotowa.");
 
             int cost = weapon.ActionsToReady;
-            ActionResult refused = CheckCanAct(cost);
+            ActionResult refused = CheckHands(cost);
             if (refused != null)
                 return refused;
 
@@ -723,7 +773,7 @@ namespace Tracefinder.Combat
 
         public ActionResult SwitchModular(CarriedWeapon weapon, WeaponDamageType type)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused;
 
@@ -766,7 +816,7 @@ namespace Tracefinder.Combat
 
         public ActionResult EquipWeapon(CarriedWeapon weapon)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused;
 
@@ -802,6 +852,8 @@ namespace Tracefinder.Combat
             Combatant unit = Current;
             if (!unit.IsProne)
                 return new ActionResult(false, "Ta jednostka już stoi.");
+            if (unit.IsHeld)
+                return HeldInPlace;
 
             unit.Actions.UseMainAction(1);
             if (TriggerReactiveStrikes(unit) == ReactiveStrikeOutcome.UnitFell)
@@ -814,7 +866,7 @@ namespace Tracefinder.Combat
         // Podniesienie wytrąconej broni to akcja manipulate, więc krytyk ją przerywa.
         public ActionResult RecoverWeapon()
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused;
 
@@ -921,7 +973,7 @@ namespace Tracefinder.Combat
             int BaseBonus, int Potency, bool Agile, int Reach, string Refusal);
 
         // Gracz używa Atletyki, a potwór (uproszczenie) najwyższego bonusu ataku wręcz ze statblocku.
-        private static ManeuverSetup PrepareManeuver(Combatant attacker, ManeuverType type)
+        private static ManeuverSetup PrepareManeuver(Combatant attacker, ManeuverType type, bool alreadyHeld = false)
         {
             if (attacker is PlayerCombatant player)
             {
@@ -936,7 +988,8 @@ namespace Tracefinder.Combat
                         null);
                 }
 
-                if (!HasFreeHand(player))
+                // Ponowny Grapple na trzymanym celu nie wymaga wolnej ręki
+                if (!alreadyHeld && !HasFreeHand(player))
                     return new ManeuverSetup(0, 0, false, 0, "Do manewru potrzebna jest wolna ręka.");
 
                 return new ManeuverSetup(
@@ -972,6 +1025,8 @@ namespace Tracefinder.Combat
                     return weapon.HasTrait<TripTrait>();
                 case ManeuverType.Shove:
                     return weapon.HasTrait<ShoveTrait>();
+                case ManeuverType.Grapple:
+                    return weapon.HasTrait<GrappleTrait>();
                 default:
                     return weapon.HasTrait<DisarmTrait>();
             }
@@ -1024,7 +1079,7 @@ namespace Tracefinder.Combat
         // Null oznacza, że manewr jest możliwy. Interfejs użyje tego w Task 7.
         public string ManeuverRefusal(ManeuverType type, Combatant target)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused.Message;
 
@@ -1039,7 +1094,7 @@ namespace Tracefinder.Combat
             if (type == ManeuverType.Disarm && target.DisarmedWeaponDropped)
                 return "Cel już nie trzyma tej broni.";
 
-            ManeuverSetup setup = PrepareManeuver(attacker, type);
+            ManeuverSetup setup = PrepareManeuver(attacker, type, target.HeldBy == attacker);
             if (setup.Refusal != null)
                 return setup.Refusal;
             if (BattleGrid.DistanceFeet(attacker.Position, target.Position) > setup.Reach)
@@ -1064,7 +1119,7 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Trip);
             int bonus = ManeuverBonus(ManeuverType.Trip, attacker, target, setup);
             attacker.Actions.UseMainAction(1);
-            attacker.Actions.RegisterAttack();
+            RegisterAttack(attacker);
 
             Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
             string extras = "";
@@ -1090,6 +1145,137 @@ namespace Tracefinder.Combat
             return result;
         }
 
+        // Grapple przeciw Fortitude: sukces chwyta, krytyczny krępuje, porażka puszcza trzymany cel.
+        // Uproszczenia: po krytycznej porażce cel zawsze przewraca atakującego (zasady dają mu wybór), a rozmiarów nie ma.
+        public ActionResult Grapple(Combatant target)
+        {
+            string refusal = ManeuverRefusal(ManeuverType.Grapple, target);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            Combatant attacker = Current;
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Grapple, target.HeldBy == attacker);
+            int bonus = ManeuverBonus(ManeuverType.Grapple, attacker, target, setup);
+            attacker.Actions.UseMainAction(1);
+            RegisterAttack(attacker);
+
+            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Fortitude));
+            string extras = "";
+            if (roll.Degree >= DegreeOfSuccess.Success)
+            {
+                bool restrained = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+                attacker.Hold(target, restrained);
+                extras = restrained ? $" {target.Name}: skrępowanie." : $" {target.Name}: pochwycenie.";
+            }
+            else
+            {
+                if (target.HeldBy == attacker)
+                {
+                    target.BreakHold();
+                    extras = " Chwyt puszcza.";
+                }
+                if (roll.Degree == DegreeOfSuccess.CriticalFailure)
+                {
+                    attacker.IsProne = true;
+                    extras += $" {attacker.Name} pada.";
+                }
+            }
+            return Done(ManeuverSummary(attacker, "chwyta", target, roll, bonus, extras));
+        }
+
+        private const int GrabbedManipulateDc = 5;
+
+        // Chwyt trwa do końca następnej tury trzymającego
+        private void ExpireHold(Combatant holder)
+        {
+            Combatant target = holder.Held;
+            if (target == null || --target.HoldTurnsLeft > 0)
+                return;
+            target.BreakHold();
+            Write($"{holder.Name} puszcza {target.Name}.");
+        }
+
+        // Atletyka trzymającego jako DC. Potwór (uproszczenie) liczy najwyższy bonus ataku wręcz, jak przy manewrach.
+        private static int GrappleDc(Combatant holder)
+        {
+            if (holder is PlayerCombatant player)
+                return 10 + player.Core.ComputeSkillBonus(SkillName.Athletics, player.ClassStats);
+            return 10 + PrepareManeuver(holder, ManeuverType.Grapple).BaseBonus;
+        }
+
+        public ActionResult Escape()
+        {
+            ActionResult refused = CheckCanAct(1);
+            if (refused != null)
+                return refused;
+
+            Combatant unit = Current;
+            if (!unit.IsHeld)
+                return new ActionResult(false, "Nikt nie trzyma tej jednostki.");
+            if (unit.EscapeBlocked)
+                return new ActionResult(false, "Kolejna próba dopiero w następnej turze.");
+
+            int bonus = unit is PlayerCombatant player
+                ? player.Core.ComputeEscapeBonus(player.ClassStats)
+                : unit.Strikes.Select(s => unit.AttackBonus(s, false)).DefaultIfEmpty(unit.SaveBonus(SaveType.Reflex)).Max();
+            bonus += AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, false);
+            if (unit.IsProne)
+                bonus -= 2;
+            Combatant holder = unit.HeldBy;
+            unit.Actions.UseMainAction(1);
+            RegisterAttack(unit);
+
+            Check.Result roll = Check.Roll(bonus, GrappleDc(holder));
+            string extras = "";
+            if (roll.Degree >= DegreeOfSuccess.Success)
+                unit.BreakHold();
+            else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
+            {
+                unit.EscapeBlocked = true;
+                extras = " Kolejna próba dopiero w następnej turze.";
+            }
+            return Done(ManeuverSummary(unit, "wyrywa się z chwytu:", holder, roll, bonus, extras));
+        }
+
+        // Null oznacza, że Take Cover jest teraz możliwe
+        public string TakeCoverRefusal()
+        {
+            ActionResult refused = CheckCanAct(1);
+            if (refused != null)
+                return refused.Message;
+            if (Current.TakingCover)
+                return "Ta jednostka już się kryje.";
+            return Current.IsProne || HasCoverFeature(Current) ? null : "Nie ma tu za czym się schować.";
+        }
+
+        // Ściana albo filar obok, albo standardowa zasłona przed którymś z przeciwników
+        private bool HasCoverFeature(Combatant unit)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    GridPos pos = new(unit.Position.X + dx, unit.Position.Y + dy);
+                    if (Grid.InBounds(pos) && Grid[pos] is TerrainType.Wall or TerrainType.Pillar)
+                        return true;
+                }
+            }
+            return _order.Any(c => c.Side != unit.Side && !c.IsOut && CoverBetween(c.Position, unit, c) == CoverLevel.Standard);
+        }
+
+        public ActionResult TakeCover()
+        {
+            string refusal = TakeCoverRefusal();
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+
+            Combatant unit = Current;
+            unit.Actions.UseMainAction(1);
+            unit.CoverFeature = HasCoverFeature(unit);
+            unit.TakingCover = true;
+            return Done($"{unit.Name} kryje się za osłoną.");
+        }
+
         public ActionResult Shove(Combatant target)
         {
             string refusal = ManeuverRefusal(ManeuverType.Shove, target);
@@ -1100,7 +1286,7 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Shove);
             int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup);
             attacker.Actions.UseMainAction(1);
-            attacker.Actions.RegisterAttack();
+            RegisterAttack(attacker);
 
             Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Fortitude));
             string extras = "";
@@ -1131,7 +1317,7 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Disarm);
             int bonus = ManeuverBonus(ManeuverType.Disarm, attacker, target, setup);
             attacker.Actions.UseMainAction(1);
-            attacker.Actions.RegisterAttack();
+            RegisterAttack(attacker);
 
             Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
             string extras = "";
@@ -1169,7 +1355,7 @@ namespace Tracefinder.Combat
 
         public ActionResult DrinkPotion(Potion potion)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused;
 
@@ -1207,7 +1393,7 @@ namespace Tracefinder.Combat
         // Bez celu postać opatruje siebie
         public ActionResult UseBattleMedicine(Combatant target = null)
         {
-            ActionResult refused = CheckCanAct(1);
+            ActionResult refused = CheckHands(1);
             if (refused != null)
                 return refused;
 
@@ -1274,7 +1460,7 @@ namespace Tracefinder.Combat
 
         public ActionResult CastSpell(Spell spell, Combatant target, int? chosenRank = null)
         {
-            ActionResult refused = CheckCanAct(spell.Actions);
+            ActionResult refused = CheckHands(spell.Actions);
             if (refused != null)
                 return refused;
 
@@ -1329,9 +1515,9 @@ namespace Tracefinder.Combat
             int bonus = caster.Core.ComputeSpellAttack(caster.ClassStats) + AttackRules.MultipleAttackPenalty(caster.Actions.AttacksThisTurn, false);
             if (caster.IsProne)
                 bonus -= 2;
-            caster.Actions.RegisterAttack();
-            int coverBonus = CoverBonus(CoverBetween(caster.Position, target, caster));
-            bool offGuard = target.IsProne || target.OffGuardUntilNextTurn;
+            RegisterAttack(caster);
+            int coverBonus = CoverBonus(EffectiveCover(caster.Position, target, caster, true));
+            bool offGuard = target.IsProne || target.IsHeld || target.OffGuardUntilNextTurn;
             int armorClass = EffectiveArmorClass(target) - (offGuard ? 2 : 0) + coverBonus;
             Check.Result roll = Check.Roll(bonus, armorClass);
             int amount = 0;
@@ -1370,12 +1556,11 @@ namespace Tracefinder.Combat
             return $"{caster.Name} rzuca {spell.Name} (DC {dc}, ranga {rank}): {string.Join("; ", parts)}.";
         }
 
-        // Przy efekcie obszarowym linia biegnie od punktu początkowego, a tylko standardowa zasłona daje +2 do Reflex.
+        // Przy efekcie obszarowym linia biegnie od punktu początkowego, a premię do Reflex daje dopiero standardowa zasłona (+2) albo większa (+4).
         private int AreaCoverBonus(GridPos origin, Combatant unit, SaveType save, Combatant attacker = null)
         {
-            return save == SaveType.Reflex && CoverBetween(origin, unit, attacker) == CoverLevel.Standard
-                ? CoverBonus(CoverLevel.Standard)
-                : 0;
+            CoverLevel level = EffectiveCover(origin, unit, attacker, false);
+            return save == SaveType.Reflex && level >= CoverLevel.Standard ? CoverBonus(level) : 0;
         }
 
         private static string ApplySave(Combatant unit, SaveType save, int dc, int amount, int coverBonus = 0)
