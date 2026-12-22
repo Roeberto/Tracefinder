@@ -147,7 +147,8 @@ namespace Tracefinder.Combat
             string healed = "";
             if (unit.Knows("Superstition Instinct") && unit.Memory.UsedThisFight.Add("superstition"))
                 healed = $", leczy {HealUnit(unit, temporary, false)} HP";
-            return $"{unit.Name} wpada w szał: {temporary} tymczasowych HP{healed}.";
+            string scoured = unit.Knows("Scouring Rage") ? ScouringRage(unit) : "";
+            return $"{unit.Name} wpada w szał: {temporary} tymczasowych HP{healed}.{scoured}";
         }
 
         // Spirit i Superstition chronią przed źródłem obrażeń, a nie typem, więc tu tylko pustka
@@ -201,6 +202,7 @@ namespace Tracefinder.Combat
             ActiveEffect panache = brief ? Timed(Combatant.PanacheName, unit, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(unit)) : Timed(Combatant.PanacheName, unit, EffectEnd.Never, 0);
             panache.Modifiers.Add(new EffectModifier("mod", ["speed"], PanacheSpeed(unit), "status"));
             unit.AddEffect(panache);
+            unit.Memory.GainedPanache = true;
         }
 
         // Akcje, które dają panache przy stylu tej postaci
@@ -274,10 +276,12 @@ namespace Tracefinder.Combat
                 best = Math.Max(best, 1);
             int aided = AidFor(attacker, ref extras);
             best = Math.Max(best, aided);
+            (int assisted, int whispered) = UseMarks(attacker, target);
+            best = Math.Max(best, assisted);
             int own = attacker.CircumstanceBonus("attack");
             int penalty = Math.Min(spec.AttackModifier, 0) + Math.Min(aided, 0);
             penalty -= attacker.Effects.Where(e => e.Source == target).Select(e => e.AttackPenaltyToSource).DefaultIfEmpty(0).Max();
-            return Math.Max(best - own, 0) + penalty;
+            return Math.Max(best - own, 0) + penalty + whispered;
         }
 
         // Outwit daje zdobyczy łowcy gorsze ataki na niego
@@ -397,6 +401,12 @@ namespace Tracefinder.Combat
             }
             if (result.Dealt <= 0)
                 return;
+            if (critical && attacker.Knows("Clever Gambit") && attacker == Current && attacker.Memory.Recalled.Contains(target) && CanReact(attacker))
+            {
+                attacker.Actions.UseReaction();
+                attacker.Actions.GrantFreeStep();
+                extras += " Clever Gambit: darmowy krok.";
+            }
             if (critical && strike.Weapon.Name == "Tiger Claw")
                 Bleed(target, "1d4");
             if (critical && HasCriticalSpecialization(attacker, target, strike, result))
@@ -564,7 +574,7 @@ namespace Tracefinder.Combat
             foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true)))
             {
                 if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
-                    || BattleGrid.DistanceFeet(player.Position, source.Position) > ChampionAuraFeet || BattleGrid.DistanceFeet(player.Position, target.Position) > ChampionAuraFeet)
+                    || BattleGrid.DistanceFeet(player.Position, source.Position) > ChampionAura(player) || BattleGrid.DistanceFeet(player.Position, target.Position) > ChampionAura(player))
                     continue;
                 int? changed = target == champion ? DefendSelf(player, source, total) : DefendAlly(player, source, target, total);
                 if (changed.HasValue)
@@ -572,6 +582,8 @@ namespace Tracefinder.Combat
             }
             return total;
         }
+
+        private static int ChampionAura(Combatant champion) => Math.Max(champion.ModifierValue("championaura"), ChampionAuraFeet);
 
         private static int ReactionDice(int level) => 1 + Steps(level, 5, 9, 12, 16, 19);
 

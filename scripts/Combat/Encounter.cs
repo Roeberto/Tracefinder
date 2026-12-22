@@ -73,9 +73,10 @@ namespace Tracefinder.Combat
 
         public void Start()
         {
+            PrepareInitiative();
             foreach (Combatant combatant in _order)
             {
-                combatant.Initiative = Dice.Roll(Dice.DiceSize.D20, 1) + combatant.InitiativeBonus;
+                combatant.Initiative = InitiativeRoll(combatant);
                 Write($"{combatant.Name}: inicjatywa {combatant.Initiative}");
             }
 
@@ -91,6 +92,7 @@ namespace Tracefinder.Combat
             Round = 1;
             _turnIndex = 0;
             Write($"Runda {Round}");
+            SwaggerIn();
             UseInitiativeFeatures();
             BeginTurn();
         }
@@ -1085,9 +1087,11 @@ namespace Tracefinder.Combat
             return Done(ManeuverSummary(attacker, "odpycha", target, roll, bonus, extras));
         }
 
-        public ActionResult Disarm(Combatant target)
+        public ActionResult Disarm(Combatant target) => Disarm(target, false);
+
+        private ActionResult Disarm(Combatant target, bool free)
         {
-            string refusal = ManeuverRefusal(ManeuverType.Disarm, target);
+            string refusal = free ? FreeManeuverRefusal(ManeuverType.Disarm, target, true) : ManeuverRefusal(ManeuverType.Disarm, target);
             if (refusal != null)
                 return new ActionResult(false, refusal);
 
@@ -1096,9 +1100,10 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, targetRefusal);
 
             Combatant attacker = Current;
-            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Disarm);
+            ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Disarm, free);
             int bonus = ManeuverBonus(ManeuverType.Disarm, attacker, target, setup);
-            attacker.Actions.UseMainAction(1);
+            if (!free)
+                attacker.Actions.UseMainAction(1);
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 

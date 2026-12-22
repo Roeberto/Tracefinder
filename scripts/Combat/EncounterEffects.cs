@@ -44,6 +44,7 @@ namespace Tracefinder.Combat
             if (total <= 0)
                 return 0;
 
+            total = AbsorbWithScars(target, total, critical && source != null, parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed"));
             total = TryForceShield(target, TryChampionReaction(source, target, total));
             if (total <= 0)
                 return 0;
@@ -51,6 +52,8 @@ namespace Tracefinder.Combat
             int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
+            AnswerWound(target);
+            TraceDamage(source, target, parts);
 
             if (wake && target.Has(Condition.Unconscious) && !target.Effects.Any(e => e.KeepsAsleep))
             {
@@ -85,7 +88,7 @@ namespace Tracefinder.Combat
         private int HealUnit(Combatant target, int amount, bool fromSpell = true)
         {
             if (fromSpell)
-                amount += target.ModifierValue("heal");
+                amount = Math.Max(amount + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v > 0).DefaultIfEmpty(0).Max() + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v < 0).DefaultIfEmpty(0).Min(), 0);
             int before = target.Health.CurrentHp;
             target.Health.HealDamage(amount);
             return target.Health.CurrentHp - before;
@@ -194,9 +197,11 @@ namespace Tracefinder.Combat
                 unit.Memory.RageCooldown = 0;
             ExpireAtSourceStart(unit);
             unit.Actions.ResetTurn();
+            FulfillProphecies(unit);
             RemoveWhere(unit, e => e.End == EffectEnd.TargetTurnStart);
             if (unit.IsOut)
                 return true;
+            StartTurnFeats(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -256,6 +261,7 @@ namespace Tracefinder.Combat
                 RemoveWhere(other, e => e.Source == unit && e.End == EffectEnd.SourceTurnEnd && --e.Turns <= 0);
             EndUnsustained(unit);
             EndDiversion(unit);
+            LosePrayer(unit);
             ReportFallen();
         }
 

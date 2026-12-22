@@ -211,11 +211,12 @@ namespace Tracefinder.Combat
             return SkillOf(unit, skill, target) + (BravadoActions(unit).Contains(action) ? StylishBonus(unit) : 0);
         }
 
-        private string DemoralizeRoll(Combatant unit, Combatant target, int extra)
+        private string DemoralizeRoll(Combatant unit, Combatant target, int extra, int? natural = null)
         {
             unit.Memory.Demoralized.Add(target);
             int bonus = SkillBonusFor(unit, SkillName.Intimidation, "Demoralize", target) + extra;
-            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Will, "mental"));
+            int dc = 10 + target.SaveBonus(SaveType.Will, "mental");
+            Check.Result roll = natural is int same ? Check.Evaluate(same, same + bonus, dc) : Check.Roll(bonus, dc);
             string text = $"{unit.Name} zastrasza {target.Name}: {RollText(roll, bonus)}.";
             if (target.IsImmune("mental"))
                 return text + " Cel jest odporny.";

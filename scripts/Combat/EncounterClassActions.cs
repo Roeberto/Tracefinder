@@ -288,7 +288,7 @@ namespace Tracefinder.Combat
             int left = Math.Min(RageRoundsLeft(c.Unit), RageRounds);
             return StrikeAction(c, new StrikeSpec { DamageModifier = left }, _ =>
             {
-                RemoveWhere(c.Unit, e => e.Name == Combatant.RageName);
+                ShedRage(c.Unit);
                 ActiveEffect tired = Timed("Furious Finish", c.Unit, EffectEnd.Never, 0);
                 tired.Conditions[Condition.Fatigued] = 1;
                 c.Unit.AddEffect(tired);

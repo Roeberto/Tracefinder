@@ -341,6 +341,9 @@ namespace Tracefinder.Combat
             if (spell.IsHex)
                 caster.UsedHex = true;
 
+            string shape = caster.Memory.LastAction;
+            SpellTrace trace = new() { Spell = spell, Rank = rank };
+            caster.Memory.LastSpell = trace;
             caster.Memory.LastAction = spell.IsCantrip ? "Cantrip" : "Spell";
             string interrupted = CastingInterrupted(caster, spell);
             if (interrupted != null)
@@ -358,7 +361,10 @@ namespace Tracefinder.Combat
                 Dc = caster.SpellDc,
                 Zone = spell.Zone
             };
+            _casting = trace;
             string summary = Resolve(cast, target);
+            _casting = null;
+            summary += ApplySpellshape(caster, shape, spell, trace);
             // Lingering i Fortissimo Composition wzmacniają tylko następną kompozycję
             if (spell.IsComposition && spell.Script is not ("lingering" or "fortissimo"))
             {
@@ -379,6 +385,7 @@ namespace Tracefinder.Combat
         // Reakcje wrogów, otępienie i głuchota mogą zniweczyć rzucanie. Null oznacza, że zaklęcie dochodzi do skutku.
         private string CastingInterrupted(Combatant caster, Spell spell)
         {
+            caster.Memory.HasCastSpells = true;
             bool concentrate = spell.Traits.Contains("concentrate");
             if (spell.IsManipulate || concentrate)
             {
@@ -495,6 +502,8 @@ namespace Tracefinder.Combat
             int bonus = cast.Attack + caster.Bonus("attack", "attack.ranged") + AttackRules.MultipleAttackPenalty(attacksBefore, false) - (caster.IsProne ? 2 : 0);
             int cover = CoverBonus(EffectiveCover(caster.Position, unit, caster, true));
             bool offGuard = unit.IsOffGuard || caster.IsHiddenFrom(unit) || IsOffGuardOnlyTo(caster, unit, true);
+            (int assisted, int whispered) = UseMarks(caster, unit);
+            bonus += assisted + whispered;
             Check.Result roll = RollAttack(caster, bonus, unit.ArmorClass + CircumstanceArmor(unit, cover) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0));
             caster.SpendSingleUse("attack");
             string text = $"{unit.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
@@ -542,6 +551,8 @@ namespace Tracefinder.Combat
             int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
             Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover);
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            if (roll.Degree == DegreeOfSuccess.CriticalFailure && cast.Caster.Memory.LastSpell?.Spell == spell)
+                cast.Caster.Memory.LastSpell.Overwhelmed.Add(unit);
             List<string> texts = new();
             SpellOutcome outcome = OutcomeFor(spell, roll.Degree);
             DealSpellDamage(cast, unit, outcome?.Multiplier ?? BasicMultiplier(roll.Degree), roll.Degree == DegreeOfSuccess.CriticalFailure, texts);
@@ -600,6 +611,9 @@ namespace Tracefinder.Combat
             }
             if (parts.Count == 0)
                 return;
+            // Klątwa wojownika śmiertelnika: słabość na obrażenia z zaklęć
+            if (unit.HasModifier("spellweak"))
+                parts[0] = parts[0] with { Amount = parts[0].Amount + unit.ModifierValue("spellweak") };
             int dealt = DealDamage(cast.Caster, unit, parts, critical);
             if (cast.Spell.LeechType == null || parts.Any(p => p.Type == cast.Spell.LeechType))
                 cast.LargestHit = Math.Max(cast.LargestHit, cast.Spell.LeechType == null ? dealt : Math.Min(dealt, parts.Where(p => p.Type == cast.Spell.LeechType).Sum(p => p.Amount)));

@@ -69,6 +69,9 @@ namespace Tracefinder.Combat
         public bool Sought { get; set; }
         public bool UsedMaster { get; set; }
         public string LastAction { get; set; }
+        public SpellTrace LastSpell { get; set; }
+        public bool GainedPanache { get; set; }
+        public bool PrayedFocus { get; set; }
         public StrikeResult LastStrike { get; set; }
         public int PreyHits { get; set; }
         public HashSet<string> UsedThisTurn { get; } = new();
@@ -92,6 +95,7 @@ namespace Tracefinder.Combat
         public int DragonRoarCooldown { get; set; }
         public int BreathCooldown { get; set; }
         public bool Delayed { get; set; }
+        public bool HasCastSpells { get; set; }
 
         public void StartTurn()
         {
@@ -101,6 +105,8 @@ namespace Tracefinder.Combat
             MissedWith = null;
             UsedFlourish = UsedFinisher = Sought = UsedMaster = false;
             LastAction = null;
+            LastSpell = null;
+            GainedPanache = false;
             LastStrike = null;
             PreyHits = 0;
             AidTarget = null;

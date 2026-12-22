@@ -237,6 +237,7 @@ namespace Tracefinder.Character
         {
             CharacterBuild build = core.Build(classStats);
             bool full = build.Options.Any(o => o.Name is "Devoted Focus" or "Domain Focus" or "Primal Focus" or "Bloodline Focus" or "Hex Focus" or "Bonded Focus" or "Inspirational Focus" or "Meditative Focus" or "Warden's Focus");
+            core.Cursebound = Math.Max(core.Cursebound - 1, 0);
             core.FocusSpent = full ? 0 : Math.Max(core.FocusSpent - 1, 0);
         }
     }

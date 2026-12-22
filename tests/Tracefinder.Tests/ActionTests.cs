@@ -152,7 +152,9 @@ namespace Tracefinder.Tests
             }, "nie da się zatamować krwi");
         }
 
-        private static readonly string[] NeedSetup = ["Brutish Shove", "Dazing Blow", "Positioning Assault", "Hunted Shot", "Hunter's Aim", "Deadly Aim", "Head Stomp"];
+        private static readonly string[] NeedSetup = ["Brutish Shove", "Dazing Blow", "Positioning Assault", "Hunted Shot", "Hunter's Aim", "Deadly Aim", "Head Stomp",
+            // Te mają testy w ClassFeatTests
+            "Knockback", "Shake it Off", "Thrash", "Mage Hunter", "Whirling Throw", "Desperate Prayer", "Divine Weapon", "Bespell Strikes", "Energy Ward", "Diverting Vortex", "Foretell Harm"];
 
         private static readonly Equipment.Weapon Greatsword = new()
         {

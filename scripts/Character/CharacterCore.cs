@@ -50,6 +50,7 @@ namespace Tracefinder.Character
         public Dictionary<int, int> CurriculumSlotsUsed = new(); // dodatkowe sloty maga na zaklęcia z programu szkoły
         public Dictionary<int, List<string>> KnownSpells = new(); // wybrane zaklęcia według rangi miejsca, 0 to sztuczki
         public int FocusSpent { get; set; }
+        public int Cursebound { get; set; } // klątwa wyroczni, zmniejsza ją tylko ponowne skupienie
 
         public int SpeedFeet
         {
@@ -352,6 +353,7 @@ namespace Tracefinder.Character
             FontSlotsUsed = 0;
             BondedItemDrained = false;
             FocusSpent = 0;
+            Cursebound = 0;
         }
 
         private int Bonus(ClassStats classStats, ProficiencyStat stat)

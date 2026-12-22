@@ -128,6 +128,8 @@ namespace Tracefinder.Combat
             }
 
             string prevented = FailsSanctuary(attacker, target) ?? (spec.SeesConcealed ? null : FailsConcealment(attacker, target));
+            if (prevented == null && (ranged || thrown) && target.IsRaging && target.HasModifier("interference") && Dice.Roll(Dice.DiceSize.D20, 1) < 5)
+                prevented = $"Duchy odchylają atak {attacker.Name} na {target.Name}.";
             if (prevented != null)
             {
                 result.Summary = prevented;
@@ -182,7 +184,9 @@ namespace Tracefinder.Combat
                 unit.HiddenFrom.Clear();
                 unit.Held?.BreakHold();
                 unit.BreakHold();
-                RemoveWhere(unit, e => e.Stance != null || e.Name == Combatant.RageName);
+                RemoveWhere(unit, e => e.Stance != null);
+                ShedRage(unit);
+                SurgeFocus(unit);
                 DropSustained(unit);
                 Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
             }

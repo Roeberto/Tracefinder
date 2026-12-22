@@ -61,7 +61,8 @@ namespace Tracefinder.Character
         Dictionary<string, int> Infused = null,
         Dictionary<string, int> Scrolls = null,
         List<string> Wands = null,
-        Dictionary<string, int> DailyUses = null);
+        Dictionary<string, int> DailyUses = null,
+        int Cursebound = 0);
 
     public record WeaponSave(string Name, int PotencyRune, int StrikingRune, List<string> Runes = null);
     public record ArmorRuneSave(int Potency, int Resilient, List<string> Properties);
@@ -186,7 +187,8 @@ namespace Tracefinder.Character
                 new Dictionary<string, int>(c.Infused),
                 new Dictionary<string, int>(c.Scrolls),
                 c.Wands.ToList(),
-                new Dictionary<string, int>(c.DailyUses));
+                new Dictionary<string, int>(c.DailyUses),
+                c.Cursebound);
         }
 
         private static WeaponSave ToSave(CarriedWeapon weapon)
@@ -246,6 +248,7 @@ namespace Tracefinder.Character
                 FontSlotsUsed = s.FontSlotsUsed,
                 BondedItemDrained = s.BondedItemDrained,
                 FocusSpent = s.FocusSpent,
+                Cursebound = s.Cursebound,
                 Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == s.HeritageName),
                 AttributePlan = s.AttributePlan?.Copy(),
                 Background = BackgroundList.All.FirstOrDefault(b => b.Name == s.BackgroundName),
