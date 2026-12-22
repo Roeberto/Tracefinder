@@ -128,14 +128,15 @@ namespace Tracefinder.Combat
 
             bool CanTrample(Combatant unit) => CanAttack(monster, unit) && unit.Size <= trample.Size;
             bool Blocked(GridPos pos) => IsFoeAt(monster, pos) && !CanTrample(UnitAt(pos));
-            MovePath Leg(GridPos from, GridPos to, int feet, bool exit) =>
-                Movement.CheapestPath(Grid, from, feet, to, Blocked, pos => exit && IsOtherAt(monster, pos), TerrainFor(monster), monster.Width);
+            Func<GridPos, MovePath> Legs(GridPos from, int feet, bool exit) =>
+                Movement.PathsFrom(Grid, from, feet, Blocked, pos => exit && IsOtherAt(monster, pos), TerrainFor(monster), monster.Width);
 
             int budget = 2 * monster.SpeedFeet;
             GridPos at = monster.Position;
             List<GridPos> path = [at];
             List<GridPos> best = null;
             List<Combatant> left = _order.Where(CanTrample).ToList();
+            Func<GridPos, MovePath> toPrey = Legs(at, budget, false);
             while (left.Count > 0)
             {
                 Combatant next = left.OrderBy(o => FeetFrom(monster, at, o)).First();
@@ -144,14 +145,15 @@ namespace Tracefinder.Combat
                     continue;
                 // Duży stwór może nadepnąć ofiarę którymkolwiek ze swoich pól
                 MovePath leg = BattleGrid.Square(new GridPos(next.Position.X - monster.Width + 1, next.Position.Y - monster.Width + 1), monster.Width)
-                    .Select(p => Leg(at, p, budget, false)).Where(p => p != null).OrderBy(p => p.CostFeet).FirstOrDefault();
+                    .Select(toPrey).Where(p => p != null).OrderBy(p => p.CostFeet).FirstOrDefault();
                 if (leg == null)
                     continue;
                 GridPos over = leg.Squares[^1];
                 MovePath exit = null;
+                Func<GridPos, MovePath> toExit = Legs(over, budget - leg.CostFeet, true);
                 foreach (GridPos free in Around(over, monster.Width).Where(p => p != monster.Position && CanStand(monster, p)))
                 {
-                    if (Leg(over, free, budget - leg.CostFeet, true) is { } way && (exit == null || way.CostFeet < exit.CostFeet))
+                    if (toExit(free) is { } way && (exit == null || way.CostFeet < exit.CostFeet))
                         exit = way;
                 }
                 if (exit == null)
@@ -160,6 +162,7 @@ namespace Tracefinder.Combat
                 best = [.. path, .. exit.Squares.Skip(1)];
                 budget -= leg.CostFeet;
                 at = over;
+                toPrey = Legs(at, budget, false);
             }
             return best == null ? none : (best, _order.Where(o => CanTrample(o) && best.Any(p => o.Overlaps(p, monster.Width))).ToList());
         }
@@ -209,19 +212,17 @@ namespace Tracefinder.Combat
 
         // ---------- ruch z ciosem ----------
 
-        // Pounce (1 akcja) albo Impaling Charge (2 akcje): Stride i cios na końcu
-        public ActionResult UseCharge(Combatant foe)
+        // Najbliższe miejsce, z którego szarża sięgnie celu
+        private (string Refusal, GridPos Landing, List<StrikeOption> Strikes) PlanCharge(Combatant foe)
         {
-            if (Current is not MonsterCombatant monster)
-                return new ActionResult(false, "Ta jednostka nie zna szarży.");
+            (string, GridPos, List<StrikeOption>) No(string why) => (why, default, null);
+            if (Current is not MonsterCombatant monster || monster.Knack("impaling-charge") == null && monster.Knack("pounce") == null)
+                return No("Ta jednostka nie zna szarży.");
             bool impaling = monster.Knack("impaling-charge") != null;
-            if (!impaling && monster.Knack("pounce") == null)
-                return new ActionResult(false, "Ta jednostka nie zna szarży.");
-            int cost = impaling ? 2 : 1;
-            if (CheckCanAct(cost) is ActionResult refused)
-                return refused;
+            if (CheckCanAct(impaling ? 2 : 1) is ActionResult refused)
+                return No(refused.Message);
             if (impaling && monster.Held != null)
-                return new ActionResult(false, "Na rogu już ktoś jest.");
+                return No("Na rogu już ktoś jest.");
 
             List<StrikeOption> strikes = monster.Strikes.Where(s => s.Weapon.Kind == WeaponKind.Melee && (!impaling || s.Name == "Horn")).ToList();
             GridPos? landing = null;
@@ -232,9 +233,20 @@ namespace Tracefinder.Combat
                 if (feet < cheapest && BattleGrid.Square(pos, monster.Width).Any(p => Grid.HasLineOfSight(p, foe)) && strikes.Any(s => distance <= AttackRules.MeleeReachFeet(s.Weapon)))
                     (landing, cheapest) = (pos, feet);
             }
-            if (landing is not GridPos destination)
-                return new ActionResult(false, "Cel jest za daleko na szarżę.");
+            return landing is GridPos place ? (null, place, strikes) : No("Cel jest za daleko na szarżę.");
+        }
 
+        public string ChargeRefusal(Combatant foe) => PlanCharge(foe).Refusal;
+
+        // Pounce (1 akcja) albo Impaling Charge (2 akcje): Stride i cios na końcu
+        public ActionResult UseCharge(Combatant foe)
+        {
+            (string refusal, GridPos destination, List<StrikeOption> strikes) = PlanCharge(foe);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+            MonsterCombatant monster = (MonsterCombatant)Current;
+            bool impaling = monster.Knack("impaling-charge") != null;
+            int cost = impaling ? 2 : 1;
             MovePath path = PathFor(monster, monster.SpeedFeet, destination);
             string name = impaling ? "Impaling Charge" : "Pounce";
             monster.Actions.UseMainAction(cost);
@@ -259,13 +271,21 @@ namespace Tracefinder.Combat
         }
 
         // Gallop (2 akcje, +10 stóp) i Speed Surge (1 akcja, trzy razy na dzień): dwa ruchy
-        public ActionResult UseDash()
+        public string DashRefusal()
         {
             if (Current is not MonsterCombatant monster || monster.IsProne || monster.CannotMove)
-                return new ActionResult(false, "Ta jednostka nie może się rozpędzić.");
-            bool surge = monster.Knack("speed-surge") != null && monster.Uses("speed-surge") < 3;
-            if (!surge && monster.Knack("gallop") == null)
-                return new ActionResult(false, "Ta jednostka nie umie się rozpędzić.");
+                return "Ta jednostka nie może się rozpędzić.";
+            return CanSurge(monster) || monster.Knack("gallop") != null ? null : "Ta jednostka nie umie się rozpędzić.";
+        }
+
+        private static bool CanSurge(MonsterCombatant monster) => monster.Knack("speed-surge") != null && monster.Uses("speed-surge") < 3;
+
+        public ActionResult UseDash()
+        {
+            if (DashRefusal() is string refusal)
+                return new ActionResult(false, refusal);
+            MonsterCombatant monster = (MonsterCombatant)Current;
+            bool surge = CanSurge(monster);
             int cost = surge ? 1 : 2;
             if (CheckCanAct(cost) is ActionResult refused)
                 return refused;

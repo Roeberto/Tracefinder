@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Tracefinder.Character;
 
 namespace Tracefinder.Combat
 {
@@ -19,7 +20,8 @@ namespace Tracefinder.Combat
         Skill,
         Class,
         Stance,
-        Item
+        Item,
+        Monster
     }
 
     // Jakiej broni wymaga Strike wchodzący w skład akcji
@@ -75,6 +77,14 @@ namespace Tracefinder.Combat
         public Func<ActionContext, string> Refusal { get; init; }
         public Func<ActionContext, IEnumerable<GridPos>> Cells { get; init; }
         public Func<ActionContext, ActionResult> Run { get; init; }
+
+        // Zdolność potwora sama pobiera akcje i pilnuje reakcji
+        public bool PaysItself { get; init; }
+        // Zaklęcie albo zionięcie potwora, do opisu
+        public Spell Spell { get; init; }
+        public int SpellRank { get; init; }
+        // Pola objęte działaniem, gdy celem jest wskazane pole
+        public Func<Encounter, GridPos, IEnumerable<GridPos>> Preview { get; init; }
 
         public string CostText => Cost == 0 ? "darmowa" : Cost == 1 ? "1 akcja" : $"{Cost} akcje";
     }

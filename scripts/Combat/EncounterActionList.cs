@@ -74,12 +74,12 @@ namespace Tracefinder.Combat
             {
                 Name = "Crawl", Target = ActionTarget.Cell, Summary = "Czołgasz się 5 stóp bez wstawania.",
                 Refusal = c => c.Unit.IsProne ? null : "Czołgać się można tylko leżąc.",
-                Cells = c => c.Encounter.CrawlCells(c.Unit), Run = c => c.Encounter.Crawl(c)
+                Preview = Footprint, Cells = c => c.Encounter.CrawlCells(c.Unit), Run = c => c.Encounter.Crawl(c)
             },
             new()
             {
                 Name = "Leap", Target = ActionTarget.Cell, Summary = "Skok o 10 stóp (15 przy szybkości 30) nad wodą i trudnym terenem.",
-                Cells = c => c.Encounter.JumpCells(c.Unit, LeapFeet(c.Unit)), Run = c =>
+                Preview = Footprint, Cells = c => c.Encounter.JumpCells(c.Unit, LeapFeet(c.Unit)), Run = c =>
                 {
                     int feet = BattleGrid.DistanceFeet(c.Unit, c.Point);
                     return c.Encounter.Done(c.Encounter.Jump(c.Unit, c.Point) ?? $"{c.Unit.Name} skacze {feet} stóp.");
@@ -88,7 +88,7 @@ namespace Tracefinder.Combat
             new()
             {
                 Name = "Long Jump", Cost = 2, Target = ActionTarget.Cell, Summary = "Daleki skok: Atletyka przeciw DC 15, na odległość równą wynikowi, najwyżej szybkość.",
-                Cells = c => c.Encounter.JumpCells(c.Unit, c.Unit.SpeedFeet), Run = c => c.Encounter.LongJump(c)
+                Preview = Footprint, Cells = c => c.Encounter.JumpCells(c.Unit, c.Unit.SpeedFeet), Run = c => c.Encounter.LongJump(c)
             }
         ];
 

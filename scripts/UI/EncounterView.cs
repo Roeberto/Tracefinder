@@ -235,6 +235,9 @@ namespace Tracefinder.UI
                 if (!IsInstanceValid(this) || !IsInsideTree())
                     return;
 
+                // GM mógł w tym czasie przejąć potwora
+                if (IsPlayerTurn)
+                    break;
                 Combatant unit = _encounter.Current;
                 if (unit != null && !EnemyAi.TakeAction(_encounter) && _encounter.Current == unit)
                     _encounter.EndTurn();
@@ -430,6 +433,9 @@ namespace Tracefinder.UI
         // ---------- akcje z listy ----------
 
         private List<CombatAction> _techniques = new();
+        // Każda jednostka pamięta swój ostatni wybór
+        private Combatant _techniqueOwner;
+        private readonly Dictionary<Combatant, string> _chosenTechnique = new();
 
         private CombatAction SelectedTechnique()
         {
@@ -443,17 +449,21 @@ namespace Tracefinder.UI
             ActionGroup.Stance => "Postawa",
             ActionGroup.Skill => "Umiejętność",
             ActionGroup.Item => "Przedmiot",
+            ActionGroup.Monster => "Zdolność potwora",
             _ => "Podstawowa"
         };
 
         // Najpierw akcje klasy, bo są najczęściej używane
-        private void RebuildTechniques(PlayerCombatant player)
+        private void RebuildTechniques(Combatant unit)
         {
-            string chosen = SelectedTechnique()?.Name;
+            if (_techniqueOwner != null && SelectedTechnique() is CombatAction last)
+                _chosenTechnique[_techniqueOwner] = last.Name;
+            _techniqueOwner = unit;
+            string chosen = _chosenTechnique.GetValueOrDefault(unit);
             OptionButton option = GetNode<OptionButton>("%TechniqueOption");
             option.Clear();
-            int Order(ActionGroup group) => group switch { ActionGroup.Class => 0, ActionGroup.Stance => 1, ActionGroup.Skill => 2, _ => 3 };
-            _techniques = System.Linq.Enumerable.ToList(System.Linq.Enumerable.OrderBy(_encounter.KnownActions(player), a => Order(a.Group)));
+            int Order(ActionGroup group) => group switch { ActionGroup.Class or ActionGroup.Monster => 0, ActionGroup.Stance => 1, ActionGroup.Skill => 2, _ => 3 };
+            _techniques = System.Linq.Enumerable.ToList(System.Linq.Enumerable.OrderBy(_encounter.KnownActions(unit), a => Order(a.Group)));
             foreach (CombatAction action in _techniques)
                 option.AddItem($"{action.Name} ({action.CostText})");
             int restored = _techniques.FindIndex(a => a.Name == chosen);
@@ -492,7 +502,7 @@ namespace Tracefinder.UI
 
         private void OnTechniqueList()
         {
-            _picker.Open("Akcje", _techniques.ConvertAll(a => new PickEntry(a.Name, $"{a.Name} ({a.CostText})", $"{GroupName(a.Group)}. {a.Summary}")), name =>
+            _picker.Open("Akcje", _techniques.ConvertAll(a => new PickEntry(a.Name, $"{a.Name} ({a.CostText})", $"{GroupName(a.Group)}. {Describe(a)}")), name =>
             {
                 GetNode<OptionButton>("%TechniqueOption").Select(_techniques.FindIndex(a => a.Name == name));
                 _mode = Mode.None;
@@ -500,14 +510,19 @@ namespace Tracefinder.UI
             });
         }
 
-        private void RefreshTechnique(PlayerCombatant player)
+        private static string Describe(CombatAction action)
         {
-            GetNode<VBoxContainer>("%TechniqueBox").Visible = player != null;
+            return action.Spell == null ? action.Summary : $"{action.Summary} {SpellText.Summary(action.Spell, action.SpellRank, action.Cost)}";
+        }
+
+        private void RefreshTechnique(Combatant unit)
+        {
+            GetNode<VBoxContainer>("%TechniqueBox").Visible = unit != null;
             CombatAction action = SelectedTechnique();
-            if (player == null || action == null)
+            if (unit == null || action == null)
                 return;
             string refusal = _encounter.ActionUnavailable(action, SelectedStrike());
-            GetNode<Label>("%TechniqueInfo").Text = refusal ?? action.Summary;
+            GetNode<Label>("%TechniqueInfo").Text = refusal ?? Describe(action);
             SetButton("%TechniqueButton", refusal == null, _mode == Mode.Technique);
         }
 
@@ -515,8 +530,13 @@ namespace Tracefinder.UI
         {
             if (_mode == Mode.Item)
                 return SelectedItem() is { Preview: not null } item && item.Refusal(pos) == null ? item.Preview(pos) : new List<GridPos>();
+            // Duży stwór: miejsce, które zajmie po ruchu
+            if (_mode is Mode.Stride or Mode.Step && _encounter.Current is { Width: > 1 } big && _grid.Highlighted.Contains(pos))
+                return BattleGrid.Square(_encounter.AnchorFor(big, pos, _mode == Mode.Step), big.Width);
             if (_mode == Mode.Technique && SelectedTechnique()?.Name == "Energy Breath")
                 return _encounter.BreathCells(pos);
+            if (_mode == Mode.Technique && SelectedTechnique()?.Preview is { } preview)
+                return preview(_encounter, pos);
             Spell spell = _mode == Mode.Spell ? SelectedSpell() : null;
             if (spell == null || _encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) != null)
                 return new List<GridPos>();
@@ -558,6 +578,8 @@ namespace Tracefinder.UI
         // Listy mikstur, broni i zaklęć zależą od postaci w turze i zmieniają się po ich użyciu
         private void RebuildActionLists()
         {
+            if (IsPlayerTurn && _encounter.Current is not PlayerCombatant)
+                RebuildTechniques(_encounter.Current);
             // W turze przeciwnika listy zostają, żeby wybór zaklęcia i mikstury przetrwał do następnej tury
             if (_encounter.Current is not PlayerCombatant)
                 return;
@@ -609,11 +631,11 @@ namespace Tracefinder.UI
             switch (_mode)
             {
                 case Mode.Stride:
-                    if (Report(_encounter.Stride(pos)))
+                    if (Report(_encounter.Stride(_encounter.AnchorFor(_encounter.Current, pos))))
                         _mode = Mode.None;
                     break;
                 case Mode.Step:
-                    if (Report(_encounter.Step(pos)))
+                    if (Report(_encounter.Step(_encounter.AnchorFor(_encounter.Current, pos, step: true))))
                         _mode = Mode.None;
                     break;
                 case Mode.Strike:
@@ -884,7 +906,7 @@ namespace Tracefinder.UI
             Spell spell = SelectedSpell();
             OptionButton ranks = GetNode<OptionButton>("%RankOption");
             RefreshSustained(player, canAct);
-            RefreshTechnique(player);
+            RefreshTechnique(playerTurn ? unit : null);
             bool transformed = player?.Form != null;
             GetNode<Button>("%DismissFormButton").Visible = transformed;
             GetNode<Button>("%DismissFormButton").Disabled = !canAct;
@@ -976,11 +998,11 @@ namespace Tracefinder.UI
             {
                 case Mode.Stride:
                     foreach (GridPos pos in _encounter.StrideTargets().Keys)
-                        cells.Add(pos);
+                        cells.UnionWith(BattleGrid.Square(pos, unit.Width));
                     break;
                 case Mode.Step:
                     foreach (GridPos pos in _encounter.StepTargets())
-                        cells.Add(pos);
+                        cells.UnionWith(BattleGrid.Square(pos, unit.Width));
                     break;
                 case Mode.Strike:
                     if (strike == null)

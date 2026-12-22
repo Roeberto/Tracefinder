@@ -342,11 +342,16 @@ namespace Tracefinder.Combat
             return BattleGrid.Square(position, unit.Width).All(pos => Grid.IsPassable(pos) && !IsOtherAt(unit, pos));
         }
 
+        // Pola, które zajmie obecna jednostka, stając lewym górnym rogiem na wskazanym polu
+        private static IEnumerable<GridPos> Footprint(Encounter e, GridPos pos) => e.Current.Width == 1 ? [] : BattleGrid.Square(pos, e.Current.Width);
+
         // Kliknięte pole nie musi być rogiem: wybiera najtańsze ustawienie, w którym jednostka je zajmie
-        private GridPos AnchorFor(Combatant unit, GridPos pos)
+        public GridPos AnchorFor(Combatant unit, GridPos pos, bool step = false)
         {
             if (unit.Width == 1)
                 return pos;
+            if (step)
+                return StepTargets().Where(t => BattleGrid.Square(t, unit.Width).Contains(pos)).OrderBy(t => BattleGrid.DistanceFeet(t, pos)).Select(t => (GridPos?)t).FirstOrDefault() ?? pos;
             return StrideTargets().Where(t => BattleGrid.Square(t.Key, unit.Width).Contains(pos)).OrderBy(t => t.Value).Select(t => (GridPos?)t.Key).FirstOrDefault() ?? pos;
         }
 
