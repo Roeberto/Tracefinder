@@ -208,7 +208,11 @@ namespace Tracefinder.Combat
 
         private int SkillBonusFor(Combatant unit, SkillName skill, string action, Combatant target = null)
         {
-            return SkillOf(unit, skill, target) + (BravadoActions(unit).Contains(action) ? StylishBonus(unit) : 0);
+            int bonus = SkillOf(unit, skill, target);
+            // Versatile Performance: występ zamiast zastraszania
+            if (action == "Demoralize" && unit.Knows("Versatile Performance"))
+                bonus = Math.Max(bonus, SkillOf(unit, SkillName.Performance, target));
+            return bonus + (BravadoActions(unit).Contains(action) ? StylishBonus(unit) : 0);
         }
 
         private string DemoralizeRoll(Combatant unit, Combatant target, int extra, int? natural = null)
@@ -239,6 +243,8 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, 10 + c.Target.Perception);
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            // Overextending Feint: przeciw odsłoniętemu celowi zwód utrudnia mu ataki
+            goading |= c.Unit.Knows("Overextending Feint") && (c.Target.IsOffGuard || IsFlanked(c.Unit, c.Target));
             if (roll.Degree >= DegreeOfSuccess.Success && goading)
             {
                 c.Target.AddEffect(new ActiveEffect { Name = "Goading Feint", Source = c.Unit, End = EffectEnd.TargetTurnEnd, Turns = 1, AttackPenaltyToSource = 2, EndsAfterOwnStrike = !critical });
@@ -259,6 +265,12 @@ namespace Tracefinder.Combat
                 if (scoundrel && c.Unit.Strikes.Any(s => IsPreciseWeapon(s.Weapon, false)))
                     c.Unit.Actions.GrantFreeStep();
                 text += " Cel jest off-guard.";
+                if (c.Unit.Knows("Distracting Feint"))
+                {
+                    ActiveEffect distracted = Timed("Distracting Feint", c.Unit, EffectEnd.SourceTurnEnd, critical || scoundrel ? 2 : 1);
+                    distracted.Modifiers.Add(new EffectModifier("mod", ["perception", "reflex"], -2, "circumstance"));
+                    c.Target.AddEffect(distracted);
+                }
             }
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
             {

@@ -159,7 +159,7 @@ namespace Tracefinder.Combat
         // Pola objęte zaklęciem rzuconym w punkt; interfejs pokazuje je przed rzuceniem
         public HashSet<GridPos> SpellCells(Spell spell, GridPos point, int rank, int actions)
         {
-            SpellArea area = spell.AreaAt(rank, actions);
+            SpellArea area = AreaOf(spell, rank, actions);
             HashSet<GridPos> cells = new();
             if (area == null)
                 return cells;
@@ -238,7 +238,7 @@ namespace Tracefinder.Combat
             {
                 cast.InArea = true;
                 HashSet<GridPos> cells = SpellCells(spell, cast.Point, cast.Rank, cast.Actions);
-                return _order.Where(c => !c.IsOut && cells.Contains(c.Position) && Includes(spell, cast.Caster, c)).ToList();
+                return Spared(cast, _order.Where(c => !c.IsOut && cells.Contains(c.Position) && Includes(spell, cast.Caster, c)).ToList());
             }
             if (target == null)
                 return new List<Combatant> { cast.Caster };
@@ -286,7 +286,8 @@ namespace Tracefinder.Combat
         private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice, SpellItem item = null, bool wand = false)
         {
             int cost = actions ?? spell.Actions;
-            ActionResult refused = CheckHands(cost);
+            bool hurried = cost > 1 && Current?.Memory.LastAction == "Quickened Casting";
+            ActionResult refused = CheckHands(hurried ? cost - 1 : cost);
             if (refused != null)
                 return refused;
             if (Current is not PlayerCombatant caster)
@@ -306,6 +307,11 @@ namespace Tracefinder.Combat
             int rank = chosenRank ?? (ranks.Count > 0 ? ranks[0] : 0);
             if (!ranks.Contains(rank))
                 return new ActionResult(false, spell.IsFocus ? "Brak punktów skupienia." : $"Brak wolnych slotów na {spell.Name}.");
+
+            int saved = hurried && item == null && IsQuickened(caster, spell, rank) ? 1 : 0;
+            refused = CheckHands(cost - saved);
+            if (refused != null)
+                return refused;
 
             bool needsTarget = NeedsTarget(spell, rank, cost);
             if (!needsTarget)
@@ -331,7 +337,7 @@ namespace Tracefinder.Combat
             int baseRange = spell.RangeAt(rank, cost);
             bool reached = needsTarget && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster.Position, point) > baseRange
                 && spell.AreaAt(rank, cost)?.Shape is not ("cone" or "line");
-            caster.Actions.UseMainAction(cost + (reached ? 1 : 0));
+            caster.Actions.UseMainAction(cost - saved + (reached ? 1 : 0));
             if (item == null)
                 caster.Core.ConsumeSlot(spell, rank, caster.ClassStats);
             else if (wand)
@@ -342,7 +348,7 @@ namespace Tracefinder.Combat
                 caster.UsedHex = true;
 
             string shape = caster.Memory.LastAction;
-            SpellTrace trace = new() { Spell = spell, Rank = rank };
+            SpellTrace trace = new() { Spell = spell, Rank = rank, Target = target, Shape = shape };
             caster.Memory.LastSpell = trace;
             caster.Memory.LastAction = spell.IsCantrip ? "Cantrip" : "Spell";
             string interrupted = CastingInterrupted(caster, spell);
@@ -364,7 +370,7 @@ namespace Tracefinder.Combat
             _casting = trace;
             string summary = Resolve(cast, target);
             _casting = null;
-            summary += ApplySpellshape(caster, shape, spell, trace);
+            summary += ApplySpellshape(caster, shape, spell, trace) + AfterCasting(caster, spell, trace);
             // Lingering i Fortissimo Composition wzmacniają tylko następną kompozycję
             if (spell.IsComposition && spell.Script is not ("lingering" or "fortissimo"))
             {
@@ -532,9 +538,10 @@ namespace Tracefinder.Combat
             List<string> against = spell == null ? new() : ["magic", .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
             if (spell?.Basic > 0 && save == SaveType.Reflex)
                 bonus += BulwarkBonus(unit);
+            bonus += SpellSaveModifier(unit, spell);
             Check.Result roll = Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus, dc);
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
-            roll = TrySaveReaction(unit, roll, spell != null);
+            roll = TrySaveReaction(unit, roll, spell != null, save);
             roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
             // Serene Mutagen od stopnia Greater
             if (mental && roll.Degree == DegreeOfSuccess.Success && unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains("mental")))
@@ -542,6 +549,7 @@ namespace Tracefinder.Combat
             // Incapacitation: cel o poziomie wyższym niż dwukrotność rangi ma wynik o stopień lepszy
             if (spell?.Traits.Contains("incapacitation") == true && unit.Level > rank * 2)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
+            AfterFailedSave(unit, spell, roll);
             return roll;
         }
 
@@ -551,8 +559,6 @@ namespace Tracefinder.Combat
             int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
             Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover);
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
-            if (roll.Degree == DegreeOfSuccess.CriticalFailure && cast.Caster.Memory.LastSpell?.Spell == spell)
-                cast.Caster.Memory.LastSpell.Overwhelmed.Add(unit);
             List<string> texts = new();
             SpellOutcome outcome = OutcomeFor(spell, roll.Degree);
             DealSpellDamage(cast, unit, outcome?.Multiplier ?? BasicMultiplier(roll.Degree), roll.Degree == DegreeOfSuccess.CriticalFailure, texts);
@@ -607,7 +613,8 @@ namespace Tracefinder.Combat
                         AddPersistent(cast, unit, part, texts);
                     continue;
                 }
-                parts.Add(new DamagePart((int)(cast.RollOnce(part) * multiplier), cast.DamageType(part)));
+                int rolled = (int)(cast.RollOnce(Empowered(cast, part)) * multiplier);
+                parts.Add(new DamagePart(rolled > 0 ? rolled + Overwhelm(cast, unit, cast.DamageType(part)) : 0, cast.DamageType(part)));
             }
             if (parts.Count == 0)
                 return;
@@ -644,8 +651,10 @@ namespace Tracefinder.Combat
             bool healingHands = spell == SpellList.Heal && cast.Hero.Core.HasFeat(FeatList.HealingHands);
             int amount = 0;
             foreach (SpellDamage part in spell.DamageAt(cast.Rank, cast.Actions, true).Where(d => d.Healing > 0))
-                amount += cast.RollOnce(healingHands ? new SpellDamage { Formula = part.Formula.Replace("d8", "d10"), Healing = part.Healing } : part);
+                amount += cast.RollOnce(healingHands ? new SpellDamage { Formula = part.Formula.Replace("d8", "d10"), Healing = part.Healing } : Empowered(cast, part));
             int healed = HealUnit(unit, amount);
+            if (healed > 0)
+                _casting?.Healed.Add(unit);
             List<string> texts = new();
             ApplyOutcome(cast, unit, spell.Outcomes.GetValueOrDefault("all"), texts);
             string text = $"{unit.Name} odzyskuje {healed} HP{(texts.Count > 0 ? ", " + string.Join(", ", texts) : "")}";
@@ -662,6 +671,7 @@ namespace Tracefinder.Combat
             if (second == null)
                 return text;
             second.Health.HealDamage(cast.Rank);
+            MakeRoom(second);
             return $"{text}. Communal Healing: {second.Name} +{cast.Rank} HP";
         }
 
@@ -758,6 +768,8 @@ namespace Tracefinder.Combat
         // Stany z wartością, które same nie mijają z czasem zaklęcia. Zostaje wyższa wartość.
         private static void Inflict(Combatant unit, Condition condition, int value)
         {
+            if (condition == Condition.Frightened && unit.Knows("Aura of Courage") && --value <= 0)
+                return;
             // Bravery: każdy strach słabszy o 1
             if (condition == Condition.Frightened && unit.Knows("Bravery"))
                 value--;

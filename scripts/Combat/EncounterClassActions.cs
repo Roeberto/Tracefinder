@@ -44,6 +44,13 @@ namespace Tracefinder.Combat
 
         private ActionResult FlurryOfBlows(ActionContext c)
         {
+            // Stumbling Feint: udany zwód przed serią otwiera cel na oba ciosy
+            if (c.Unit.Knows("Stumbling Feint") && c.Unit.Stance?.Feat == "Stumbling Stance")
+            {
+                Feint(c, false);
+                if (c.Target.Effects.Any(e => e.Name == "Feint" && e.Source == c.Unit))
+                    c.Target.AddEffect(new ActiveEffect { Name = "Stumbling Feint", Source = c.Unit, End = EffectEnd.SourceTurnEnd, Turns = 1, OffGuardTo = c.Unit, OffGuardInMeleeOnly = true });
+            }
             (StrikeResult first, StrikeResult second) = StrikeTwice(c);
             string extra = "";
             if (second != null && (first.HitForDamage || second.HitForDamage) && !c.Target.IsOut && c.Unit.Knows("Stunning Blows"))

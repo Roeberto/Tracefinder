@@ -307,7 +307,8 @@ namespace Tracefinder.Combat
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
         private MoveTerrain TerrainFor(Combatant unit)
         {
-            return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true) : new MoveTerrain(IsDifficult, false);
+            return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
+                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, false);
         }
 
         public List<GridPos> StepTargets()
@@ -474,6 +475,10 @@ namespace Tracefinder.Combat
             }
 
             int? increment = AttackRules.RangeIncrementFor(weapon, thrown);
+            if (attacker.Knows("Far Shot"))
+                increment *= 2;
+            if (thrown && attacker.Knows("Strong Arm"))
+                increment += 10;
             if (!AttackRules.IsInRange(increment, distance))
                 return ("Cel jest poza maksymalnym zasięgiem.", thrown, increment);
             if (strike.Monster?.MaxRangeFeet > 0 && distance > strike.Monster.MaxRangeFeet)
@@ -784,6 +789,9 @@ namespace Tracefinder.Combat
                 bonus -= 2;
             if (BravadoActions(attacker).Contains(type.ToString()))
                 bonus += StylishBonus(attacker);
+            // Sly Disarm: zręczne palce zamiast siły
+            if (type == ManeuverType.Disarm && attacker is PlayerCombatant sly && sly.Knows("Sly Disarm"))
+                bonus += Math.Max(sly.SkillBonus(SkillName.Thievery) - sly.SkillBonus(SkillName.Athletics), 0);
             // Kolejny Disarm na tym samym celu jest łatwiejszy.
             if (type == ManeuverType.Disarm && target.DisarmedWeapon != null)
                 bonus += 2;
@@ -876,12 +884,15 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
+            attacker.Memory.Shoved = null;
+            bool harder = attacker.Knows("The Harder They Fall") && (target.IsOffGuard || IsFlanked(attacker, target));
             Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Reflex));
             string extras = Bravado(attacker, "Trip", roll.Degree);
-            if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess || harder && roll.Degree == DegreeOfSuccess.Success)
             {
                 target.IsProne = true;
-                int damage = Dice.Roll(Dice.DiceSize.D6, 1);
+                bool precise = harder && roll.Degree == DegreeOfSuccess.CriticalSuccess && !target.HasImmunity("precision");
+                int damage = Dice.Roll(Dice.DiceSize.D6, 1 + (precise ? attacker.SneakAttackDice : 0));
                 damage = DealDamage(attacker, target, damage, "bludgeoning");
                 extras += $" Obrażenia: {damage} (obuchowe).";
             }
@@ -922,6 +933,8 @@ namespace Tracefinder.Combat
                 bool restrained = roll.Degree == DegreeOfSuccess.CriticalSuccess;
                 attacker.Hold(target, restrained);
                 extras += restrained ? $" {target.Name}: skrępowanie." : $" {target.Name}: pochwycenie.";
+                if (attacker is PlayerCombatant strong && strong.Knows("Crushing Grab"))
+                    extras += $" Crushing Grab: {DealDamage(attacker, target, strong.Core.AbilityModifier(AbilityScore.Strength), "bludgeoning")} obrażeń.";
             }
             else
             {
@@ -1074,6 +1087,7 @@ namespace Tracefinder.Combat
 
             Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Fortitude));
             string extras = Bravado(attacker, "Shove", roll.Degree);
+            attacker.Memory.Shoved = roll.Degree >= DegreeOfSuccess.Success ? target : null;
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
                 extras += $" Odepchnięcie: {PushAway(attacker, target, 10)} stóp.";
             else if (roll.Degree == DegreeOfSuccess.Success)
@@ -1108,6 +1122,9 @@ namespace Tracefinder.Combat
             attacker.Memory.LastAction = "Maneuver";
 
             Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
+            attacker.Memory.Shoved = null;
+            if (roll.Degree >= DegreeOfSuccess.Success && attacker.Knows("Sly Disarm"))
+                target.AddEffect(new ActiveEffect { Name = "Sly Disarm", Source = attacker, End = EffectEnd.SourceTurnEnd, Turns = 1, OffGuardTo = attacker, EndsWhenStruck = true });
             string extras = "";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
             {

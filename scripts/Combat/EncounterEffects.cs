@@ -91,7 +91,27 @@ namespace Tracefinder.Combat
                 amount = Math.Max(amount + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v > 0).DefaultIfEmpty(0).Max() + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v < 0).DefaultIfEmpty(0).Min(), 0);
             int before = target.Health.CurrentHp;
             target.Health.HealDamage(amount);
+            MakeRoom(target);
             return target.Health.CurrentHp - before;
+        }
+
+        // Na polu powalonego ktoś mógł w tym czasie stanąć, więc ocucony wstaje na najbliższym wolnym
+        private void MakeRoom(Combatant unit)
+        {
+            if (unit.IsOut || !_order.Any(o => o != unit && !o.IsOut && o.Position == unit.Position))
+                return;
+            GridPos? free = null;
+            for (int x = 0; x < Grid.Width; x++)
+            {
+                for (int y = 0; y < Grid.Height; y++)
+                {
+                    GridPos pos = new(x, y);
+                    if (Grid.IsPassable(pos) && UnitAt(pos) == null && (free == null || BattleGrid.DistanceFeet(pos, unit.Position) < BattleGrid.DistanceFeet(free.Value, unit.Position)))
+                        free = pos;
+                }
+            }
+            if (free != null)
+                unit.Position = free.Value;
         }
 
         private static void RemoveWhere(Combatant unit, Func<ActiveEffect, bool> match)
@@ -156,7 +176,8 @@ namespace Tracefinder.Combat
         {
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
-            bool catEye = attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 30;
+            // Blind-Fight działa tak samo, ale na każdą odległość
+            bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 30;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
@@ -252,7 +273,7 @@ namespace Tracefinder.Combat
                     TriggerZone(zone, unit);
                 RepeatSaves(unit);
                 TryWake(unit);
-                if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) ? 1 : 0))
+                if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) || InDespair(unit) ? 1 : 0))
                     unit.SetLingering(Condition.Frightened, fear - 1);
                 TryRecoverFromSickness(unit);
             }
@@ -262,6 +283,7 @@ namespace Tracefinder.Combat
             EndUnsustained(unit);
             EndDiversion(unit);
             LosePrayer(unit);
+            EncourageAllies(unit);
             ReportFallen();
         }
 

@@ -89,6 +89,7 @@ namespace Tracefinder.Combat
         public bool OffGuardInMeleeOnly { get; init; }
         // Mija po pierwszym ataku tego, kto efekt wywołał
         public bool EndsWhenStruck { get; init; }
+        public bool Extended { get; set; } // pieśń już przedłużona przez Martial Performance
         // Kara do ataków tylko przeciw źródłu efektu (Goading Feint)
         public int AttackPenaltyToSource { get; init; }
         public bool EndsAfterOwnStrike { get; init; }

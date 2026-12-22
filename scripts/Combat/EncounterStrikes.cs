@@ -99,6 +99,8 @@ namespace Tracefinder.Combat
                 int range = AttackRules.RangePenalty(increment, distance);
                 if (attacker.Memory.Prey == target && range == -2)
                     range = 0;
+                if (thrown && attacker.Knows("Far Throw"))
+                    range /= 2;
                 bonus += range + (attacker.Stance?.Feat == "Point Blank Stance" ? 0 : AttackRules.VolleyPenalty(weapon, distance));
             }
 
@@ -187,6 +189,7 @@ namespace Tracefinder.Combat
                 RemoveWhere(unit, e => e.Stance != null);
                 ShedRage(unit);
                 SurgeFocus(unit);
+                RushToFallen(unit);
                 DropSustained(unit);
                 Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
             }
@@ -270,7 +273,7 @@ namespace Tracefinder.Combat
             damageBonus -= attacker.ModifierValue("dull") * (weapon.DiceNumber + strikingDice);
             if (roll.Degree >= DegreeOfSuccess.Success)
                 damageBonus += StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref extras);
-            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : weapon, damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike));
+            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : DamageWeapon(attacker, weapon), damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike));
             if (spec.NoDamage)
                 amount = 0;
             if (roll.Degree == DegreeOfSuccess.Failure)
@@ -348,6 +351,7 @@ namespace Tracefinder.Combat
             (string Name, int Bonus, bool Usable)[] options =
             [
                 ("Nimble Dodge", 2, target.HasNimbleDodge),
+                ("Prevailing Position", 4, target.Stance != null && target.Knows("Prevailing Position")),
                 ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
@@ -370,6 +374,10 @@ namespace Tracefinder.Combat
                     return withBonus;
                 }
                 extras += $" {target.Name} unika dzięki {name}.";
+                if (name == "Prevailing Position")
+                    RemoveWhere(target, e => e.Stance != null);
+                if (name == "Nimble Dodge" && target.Knows("Nimble Strike"))
+                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Nimble Strike", free: true));
                 if (name == "Flashy Dodge")
                     GainPanache(target, true);
                 if (name == "Crane Flutter")
@@ -390,9 +398,10 @@ namespace Tracefinder.Combat
             return Check.Evaluate(roll.Natural, roll.Total, roll.Dc + 2);
         }
 
-        private static int TryShieldBlock(Combatant target, int amount, ref string extras)
+        private int TryShieldBlock(Combatant struck, int amount, ref string extras)
         {
-            if (amount <= 0 || !target.ShieldRaised || !target.HasShield || !target.HasShieldBlock || target.CannotReact || (target.Actions.Reaction <= 0 && !target.ExtraBlockReady))
+            Combatant target = amount > 0 ? BlockerFor(struck) : null;
+            if (target == null)
                 return amount;
 
             // Najpierw reakcja z Quick Shield Block, bo do niczego innego się nie przyda
@@ -403,7 +412,7 @@ namespace Tracefinder.Combat
             int reduced = Math.Max(amount - target.ShieldHardness, 0);
             if (target is PlayerCombatant player)
                 player.DamageShield(reduced);
-            extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń.";
+            extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń{(target == struck ? "" : $", osłaniając {struck.Name}")}.";
             return reduced;
         }
 
@@ -422,7 +431,7 @@ namespace Tracefinder.Combat
             if (target.Knows("Deny Advantage") && attacker.Level <= target.Level)
                 return false;
             // Niewidzialnego albo ukrytego atakującego nie widać, więc nie ma jak się bronić
-            if (attacker.IsHiddenFrom(target) || attacker.Has(Condition.Invisible) && !target.HasModifier("see"))
+            if (!target.Knows("Blind-Fight") && (attacker.IsHiddenFrom(target) || attacker.Has(Condition.Invisible) && !target.HasModifier("see")))
                 return true;
 
             // Surprise Attack Zbira. Uproszczenie: działa zawsze w pierwszej rundzie, bez rzutu na inicjatywę z Oszustwa albo Skradania.
@@ -507,10 +516,15 @@ namespace Tracefinder.Combat
             if (foe.IsOut || unit.IsOut || State != EncounterState.InProgress || !free && !CanReact(unit))
                 return null;
             StrikeOption melee = ReadyMeleeStrike(unit, foe);
+            // Snap Shot: strzał w sąsiada zamiast ciosu
+            if (melee == null && unit.Knows("Snap Shot") && BattleGrid.DistanceFeet(unit.Position, foe.Position) <= 5)
+                melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true });
             if (melee == null)
                 return null;
             if (!free)
                 unit.Actions.UseReaction();
+            if (melee.Weapon.Kind == WeaponKind.Ranged)
+                melee.Carried.Fire();
             WeaponDamageType type = melee.Carried?.CurrentDamageType ?? melee.Weapon.DamageType;
             StrikeResult result = new() { Target = foe, Strike = melee };
             ResolveAttack(unit, foe, melee, unit.AttackBonus(melee, false), 0, type, spec ?? ReactionSpec, result);
@@ -525,21 +539,25 @@ namespace Tracefinder.Combat
         // Krytyk przerywa manipulate, a przy Stand Still i Disrupt Prey także ruch.
         private ReactiveStrikeOutcome TriggerReactiveStrikes(Combatant mover, bool manipulate = false, bool move = false, bool concentrate = false)
         {
+            if (move && IsEntangled(mover))
+                return ReactiveStrikeOutcome.ActionInterrupted;
             foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c) && !mover.IsHiddenFrom(c)).ToList())
             {
                 bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;
                 bool prey = foe.Memory.Prey == mover && foe.Knows("Disrupt Prey") && (move || manipulate);
                 string name = foe.HasReactiveStrike && (!concentrate || manipulate || disruptive) ? "Reactive Strike"
                     : move && foe.Knows("Stand Still") ? "Stand Still"
-                    : prey ? "Disrupt Prey" : null;
+                    : prey ? "Disrupt Prey"
+                    : (!concentrate || manipulate) && foe.Knows("Reflexive Courage") && foe.Effects.Any(e => e.Name == "Courageous Anthem") ? "Reflexive Courage" : null;
                 if (name == null)
                     continue;
-                StrikeResult result = ReactionStrike(foe, mover, name);
+                StrikeSpec guarded = move && mover.Knows("Guarded Movement") ? new StrikeSpec { IsReaction = true, AttackModifier = -4 } : null;
+                StrikeResult result = ReactionStrike(foe, mover, name, guarded);
                 if (result == null)
                     continue;
                 if (mover.IsOut || State != EncounterState.InProgress)
                     return ReactiveStrikeOutcome.UnitFell;
-                bool stops = manipulate || concentrate && disruptive || move && name != "Reactive Strike";
+                bool stops = manipulate || concentrate && disruptive || move && name is not ("Reactive Strike" or "Reflexive Courage");
                 if (stops && (result.Critical || disruptive && result.Hit && !move))
                     return ReactiveStrikeOutcome.ActionInterrupted;
             }

@@ -25,6 +25,7 @@ namespace Tracefinder.Combat
             new("Wolf Stance", Make("Wolf Jaw", Dice.DiceSize.D8, WeaponDamageType.Piercing, Trait.Agile, Trait.Backstabber, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
             new("Cobra Stance", Make("Cobra Fang", Dice.DiceSize.D4, WeaponDamageType.Piercing, Trait.Agile, Trait.Deadly(Dice.DiceSize.D10), Trait.Finesse, Trait.Unarmed), true, false),
             new("Ironblood Stance", Make("Iron Sweep", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Nonlethal, Trait.Parry, Trait.Sweep, Trait.Unarmed)),
+            new("Tangled Forest Stance", Make("Lashing Branch", Dice.DiceSize.D8, WeaponDamageType.Slashing, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
             new("Point Blank Stance", NeedsNoArmor: false),
             new("Disruptive Stance", NeedsNoArmor: false)
         ];
@@ -65,6 +66,16 @@ namespace Tracefinder.Combat
         public static Equipment.Weapon WithFatal(Equipment.Weapon weapon, Dice.DiceSize die)
         {
             return Make(weapon.Name, weapon.DamageDice, weapon.DamageType, [.. weapon.TraitList, Trait.Fatal(die)]);
+        }
+
+        // Kopia broni z inną kością obrażeń, tylko do rzutu na obrażenia
+        public static Equipment.Weapon WithDie(Equipment.Weapon weapon, Dice.DiceSize die)
+        {
+            return new Equipment.Weapon
+            {
+                Name = weapon.Name, Category = weapon.Category, Group = weapon.Group, Kind = weapon.Kind, Handedness = weapon.Handedness, DamageDice = die,
+                DiceNumber = weapon.DiceNumber, DamageType = weapon.DamageType, TraitList = weapon.TraitList, RangeIncrement = weapon.RangeIncrement
+            };
         }
 
         private static Equipment.Weapon Make(string name, Dice.DiceSize die, WeaponDamageType type, params WeaponTrait[] traits)

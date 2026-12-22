@@ -14,7 +14,11 @@ namespace Tracefinder.Combat
         public int Rank { get; init; }
         public List<string> Types { get; } = new();
         public List<Combatant> Hurt { get; } = new();
+        public HashSet<Combatant> Failed { get; } = new(); // zwykła porażka rzutu obronnego
         public HashSet<Combatant> Overwhelmed { get; } = new(); // krytyczna porażka rzutu obronnego
+        public List<Combatant> Healed { get; } = new();
+        public Combatant Target { get; init; }
+        public string Shape { get; init; } // akcja tuż przed zaklęciem, która je zmienia
     }
 
     // Kolejne featy klas i klątwa wyroczni. Źródło: dane Foundry, packs/pf2e/{feats,class-features,conditions}.
@@ -479,7 +483,7 @@ namespace Tracefinder.Combat
                     ResistUntil(caster, shape, type, trace.Rank, EffectEnd.SourceTurnEnd, 2);
                     return $" Energy Ablation: odporność {trace.Rank} na obrażenia {DamageTypes.DisplayName(type)}.";
                 default:
-                    return "";
+                    return ApplySupportShape(caster, shape, spell, trace);
             }
         }
 
@@ -612,6 +616,7 @@ namespace Tracefinder.Combat
         // Premie do inicjatywy i zdolności używane tuż przed nią
         private void PrepareInitiative()
         {
+            PrepareClassFeats();
             foreach (PlayerCombatant cursed in _order.OfType<PlayerCombatant>())
                 ApplyCurse(cursed);
             foreach (PlayerCombatant oracle in _order.OfType<PlayerCombatant>().Where(u => u.Knows("Oracular Warning") && u.Core.Cursebound < MaxCurse(u)).ToList())

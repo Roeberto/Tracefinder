@@ -15,7 +15,7 @@ namespace Tracefinder.Combat
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction
@@ -199,7 +199,7 @@ namespace Tracefinder.Combat
                 {
                     c.Unit.Memory.Prey = c.Target;
                     c.Unit.Memory.PreyHits = 0;
-                    return c.Encounter.Done($"{c.Unit.Name} wybiera zdobycz: {c.Target.Name}.", stealthy: true);
+                    return c.Encounter.Done($"{c.Unit.Name} wybiera zdobycz: {c.Target.Name}.{c.Encounter.StudyPrey(c.Unit, c.Target)}", stealthy: true);
                 }
             },
             new()
