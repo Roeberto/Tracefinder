@@ -131,6 +131,19 @@ namespace Tracefinder.UI
 
             foreach (Site site in _campaign.Sites)
                 DrawSite(site);
+            foreach (Quest quest in _campaign.Quests)
+                DrawQuest(quest);
+        }
+
+        // Znacznik celu zlecenia: złoty romb z wykrzyknikiem
+        private void DrawQuest(Quest quest)
+        {
+            Vector2 center = new((quest.X + 0.5f) * CellSize, (quest.Y + (quest.Kind == QuestKind.Delivery ? -0.1f : 0.5f)) * CellSize);
+            float size = CellSize * 0.3f;
+            Vector2[] diamond = [center + new Vector2(0, -size), center + new Vector2(size, 0), center + new Vector2(0, size), center + new Vector2(-size, 0)];
+            DrawColoredPolygon(diamond, new Color(0.93f, 0.73f, 0.2f));
+            DrawPolyline([.. diamond, diamond[0]], new Color(0.2f, 0.1f, 0.05f), 3);
+            DrawString(ThemeDB.FallbackFont, center + new Vector2(-FontSize * 0.14f, FontSize * 0.35f), "!", HorizontalAlignment.Left, -1, FontSize, new Color(0.2f, 0.1f, 0.05f));
         }
 
         private void DrawSite(Site site)

@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.RegularExpressions;
 using Godot;
 using Tracefinder.Character;
@@ -184,6 +185,8 @@ namespace Tracefinder.UI
             if (reward.Potion != null)
                 line += $" i {reward.Potion.Name}";
             AddLog(line + ".");
+            if (reward.QuestText != null)
+                AddLog(reward.QuestText);
             if (reward.LevelsGained > 0)
                 AddLog($"Awans na poziom {GameSession.Campaign.PartyLevel}! Hero Point +{reward.LevelsGained}.");
             CampaignStorage.Save();
@@ -192,7 +195,7 @@ namespace Tracefinder.UI
         private void OnContinue()
         {
             bool won = _encounter.Winner == Tracefinder.Combat.Side.Party;
-            if (!won || GameSession.Campaign.Completed)
+            if (!won || GameSession.Campaign.Completed && !GameSession.Campaign.Epilogue)
             {
                 GameSession.EndingVictory = won;
                 GetTree().ChangeSceneToFile("res://scenes/Ending.tscn");
@@ -908,7 +911,9 @@ namespace Tracefinder.UI
             if (unit.IsProne)
                 states.Add("leży");
             if (unit.IsHeld)
-                states.Add($"{(unit.IsRestrained ? "restrained" : "grabbed")} ({unit.HeldBy.Name})");
+                states.Add($"{(unit.SwallowedBy != null ? "połknięcie" : unit.IsRestrained ? "restrained" : "grabbed")} ({unit.Holder.Name})");
+            if (unit.Swallowed.Count > 0)
+                states.Add($"w środku: {string.Join(", ", unit.Swallowed.Select(s => s.Name))}");
             if (unit.Held != null)
                 states.Add($"trzyma: {unit.Held.Name}");
             if (unit.TakingCover)
@@ -981,7 +986,7 @@ namespace Tracefinder.UI
                     foreach (Combatant other in _encounter.Combatants)
                     {
                         if (_encounter.CanAttack(unit, other) && _encounter.StrikeReach(unit, other, strike).Refusal == null)
-                            cells.Add(other.Position);
+                            cells.UnionWith(other.Cells);
                     }
                     break;
                 case Mode.Spell:
@@ -1000,7 +1005,7 @@ namespace Tracefinder.UI
                     foreach (Combatant other in _encounter.Combatants)
                     {
                         if (_encounter.SpellTargetRefusal(spell, other, SelectedRank(), SelectedActions()) == null)
-                            cells.Add(other.Position);
+                            cells.UnionWith(other.Cells);
                     }
                     break;
                 case Mode.Technique:
@@ -1013,7 +1018,7 @@ namespace Tracefinder.UI
                     break;
                 case Mode.Medicine:
                     foreach (Combatant other in MedicineTargets())
-                        cells.Add(other.Position);
+                        cells.UnionWith(other.Cells);
                     break;
                 case Mode.Trip:
                 case Mode.Shove:
@@ -1023,7 +1028,7 @@ namespace Tracefinder.UI
                     foreach (Combatant other in _encounter.Combatants)
                     {
                         if (other.Side != unit.Side && !other.IsOut && _encounter.ManeuverRefusal(type, other) == null)
-                            cells.Add(other.Position);
+                            cells.UnionWith(other.Cells);
                     }
                     break;
             }

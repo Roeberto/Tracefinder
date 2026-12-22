@@ -29,7 +29,7 @@ namespace Tracefinder.UI
                 Leave("res://scenes/MainMenu.tscn");
                 return;
             }
-            if (_campaign.Completed)
+            if (_campaign.Completed && !_campaign.Epilogue)
             {
                 GameSession.EndingVictory = true;
                 Leave("res://scenes/Ending.tscn");
@@ -39,6 +39,10 @@ namespace Tracefinder.UI
             AddWasdKeys();
             _player = GetNode<CharacterBody2D>("Player");
             _message = GetNode<Label>("%MessageLabel");
+            // Długie komunikaty rosną w górę, zamiast chować się pod paskiem
+            _message.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+            _message.AddThemeConstantOverride("outline_size", 6);
+            _message.AddThemeColorOverride("font_outline_color", new Color(0.07f, 0.07f, 0.08f));
             GetNode<ExplorationMap>("MapLayer").Campaign = _campaign;
 
             // Bohater jako żeton z góry, tak samo jak na mapach walki
@@ -86,8 +90,10 @@ namespace Tracefinder.UI
             info.MoveChild(_companionRows, GetNode<Label>("%StatsLabel").GetIndex() + 1);
             _recruitRow = new HFlowContainer { Name = "RecruitRow" };
             GetNode<VBoxContainer>("Hud/Root/SitePanel/Body/Box").AddChild(_recruitRow);
+            BuildQuestControls(info);
 
             Refresh();
+            ShowNews();
         }
 
         // Arkusz, walka i sklep to osobne sceny, więc zmiana sceny musi zaczekać do końca bieżącej klatki
@@ -144,6 +150,7 @@ namespace Tracefinder.UI
             }
             _message.Text = "";
             Refresh();
+            ShowNews();
         }
 
         // Woda i krawędź świata zatrzymują bohatera, ale pozwalają ślizgać się wzdłuż brzegu
@@ -247,7 +254,11 @@ namespace Tracefinder.UI
         {
             Site site = _campaign.CurrentSite;
             if (site == null)
+            {
+                if (_campaign.QuestPlan(_campaign.QuestHere) is EncounterPlan hunt)
+                    StartFight(hunt);
                 return;
+            }
 
             if (site.Kind == SiteKind.Town)
             {
@@ -277,6 +288,7 @@ namespace Tracefinder.UI
             GetNode<ExplorationMap>("MapLayer").QueueRedraw();
             RefreshSitePanel(site);
             RefreshCompanions();
+            RefreshQuests(site);
         }
 
         private void RefreshSitePanel(Site site)
@@ -309,6 +321,9 @@ namespace Tracefinder.UI
                 default:
                     action.Text = "Wejdź do twierdzy";
                     action.Disabled = !_campaign.FortressOpen;
+                    action.Visible = !_campaign.IsCleared(site);
+                    if (_campaign.IsCleared(site))
+                        description = "Twierdza stoi pusta.";
                     break;
             }
             GetNode<Label>("%SiteDescription").Text = description;

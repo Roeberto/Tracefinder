@@ -46,7 +46,7 @@ namespace Tracefinder.Combat
                 return "Przedmiot można podać tylko sobie i sojusznikom.";
             if (target.Health.IsDead || target.IsOut && item.HealingFormula == null)
                 return "Temu celowi to już nie pomoże.";
-            return BattleGrid.DistanceFeet(player.Position, target.Position) > 5 ? "Sojusznik musi stać obok." : null;
+            return BattleGrid.DistanceFeet(player, target) > 5 ? "Sojusznik musi stać obok." : null;
         }
 
         public ActionResult UseItem(Consumable item, Combatant target = null)
@@ -186,8 +186,8 @@ namespace Tracefinder.Combat
         private string Splash(PlayerCombatant player, Combatant target, Consumable bomb, int splash, string type, bool hit)
         {
             int feet = player.Knows("Expanded Splash") ? 2 * SplashFeet : SplashFeet;
-            List<Combatant> near = _order.Where(c => c != target && !c.IsOut && BattleGrid.DistanceFeet(c.Position, target.Position) <= feet
-                && Grid.HasLineOfSight(target.Position, c.Position)).ToList();
+            List<Combatant> near = _order.Where(c => c != target && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= feet
+                && Grid.HasLineOfSight(target, c)).ToList();
             // Bomber ogranicza rozbryzg do celu, gdy ucierpiałby ktoś swój
             if (player.Knows("Bomber") && near.Any(c => c.Side == player.Side))
                 near.Clear();
@@ -665,8 +665,8 @@ namespace Tracefinder.Combat
         // Obrażenia przeskakujące na wrogów obok trafionego
         private IEnumerable<string> RuneWave(Combatant attacker, Combatant target, int feet, int limit, Func<Combatant, int> amount, string type)
         {
-            List<Combatant> near = _order.Where(c => c != target && c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c.Position, target.Position) <= feet)
-                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, target.Position)).Take(limit).ToList();
+            List<Combatant> near = _order.Where(c => c != target && c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= feet)
+                .OrderBy(c => BattleGrid.DistanceFeet(c, target)).Take(limit).ToList();
             List<string> texts = new();
             foreach (Combatant unit in near)
             {
@@ -724,7 +724,7 @@ namespace Tracefinder.Combat
             Spell spell = BreathSpell(breath);
             Cast cast = new() { Caster = c.Player, Spell = spell, Rank = 1, Actions = 1, Point = c.Point, Dc = int.Parse(breath.Stats[2]), InArea = true };
             HashSet<GridPos> cells = SpellCells(spell, c.Point, 1, 1);
-            List<string> texts = _order.Where(o => o != c.Unit && !o.IsOut && cells.Contains(o.Position)).ToList().Select(o => SpellSave(cast, o)).ToList();
+            List<string> texts = _order.Where(o => o != c.Unit && !o.IsOut && o.IsIn(cells)).ToList().Select(o => SpellSave(cast, o)).ToList();
             c.Unit.Memory.BreathCooldown = Dice.Roll(Dice.DiceSize.D4, 1);
             ActsHostile(c.Unit);
             return c.Encounter.Done($"{c.Unit.Name} zionie ({DamageTypes.DisplayName(breath.Type)}, DC {cast.Dc}): {(texts.Count > 0 ? string.Join("; ", texts) : "nikt nie jest w obszarze")}.");
@@ -747,7 +747,7 @@ namespace Tracefinder.Combat
             if (c.Unit.Memory.UsedFinisher)
                 return AfterFinisher;
             int reach = strike.Carried.PropertyRunes.First(r => r.Rule == "extending").Value;
-            return c.Target != null && BattleGrid.DistanceFeet(c.Unit.Position, c.Target.Position) > reach ? "Cel jest za daleko." : null;
+            return c.Target != null && BattleGrid.DistanceFeet(c.Unit, c.Target) > reach ? "Cel jest za daleko." : null;
         }
 
         private static CombatAction[] ItemActions() =>
@@ -758,7 +758,7 @@ namespace Tracefinder.Combat
                 Name = "Energy Breath", Group = ActionGroup.Item, Target = ActionTarget.Cell, Available = u => BreathOf(u) != null,
                 Summary = "Zioniesz energią z wypitej mikstury; cele bronią się Reflexem. Potem przerwa 1k4 rund.",
                 Refusal = c => c.Unit.Memory.BreathCooldown > 0 ? $"Zionięcie wróci za {c.Unit.Memory.BreathCooldown} rund." : null,
-                Cells = c => c.Encounter.Grid.AllCells().Where(p => p != c.Unit.Position && BattleGrid.DistanceFeet(p, c.Unit.Position) <= int.Parse(BreathOf(c.Unit).Stats[1])),
+                Cells = c => c.Encounter.Grid.AllCells().Where(p => p != c.Unit.Position && BattleGrid.DistanceFeet(p, c.Unit) <= int.Parse(BreathOf(c.Unit).Stats[1])),
                 Run = c => c.Encounter.Breathe(c)
             },
             new()

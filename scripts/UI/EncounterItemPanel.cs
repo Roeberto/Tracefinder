@@ -111,7 +111,7 @@ namespace Tracefinder.UI
             {
                 if (atPoint)
                     return _encounter.SpellPointRefusal(spell, pos, item.Rank, cost);
-                Combatant target = _encounter.UnitAt(pos) ?? _encounter.PatientAt(pos);
+                Combatant target = _encounter.SpellTargetAt(spell, pos) ?? _encounter.PatientAt(pos);
                 return target == null ? "Na tym polu nie ma celu." : _encounter.SpellTargetRefusal(spell, target, item.Rank, cost);
             }
             return new ItemUse

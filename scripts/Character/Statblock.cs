@@ -13,6 +13,11 @@ namespace Tracefinder.Character
         public int MaxRangeFeet { get; init; } // zasięg bez przedziałów
     }
 
+    // Połykanie: największy rozmiar ofiary, obrażenia co turę, próg rozcięcia i czy łyka od razu po chwycie
+    public record MonsterSwallow(CreatureSize Size, IReadOnlyList<MonsterDamage> Damage, int Rupture, bool Fast);
+
+    public record MonsterTrample(CreatureSize Size, string Strike, int Dc);
+
     public record MonsterDamage(string Formula, string Type, bool Persistent);
 
     // Odporność z wyjątkami, np. na wszystko poza siłą i energią życia
@@ -77,6 +82,13 @@ namespace Tracefinder.Character
         public string Rend { get; init; }
         public bool RechargesOnCritical { get; init; }
         public bool AlwaysSlowed { get; init; }
+        public MonsterSwallow Swallow { get; init; }
+        public MonsterTrample Trample { get; init; }
+        // Pancerz konstruktu: twardość i AC po jego pęknięciu
+        public (int Hardness, int BrokenArmorClass) ConstructArmor { get; init; }
+        public (string Formula, int Dc) Sting { get; init; }
+        // Zdolności opisane nazwą i najwyżej jedną liczbą, np. pounce albo mauler
+        public IReadOnlyDictionary<string, int> Knacks { get; init; } = new Dictionary<string, int>();
         // Zdolności, których gra nie wykonuje, tylko z opisu
         public IReadOnlyList<(string Name, string Text)> OtherAbilities { get; init; } = [];
     }

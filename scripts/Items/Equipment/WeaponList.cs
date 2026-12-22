@@ -56,6 +56,7 @@ namespace Tracefinder.Items
                 Handedness = data.Hands switch { 1 => WeaponHandedness.OneHanded, 2 => WeaponHandedness.TwoHanded, _ => WeaponHandedness.OneOrTwoHanded },
                 RangeIncrement = data.RangeFeet,
                 ActionsToReload = data.Reload,
+                IsLight = data.LightBulk > 0,
                 TraitList = data.Traits.Select(ParseTrait).Where(t => t != null).ToList()
             };
         }

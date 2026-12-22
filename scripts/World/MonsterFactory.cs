@@ -63,7 +63,8 @@ namespace Tracefinder.World
 
         // ---------- Monster Core ----------
 
-        private const int SoloLevelGap = 2;
+        // Na wyższych poziomach potwory mają więcej zdolności, a samotnego nikt nie wyręczy, więc odstęp rośnie
+        private static int SoloLevelGap(int level) => level >= 8 ? 3 : 2;
 
         // Jakie istoty żyją w terenie. Jedno starcie bierze stwory z jednej grupy, żeby skład miał sens.
         private static readonly Dictionary<Biome, string[]> Habitats = new()
@@ -89,7 +90,7 @@ namespace Tracefinder.World
             string[] habitats = Habitats.GetValueOrDefault(biome, Habitats[Biome.Plains]);
             string theme = habitats[random.Next(habitats.Length)];
             // Balans gry: stwory z Monster Core są pisane na czwórkę bohaterów, więc samotny spotyka co najwyżej o dwa poziomy słabsze
-            int highest = partySize == 1 ? Math.Max(partyLevel - SoloLevelGap, MinLevel) : int.MaxValue;
+            int highest = partySize == 1 ? Math.Max(partyLevel - SoloLevelGap(partyLevel), MinLevel) : int.MaxValue;
             return Compose(random, partyLevel, threat, partySize, highest, level =>
             {
                 List<MonsterData> found = Dwellers(biome, theme, level);

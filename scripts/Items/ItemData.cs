@@ -30,6 +30,7 @@ namespace Tracefinder.Items
         [JsonPropertyName("ranged")] public int Ranged { get; init; }
         [JsonPropertyName("rg")] public int? RangeFeet { get; init; }
         [JsonPropertyName("rl")] public int Reload { get; init; }
+        [JsonPropertyName("lb")] public int LightBulk { get; init; }
     }
 
     public class ArmorData : ItemData

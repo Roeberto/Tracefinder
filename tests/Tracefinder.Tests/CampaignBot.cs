@@ -45,10 +45,10 @@ namespace Tracefinder.Tests
         public string Summary()
         {
             CharacterCore h = Campaign.Hero;
-            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}, porażki [{string.Join("; ", _defeats)}]";
+            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, zlecenia {Campaign.QuestsDone}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}, porażki [{string.Join("; ", _defeats)}]";
         }
 
-        private static CharacterCore MakeHero(string className)
+        public static CharacterCore MakeHero(string className)
         {
             ClassStats cls = ClassList.ByName(className);
             bool wizard = className == "Wizard";
@@ -67,7 +67,7 @@ namespace Tracefinder.Tests
                 Wisdom = cleric ? 18 : 12,
                 Charisma = 10
             };
-            Equipment.Weapon weapon = rogue ? WeaponList.Rapier : wizard ? WeaponList.Dagger : WeaponList.Longsword;
+            Equipment.Weapon weapon = rogue ? WeaponList.Rapier : wizard ? WeaponList.Dagger : cleric ? WeaponList.All.First(w => w.Name == "Mace") : WeaponList.Longsword;
             core.EquippedWeapon = new CarriedWeapon(weapon);
             core.Inventory.Add(core.EquippedWeapon);
             core.InitializeHealth(cls);
@@ -93,6 +93,10 @@ namespace Tracefinder.Tests
         private void PlayStep()
         {
             Spend();
+            if (Campaign.CanTreatWounds)
+                Campaign.TreatWounds();
+            if (!Hurt() && DoQuests())
+                return;
             Site goal = NextGoal();
             if (Campaign.CurrentSite == goal)
             {
@@ -107,7 +111,27 @@ namespace Tracefinder.Tests
                 }
                 return;
             }
-            WalkOneStepTo(goal);
+            WalkOneStepTo(goal.X, goal.Y);
+        }
+
+        // Zlecenie na miejscu załatwia od razu, a do kolejnego idzie po jednym polu
+        private bool DoQuests()
+        {
+            if (Campaign.QuestHere is Quest here)
+            {
+                if (here.Kind == QuestKind.Hunt)
+                    Fight(Campaign.QuestPlan(here));
+                else
+                    Campaign.AttemptChallenge(here, here.Approaches.OrderByDescending(s => Campaign.SkillBonusOf(Campaign.BestAt(s), s)).First());
+                _steps++;
+                return true;
+            }
+            if (Campaign.Quests.Count == 0)
+                return false;
+            Dictionary<(int X, int Y), int> distance = Campaign.Distances((Campaign.X, Campaign.Y));
+            Quest next = Campaign.Quests.OrderBy(q => distance[(q.X, q.Y)]).First();
+            WalkOneStepTo(next.X, next.Y);
+            return true;
         }
 
         // Przed walką z bossem rozbija obóz, aż odzyska siły. Zwraca false, gdy obóz przerwała walka.
@@ -173,9 +197,9 @@ namespace Tracefinder.Tests
             }
         }
 
-        private void WalkOneStepTo(Site goal)
+        private void WalkOneStepTo(int x, int y)
         {
-            Dictionary<(int X, int Y), int> distance = Campaign.Distances((goal.X, goal.Y));
+            Dictionary<(int X, int Y), int> distance = Campaign.Distances((x, y));
             var neighbors = new[] { (Campaign.X + 1, Campaign.Y), (Campaign.X - 1, Campaign.Y), (Campaign.X, Campaign.Y + 1), (Campaign.X, Campaign.Y - 1) };
             (int X, int Y) next = neighbors
                 .Where(c => distance.ContainsKey(c))
@@ -203,7 +227,7 @@ namespace Tracefinder.Tests
             while (encounter.State == EncounterState.InProgress && turns++ < MaxTurnsPerFight)
             {
                 if (encounter.Current is PlayerCombatant player)
-                    PlayerTurn(encounter, player);
+                    HeroTactics.PlayTurn(encounter, player);
                 else
                     EnemyAi.PlayTurn(encounter);
             }
@@ -238,99 +262,6 @@ namespace Tracefinder.Tests
             }
         }
 
-        private void PlayerTurn(Encounter e, PlayerCombatant player)
-        {
-            int guard = 0;
-            while (e.Current == player && e.State == EncounterState.InProgress && player.Actions.MainActions > 0 && guard++ < 6)
-            {
-                CharacterCore h = player.Core;
-                if (player.IsProne && e.Stand().Success)
-                    continue;
-                Combatant fallen = e.Combatants.FirstOrDefault(c => c.Side == player.Side && c != player && c.IsOut && !c.Health.IsDead);
-                if (fallen != null && player.ClassStats.Name == "Cleric" && player.Actions.MainActions >= 2
-                    && h.CastingRank(SpellList.Heal, player.ClassStats) > 0 && e.SpellTargetRefusal(SpellList.Heal, fallen) == null
-                    && e.CastSpell(SpellList.Heal, fallen).Success)
-                    continue;
-                Consumable potion = ShopCatalog.Potions.LastOrDefault(p => h.Potions.GetValueOrDefault(p.Name) > 0);
-                if (h.Health.CurrentHp < h.Health.MaxHp * 0.4)
-                {
-                    if (player.ClassStats.Name == "Cleric" && player.Actions.MainActions >= 2 && h.CastingRank(SpellList.Heal, player.ClassStats) > 0)
-                    {
-                        if (e.CastSpell(SpellList.Heal, player).Success)
-                            continue;
-                    }
-                    if (potion != null && e.DrinkPotion(potion).Success)
-                        continue;
-                }
-
-                if (TryCast(e, player))
-                    continue;
-                if (Spellcasting.IsCaster(player.ClassStats) && Backstep(e, player))
-                    continue;
-                if (TryClassAction(e, player))
-                    continue;
-                if (!EnemyAi.TakeAction(e))
-                    break;
-            }
-            if (e.Current == player && e.State == EncounterState.InProgress)
-                e.EndTurn();
-        }
-
-        // Rzucający, któremu została jedna akcja, odsuwa się od najbliższego wroga zamiast iść w jego stronę
-        private static bool Backstep(Encounter e, PlayerCombatant player)
-        {
-            Combatant foe = e.Combatants.Where(c => c.Side != player.Side && !c.IsOut).OrderBy(c => BattleGrid.DistanceFeet(c.Position, player.Position)).FirstOrDefault();
-            if (foe == null || BattleGrid.DistanceFeet(foe.Position, player.Position) > 30 || player.Actions.MainActions >= 2)
-                return false;
-
-            GridPos[] options = e.StepTargets().OrderByDescending(p => BattleGrid.DistanceFeet(p, foe.Position)).ToArray();
-            return options.Length > 0 && BattleGrid.DistanceFeet(options[0], foe.Position) > BattleGrid.DistanceFeet(player.Position, foe.Position) && e.Step(options[0]).Success;
-        }
-
-        // Najprostsze użycie zdolności klasy, żeby kampania sprawdzała też akcje z listy
-        private static readonly string[] ClassMoves = ["Rage", "Hunt Prey", "Devise a Stratagem", "Flurry of Blows", "Confident Finisher", "Demoralize", "Feint"];
-
-        private static bool TryClassAction(Encounter e, PlayerCombatant player)
-        {
-            foreach (string name in ClassMoves)
-            {
-                CombatAction action = Encounter.ActionNamed(name);
-                if (player.Memory.UsedThisTurn.Contains(name) || e.ActionUnavailable(action) != null)
-                    continue;
-                // Zastraszanie i zwód tylko dla tych, którzy się na tym znają
-                if (name is "Demoralize" or "Feint" && (player.Memory.UsedThisTurn.Count > 0 || player.Core.GetSkillRank(name == "Feint" ? SkillName.Deception : SkillName.Intimidation, player.ClassStats) == ProficiencyRank.Untrained))
-                    continue;
-                if (action.Target == ActionTarget.None && e.UseAction(action).Success)
-                    return true;
-                List<GridPos> cells = action.Target == ActionTarget.Enemy ? e.ActionCells(action) : new List<GridPos>();
-                if (cells.Count > 0 && e.UseAction(action, cells.OrderBy(c => BattleGrid.DistanceFeet(c, player.Position)).First()).Success)
-                    return true;
-            }
-            return false;
-        }
-
-        private static bool TryCast(Encounter e, PlayerCombatant player)
-        {
-            List<Spell> spells = Spellcasting.Castable(player.Core, player.ClassStats);
-            if (spells.Count == 0 || player.Actions.MainActions < 2)
-                return false;
-
-            Combatant target = e.Combatants.Where(c => c.Side != player.Side && !c.IsOut).OrderBy(c => BattleGrid.DistanceFeet(c.Position, player.Position)).FirstOrDefault();
-            if (target == null)
-                return false;
-
-            foreach (Spell spell in spells
-                .Where(s => !s.Heals && s.IsHostile && Spellcasting.AverageDamage(s, Math.Max(s.DataRank, 1)) > 0 && s.Actions <= player.Actions.MainActions && Encounter.NeedsTarget(s, Math.Max(s.DataRank, 1), s.Actions))
-                .OrderByDescending(s => s.BaseRank).ThenByDescending(s => Spellcasting.AverageDamage(s, Math.Max(s.DataRank, 1))))
-            {
-                if (spell.BurstFeet > 0 && BattleGrid.DistanceFeet(target.Position, player.Position) <= spell.BurstFeet)
-                    continue;
-                if (e.SpellTargetRefusal(spell, target) == null && player.Core.CastingRank(spell, player.ClassStats) > 0)
-                    return e.CastSpell(spell, target).Success;
-            }
-            return false;
-        }
-
         private void VisitTown()
         {
             if (Campaign.CurrentSite?.Kind == SiteKind.Town)
@@ -339,15 +270,23 @@ namespace Tracefinder.Tests
                 while (Campaign.Party.Count < _partySize && Campaign.Recruits().Count > 0)
                     Campaign.Recruit(Campaign.Recruits().OrderBy(n => Campaign.Party.Any(m => m.ClassID == Companions.ClassOf(n))).First());
             }
-            foreach (CharacterCore member in Campaign.Party)
-                Shopping(member);
+            if (Campaign.CurrentSite?.Kind == SiteKind.Town)
+            {
+                Campaign.Work();
+                // Zlecenia bierze tylko wtedy, gdy i tak musi zdobyć poziom
+                Site target = Campaign.Sites.Where(s => s.Kind != SiteKind.Town && !Campaign.IsCleared(s)).OrderBy(s => s.Level).First();
+                if (Campaign.Hero.Level < RequiredLevel(target))
+                {
+                    foreach (Quest quest in Campaign.QuestBoard())
+                        Campaign.AcceptQuest(quest.Id);
+                }
+                foreach (CharacterCore member in Campaign.Party)
+                    Shopping(member);
+            }
         }
 
-        private void Shopping(CharacterCore h)
+        public static void Shopping(CharacterCore h)
         {
-            if (Campaign.CurrentSite?.Kind != SiteKind.Town)
-                return;
-
             ClassStats cls = World.Campaign.ClassOf(h);
             Armor best = ShopCatalog.Armors
                 .Where(a => cls.ArmorRankAt(a.Category, h.Level) != ProficiencyRank.Untrained && Shop.IsAvailable(a.ItemLevel, h) && a.PriceSp <= h.Silver)
@@ -355,6 +294,10 @@ namespace Tracefinder.Tests
                 .FirstOrDefault();
             if (best != null && (h.EquippedArmor == null || Score(best, h) > Score(h.EquippedArmor, h)))
                 Shop.BuyArmor(h, best);
+
+            // Tarcza tylko dla walczących jedną ręką i wyszkolonych
+            if (h.Shield == null && cls.Name is "Fighter" or "Champion" && h.EquippedWeapon?.Template.Handedness == WeaponHandedness.OneHanded)
+                Shop.BuyShield(h);
 
             Shop.BuyPotencyRune(h, h.EquippedWeapon);
             Shop.BuyStrikingRune(h, h.EquippedWeapon);
@@ -378,7 +321,16 @@ namespace Tracefinder.Tests
                 Spend(member);
         }
 
-        private static void Spend(CharacterCore h)
+        // Featy, które pasują do sprzętu i taktyki bota: miecz z tarczą, rapier, zaklęcia obszarowe
+        private static readonly string[] Favorites =
+        [
+            "Reactive Shield", "Intimidating Strike", "Snagging Strike", "Toughness", "Shield Warden", "Quick Shield Block",
+            "Nimble Dodge", "Gang Up", "Opportune Backstab", "Healing Hands", "Communal Healing", "Reach Spell", "Fleet", "Incredible Initiative", "Intimidating Glare", "Battle Medicine"
+        ];
+
+        private static bool Unfit(string feat) => feat.StartsWith("Double S") || feat.StartsWith("Twin ") || feat.Contains("Shot") || feat.Contains("Aim") || feat.EndsWith("Dedication");
+
+        public static void Spend(CharacterCore h)
         {
             ClassStats cls = World.Campaign.ClassOf(h);
             foreach (FeatCategory category in Enum.GetValues<FeatCategory>())
@@ -386,7 +338,7 @@ namespace Tracefinder.Tests
                 while (LevelUp.AvailableFeatSlots(h, cls, category) > 0)
                 {
                     // Najpierw featy, które coś w grze robią
-                    Feat best = LevelUp.AvailableFeats(h, cls, category).OrderByDescending(f => f.Status).ThenByDescending(f => f.Level).FirstOrDefault();
+                    Feat best = LevelUp.AvailableFeats(h, cls, category).OrderBy(f => Array.IndexOf(Favorites, f.Name) is >= 0 and int i ? i : Favorites.Length).ThenBy(f => Unfit(f.Name) ? 1 : 0).ThenByDescending(f => f.Status).ThenByDescending(f => f.Level).FirstOrDefault();
                     if (best == null || !LevelUp.TakeFeat(h, cls, best, category))
                         break;
                 }
@@ -395,7 +347,9 @@ namespace Tracefinder.Tests
             LevelUp.ChooseDefaults(h, cls);
             foreach (SkillName skill in SkillCatalog.All)
                 LevelUp.TrainSkill(h, cls, skill);
-            foreach (AbilityScore ability in new[] { h.SelectedKeyAbility, AbilityScore.Constitution, AbilityScore.Dexterity, AbilityScore.Strength, AbilityScore.Wisdom, AbilityScore.Intelligence, AbilityScore.Charisma })
+            // Kilka przebiegów, bo cechy z jednej podwyżki nie mogą się powtarzać
+            AbilityScore[] order = [h.SelectedKeyAbility, AbilityScore.Constitution, AbilityScore.Dexterity, AbilityScore.Strength, AbilityScore.Wisdom, AbilityScore.Intelligence, AbilityScore.Charisma];
+            foreach (AbilityScore ability in Enumerable.Repeat(order, 8).SelectMany(o => o))
                 LevelUp.Boost(h, cls, ability);
             while (LevelUp.AvailableSkillIncreases(h, cls) > 0 && LevelUp.IncreaseSkill(h, cls, SkillName.Medicine))
             {

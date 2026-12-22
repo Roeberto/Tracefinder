@@ -69,6 +69,46 @@ namespace Tracefinder.Combat
                     caster.AddEffect(fortune);
                     return "następny atak w tej turze ma dwa rzuty";
 
+                case "nudge-fate":
+                    // Nowe rzucenie kończy poprzednie
+                    foreach (Combatant other in _order)
+                        RemoveWhere(other, e => e.Source == caster && e.Spell == cast.Spell);
+                    ActiveEffect fate = NewEffect(cast, EffectEnd.SourceTurnStart, 10);
+                    fate.Modifiers.Add(new EffectModifier("nudge", Array.Empty<string>(), 1));
+                    target.AddEffect(fate);
+                    return $"los sprzyja: {target.Name}, najbliższa porażka o włos będzie sukcesem";
+
+                case "discern":
+                    List<Combatant> advised = SpellTargets(cast, target);
+                    foreach (Combatant ally in advised)
+                    {
+                        ActiveEffect secrets = NewEffect(cast, EffectEnd.SourceTurnStart, 10);
+                        secrets.Modifiers.Add(new EffectModifier("mod", ["perception", "skill.religion", "skill.nature", "skill.society"], 1, "status"));
+                        ally.AddEffect(secrets);
+                        ActiveEffect immunity = new() { Name = "Odporność na Discern Secrets", Source = caster, End = EffectEnd.SourceTurnStart, Turns = 10 };
+                        immunity.Modifiers.Add(new EffectModifier("discerned", [], 1));
+                        ally.AddEffect(immunity);
+                        Combatant unknown = _order.Where(o => o.Side != ally.Side && !o.IsOut && !ally.Memory.Recalled.Contains(o) && Grid.HasLineOfSight(ally, o))
+                            .OrderBy(o => BattleGrid.DistanceFeet(o, ally)).FirstOrDefault();
+                        if (SeekRefusal(ally) == null)
+                            texts.Add(SeekText(ally).TrimEnd('.'));
+                        else if (unknown != null)
+                            texts.Add(RecallText(ally, unknown).TrimEnd('.'));
+                        else
+                            texts.Add($"{ally.Name} ma +1 do Percepcji i wiedzy");
+                    }
+                    StartSustaining(cast, advised, null);
+                    return string.Join("; ", texts);
+
+                case "needle":
+                    Combatant named = _order.Where(o => o.Side == caster.Side && !o.IsOut).OrderBy(o => BattleGrid.DistanceFeet(o, target)).First();
+                    target.AddEffect(new ActiveEffect
+                    {
+                        Name = cast.Spell.Name, Source = caster, Spell = cast.Spell, Rank = cast.Rank, Dc = cast.Dc, Save = SaveType.Will, End = EffectEnd.SourceTurnStart, Turns = 10, Avenges = named
+                    });
+                    StartSustaining(cast, new List<Combatant> { target }, null);
+                    return $"igła czeka, aż {target.Name} zaatakuje: {named.Name}";
+
                 case "spirit-link":
                     ActiveEffect link = NewEffect(cast, EffectEnd.SourceTurnStart, 100);
                     link.Modifiers.Add(new EffectModifier("link", Array.Empty<string>(), 2 * cast.Rank));
@@ -135,7 +175,7 @@ namespace Tracefinder.Combat
             int dice = cast.Actions == 1 ? 2 + (cast.Rank - 2) : 4 + 2 * (cast.Rank - 2);
             List<Combatant> targets = new() { target };
             targets.AddRange(_order.Where(c => c != target && SpellTargetRefusal(cast.Spell, c, cast.Rank, cast.Actions) == null)
-                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, target.Position)).Take(cast.Actions - 1));
+                .OrderBy(c => BattleGrid.DistanceFeet(c, target)).Take(cast.Actions - 1));
             int attacks = cast.Caster.Actions.AttacksThisTurn;
             List<string> parts = new();
             foreach (Combatant unit in targets)
@@ -166,8 +206,8 @@ namespace Tracefinder.Combat
                     break;
                 Combatant from = next;
                 next = _order.Where(c => c.Side != cast.Caster.Side && !c.IsOut && !hit.Contains(c)
-                        && BattleGrid.DistanceFeet(from.Position, c.Position) <= 30 && Grid.HasLineOfSight(from.Position, c.Position))
-                    .OrderBy(c => BattleGrid.DistanceFeet(from.Position, c.Position)).FirstOrDefault();
+                        && BattleGrid.DistanceFeet(from, c) <= 30 && Grid.HasLineOfSight(from, c))
+                    .OrderBy(c => BattleGrid.DistanceFeet(from, c)).FirstOrDefault();
             }
             return string.Join("; ", parts);
         }
@@ -335,11 +375,7 @@ namespace Tracefinder.Combat
             return $"Performance {roll.Total} przeciw DC {roll.Dc}, następna kompozycja {(lingering ? $"potrwa {cast.Hero.CompositionRounds} rundy" : $"da premię +{cast.Hero.CompositionBonus}")}";
         }
 
-        private static int LevelDc(int level)
-        {
-            int[] dcs = [14, 15, 16, 18, 19, 20, 22, 23, 24, 26, 27, 28, 30, 31, 32, 34, 35, 36, 38, 39, 40];
-            return dcs[Math.Clamp(level, 0, dcs.Length - 1)];
-        }
+        private static int LevelDc(int level) => Check.LevelDc(level);
 
         private string CreativeSplash(Cast cast)
         {

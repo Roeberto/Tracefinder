@@ -19,7 +19,7 @@ namespace Tracefinder.Combat
         // Kontrolowany bije dawnych sojuszników, zdezorientowany każdego
         public bool CanAttack(Combatant attacker, Combatant target)
         {
-            if (target == attacker || target.IsOut)
+            if (target == attacker || target.IsOut || Separated(attacker, target))
                 return false;
             return attacker.Has(Condition.Confused) || target.Side != attacker.EffectiveSide;
         }
@@ -33,6 +33,7 @@ namespace Tracefinder.Combat
         public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false)
         {
             int total = 0;
+            int cutting = 0;
             foreach (DamagePart part in parts)
             {
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
@@ -40,7 +41,11 @@ namespace Tracefinder.Combat
                 InterruptRegeneration(target, part.Type);
                 int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
                 total += Math.Max(part.Amount + change, 0);
+                if (part.Type is "piercing" or "slashing")
+                    cutting += Math.Max(part.Amount + change, 0);
             }
+            if (target is MonsterCombatant { Hardness: > 0 } construct)
+                total -= construct.Hardness;
             if (total <= 0)
                 return 0;
 
@@ -52,6 +57,8 @@ namespace Tracefinder.Combat
             int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
+            (target as MonsterCombatant)?.StrainArmor(critical);
+            TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
 
@@ -91,7 +98,17 @@ namespace Tracefinder.Combat
                 amount = Math.Max(amount + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v > 0).DefaultIfEmpty(0).Max() + target.ModifiersOf("heal").Select(m => m.Value).Where(v => v < 0).DefaultIfEmpty(0).Min(), 0);
             int before = target.Health.CurrentHp;
             target.Health.HealDamage(amount);
+            MakeRoom(target);
             return target.Health.CurrentHp - before;
+        }
+
+        // Na polu powalonego ktoś mógł w tym czasie stanąć, więc ocucony wstaje na najbliższym wolnym
+        private void MakeRoom(Combatant unit)
+        {
+            if (unit.IsOut || unit.SwallowedBy != null || !Occupants(unit, unit.Position).Any())
+                return;
+            if (NearestFree(unit.Position, unit) is GridPos free)
+                unit.Position = free;
         }
 
         private static void RemoveWhere(Combatant unit, Func<ActiveEffect, bool> match)
@@ -156,7 +173,8 @@ namespace Tracefinder.Combat
         {
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
-            bool catEye = attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 30;
+            // Blind-Fight działa tak samo, ale na każdą odległość
+            bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker, target) <= 30;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
@@ -167,7 +185,7 @@ namespace Tracefinder.Combat
         // Cloak of Colors olśniewa sąsiadów
         private bool IsDazzledByCloak(Combatant attacker)
         {
-            return _order.Any(c => c.Side != attacker.Side && !c.IsOut && c.HasModifier("dazzle") && BattleGrid.DistanceFeet(c.Position, attacker.Position) <= 5);
+            return _order.Any(c => c.Side != attacker.Side && !c.IsOut && c.HasModifier("dazzle") && BattleGrid.DistanceFeet(c, attacker) <= 5);
         }
 
         // Null, gdy test się udał albo nie był potrzebny
@@ -248,11 +266,12 @@ namespace Tracefinder.Combat
                 if (!unit.Memory.Delayed)
                     TickPersistentDamage(unit);
                 TickAfflictions(unit);
+                DigestSwallowed(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
                 RepeatSaves(unit);
                 TryWake(unit);
-                if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) ? 1 : 0))
+                if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) || InDespair(unit) ? 1 : 0))
                     unit.SetLingering(Condition.Frightened, fear - 1);
                 TryRecoverFromSickness(unit);
             }
@@ -262,6 +281,7 @@ namespace Tracefinder.Combat
             EndUnsustained(unit);
             EndDiversion(unit);
             LosePrayer(unit);
+            EncourageAllies(unit);
             ReportFallen();
         }
 
@@ -292,7 +312,11 @@ namespace Tracefinder.Combat
                 int flat = Dice.Roll(Dice.DiceSize.D20, 1);
                 bool over = flat >= PersistentRecoveryDc || dealt == 0;
                 if (over)
+                {
                     unit.Persistent.Remove(persistent.Type);
+                    if (persistent.Type == "bleed")
+                        RemoveWhere(unit, e => e.Name == BleedDazzleName);
+                }
                 Write($"{unit.Name}: obrażenia ciągłe {dealt} ({DamageTypes.DisplayName(persistent.Type)}){(over ? ", ustają." : ".")}");
                 if (unit.IsOut)
                     return;
@@ -378,6 +402,7 @@ namespace Tracefinder.Combat
         // Efekty aur i stref nakładają się i znikają wraz z położeniem jednostek
         private void RefreshAreas()
         {
+            RefreshFormations();
             foreach (Combatant unit in _order.ToList())
             {
                 RemoveWhere(unit, e => e.FromArea && !_zones.Any(z => z.Name == e.Name && z.Caster == e.Source && z.Grants(this, unit)));
@@ -443,12 +468,12 @@ namespace Tracefinder.Combat
 
         public bool Covers(GridPos pos)
         {
-            return AuraFeet > 0 ? BattleGrid.DistanceFeet(Caster.Position, pos) <= AuraFeet : Cells.Contains(pos);
+            return AuraFeet > 0 ? BattleGrid.DistanceFeet(Caster, pos) <= AuraFeet : Cells.Contains(pos);
         }
 
         public bool Contains(Encounter encounter, Combatant unit)
         {
-            return Covers(unit.Position) && (AuraFeet == 0 || !Caster.IsOut && (unit == Caster || encounter.Grid.HasLineOfSight(Caster.Position, unit.Position)));
+            return unit.Cells.Any(Covers) && (AuraFeet == 0 || !Caster.IsOut && (unit == Caster || encounter.Grid.HasLineOfSight(Caster, unit)));
         }
 
         public bool Grants(Encounter encounter, Combatant unit)

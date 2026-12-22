@@ -72,6 +72,13 @@ namespace Tracefinder.Combat
         public SpellTrace LastSpell { get; set; }
         public bool GainedPanache { get; set; }
         public bool PrayedFocus { get; set; }
+        public Combatant Analyzed { get; set; }
+        public Combatant Ordered { get; set; } // cel wskazany zwierzęciu w rozkazie
+        public int MovedFeet { get; set; } // droga ostatniego Stride
+        public Combatant Shoved { get; set; }
+        public Combatant ReadFoe { get; set; }
+        public int ReadBonus { get; set; }
+        public HashSet<(Combatant, int, int)> Entangled { get; } = new();
         public StrikeResult LastStrike { get; set; }
         public int PreyHits { get; set; }
         public HashSet<string> UsedThisTurn { get; } = new();
@@ -107,6 +114,8 @@ namespace Tracefinder.Combat
             LastAction = null;
             LastSpell = null;
             GainedPanache = false;
+            Analyzed = Shoved = ReadFoe = null;
+            Entangled.Clear();
             LastStrike = null;
             PreyHits = 0;
             AidTarget = null;

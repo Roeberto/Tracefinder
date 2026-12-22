@@ -31,6 +31,21 @@ namespace Tracefinder.Character
             [JsonPropertyName("dc")] public int Dc { get; init; }
         }
 
+        public class SwallowData
+        {
+            [JsonPropertyName("sz")] public string Size { get; init; }
+            [JsonPropertyName("dm")] public string[][] Damage { get; init; }
+            [JsonPropertyName("rup")] public int Rupture { get; init; }
+            [JsonPropertyName("fast")] public int Fast { get; init; }
+        }
+
+        public class TrampleData
+        {
+            [JsonPropertyName("sz")] public string Size { get; init; }
+            [JsonPropertyName("st")] public string Strike { get; init; }
+            [JsonPropertyName("dc")] public int Dc { get; init; }
+        }
+
         public class AuraData
         {
             [JsonPropertyName("n")] public string Name { get; init; }
@@ -87,6 +102,11 @@ namespace Tracefinder.Character
         [JsonPropertyName("mom")] public int RechargesOnCritical { get; init; }
         [JsonPropertyName("ab")] public List<BurstData> Bursts { get; init; } = new();
         [JsonPropertyName("sl")] public List<SpellData> Spells { get; init; } = new();
+        [JsonPropertyName("swal")] public SwallowData Swallow { get; init; }
+        [JsonPropertyName("tramp")] public TrampleData Trample { get; init; }
+        [JsonPropertyName("ca")] public int[] ConstructArmor { get; init; }
+        [JsonPropertyName("sting")] public object[] Sting { get; init; }
+        [JsonPropertyName("kn")] public Dictionary<string, int> Knacks { get; init; } = new();
         [JsonPropertyName("o")] public string[][] OtherAbilities { get; init; } = [];
         [JsonPropertyName("st")] public List<MonsterStrikeData> Strikes { get; init; } = new();
         [JsonPropertyName("tk")] public string Token { get; init; }
@@ -136,6 +156,11 @@ namespace Tracefinder.Character
             Rend = Rend,
             RechargesOnCritical = RechargesOnCritical > 0,
             AlwaysSlowed = AlwaysSlowed > 0,
+            Swallow = Swallow == null ? null : new MonsterSwallow(Enum.Parse<CreatureSize>(Swallow.Size, true), Swallow.Damage.Select(d => new MonsterDamage(d[0], d[1], false)).ToList(), Swallow.Rupture, Swallow.Fast > 0),
+            Trample = Trample == null ? null : new MonsterTrample(Enum.Parse<CreatureSize>(Trample.Size, true), Trample.Strike, Trample.Dc),
+            ConstructArmor = ConstructArmor == null ? default : (ConstructArmor[0], ConstructArmor[1]),
+            Sting = Sting == null ? default : (Text(Sting, 0), int.Parse(Text(Sting, 1))),
+            Knacks = Knacks,
             OtherAbilities = OtherAbilities.Select(o => (o[0], o[1])).ToList(),
             // Rzut bronią wręcz: tyle razy, ile potwór zwykle ma zapasowych sztuk
             ThrownAmmo = Strikes.Any(s => s.RangeIncrement == null && s.Traits.Any(t => t.StartsWith("thrown"))) ? 2 : 0,

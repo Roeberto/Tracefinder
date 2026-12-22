@@ -89,13 +89,16 @@ namespace Tracefinder.Combat
         public bool OffGuardInMeleeOnly { get; init; }
         // Mija po pierwszym ataku tego, kto efekt wywołał
         public bool EndsWhenStruck { get; init; }
+        // Igła zemsty: atak na tę osobę rani posiadacza efektu
+        public Combatant Avenges { get; init; }
+        public bool Extended { get; set; } // pieśń już przedłużona przez Martial Performance
         // Kara do ataków tylko przeciw źródłu efektu (Goading Feint)
         public int AttackPenaltyToSource { get; init; }
         public bool EndsAfterOwnStrike { get; init; }
         // Premia do obrażeń źródła przeciw temu celowi (reakcje championa, Smite)
         public (int Amount, string Type) SourceDamage { get; set; }
 
-        public bool IsEmpty => Modifiers.Count == 0 && Conditions.Count == 0 && !NoReactions && !Pacified && Form == null && Stance == null && OffGuardTo == null && AttackPenaltyToSource == 0 && SourceDamage.Amount == 0;
+        public bool IsEmpty => Modifiers.Count == 0 && Conditions.Count == 0 && !NoReactions && !Pacified && Form == null && Stance == null && OffGuardTo == null && AttackPenaltyToSource == 0 && SourceDamage.Amount == 0 && Avenges == null;
 
         public string DurationText => End switch
         {

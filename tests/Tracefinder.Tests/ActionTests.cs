@@ -15,7 +15,13 @@ namespace Tracefinder.Tests
         private static readonly string[] CatalogFeats = Encounter.AllActions.SelectMany(a => (a.Requires ?? "").Split('|')).Concat(
         [
             "Agile Grace", "Stand Still", "Disrupt Prey", "Cleave", "No Escape", "You're Next", "Reactive Pursuit", "Flashy Dodge", "Crane Flutter", "Deflect Projectile", "Charmed Life",
-            "Divine Grace", "Dueling Riposte", "Stunning Blows", "Triple Shot", "Raging Thrower", "Raging Intimidation", "Terrified Retreat", "Battle Cry", "Nimble Crawl", "Swift Sneak", "Powerful Leap"
+            "Divine Grace", "Dueling Riposte", "Stunning Blows", "Triple Shot", "Raging Thrower", "Raging Intimidation", "Terrified Retreat", "Battle Cry", "Nimble Crawl", "Swift Sneak", "Powerful Leap",
+            // Bierne featy z EncounterClassFeats
+            "Overextending Feint", "Distracting Feint", "Brutal Beating", "Unbalancing Blow", "Dread Striker", "The Harder They Fall", "Sly Disarm", "Sly Striker", "Nimble Dodge", "Nimble Strike", "Nimble Roll", "Sidestep",
+            "Precise Debilitations", "Vicious Debilitations", "Tactical Debilitations", "Strong Arm", "Far Throw", "Light Step", "Scout's Warning", "Blind-Fight", "Crushing Grab", "Prevailing Position", "Guarded Movement",
+            "Align Qi", "Stumbling Feint", "Martial Performance", "Versatile Performance", "Well-Versed", "Emotional Push", "Reflexive Courage", "Harming Hands", "Panic the Dead", "Cremate Undead", "Sap Life", "Void Siphon",
+            "Rapid Response", "Shield of Faith", "Replenishment of War", "Emblazon Armament", "Deadly Simplicity", "Selective Energy", "Shield Warden", "Brilliant Flash", "Weight of Guilt", "Iron Repercussions", "Vicious Vengeance",
+            "Ongoing Selfishness", "Divine Health", "Aura of Courage", "Aura of Despair", "Storm Retribution", "Monster Hunter", "Master Monster Hunter", "Favored Prey", "Snap Shot", "Far Shot"
         ]).Where(n => FeatList.ByName(n) != null).Distinct().ToArray();
 
         private static CharacterCore Core(string className, int level, int seed = 0, params string[] feats)
@@ -154,7 +160,7 @@ namespace Tracefinder.Tests
 
         private static readonly string[] NeedSetup = ["Brutish Shove", "Dazing Blow", "Positioning Assault", "Hunted Shot", "Hunter's Aim", "Deadly Aim", "Head Stomp",
             // Te mają testy w ClassFeatTests
-            "Knockback", "Shake it Off", "Thrash", "Mage Hunter", "Whirling Throw", "Desperate Prayer", "Divine Weapon", "Bespell Strikes", "Energy Ward", "Diverting Vortex", "Foretell Harm"];
+            "Knockback", "Shake it Off", "Thrash", "Mage Hunter", "Whirling Throw", "Desperate Prayer", "Divine Weapon", "Bespell Strikes", "Energy Ward", "Diverting Vortex", "Foretell Harm", "Vivacious Bravado", "Shove Down", "Sleeper Hold", "Sneak"];
 
         private static readonly Equipment.Weapon Greatsword = new()
         {
@@ -517,9 +523,12 @@ namespace Tracefinder.Tests
                 }
                 Assert.InRange(hero.Actions.MainActions, 0, 4);
                 Assert.All(e.Combatants, c => Assert.InRange(c.Health.CurrentHp, 0, c.Health.MaxHp));
-                List<GridPos> standing = e.Combatants.Where(c => !c.IsOut).Select(c => c.Position).ToList();
-                Assert.Equal(standing.Count, standing.Distinct().Count());
-                Assert.All(standing, p => Assert.True(grid.IsPassable(p)));
+                List<Combatant> standing = e.Combatants.Where(c => !c.IsOut && c.SwallowedBy == null).ToList();
+                foreach (IGrouping<GridPos, (GridPos Pos, Combatant Unit)> shared in standing.SelectMany(c => c.Cells.Select(p => (Pos: p, Unit: c))).GroupBy(c => c.Pos))
+                {
+                    Assert.True(shared.Count() == 1, $"{shared.Key}: {string.Join(", ", shared.Select(s => $"{s.Unit.Name} {s.Unit.Position} bok {s.Unit.Width}"))}\n{string.Join("\n", e.Log.TakeLast(6))}");
+                    Assert.True(grid.IsPassable(shared.Key) || shared.First().Unit.Flies || shared.First().Unit.HasModifier("fly"), $"{shared.Key} {shared.First().Unit.Name}");
+                }
             }
         }
 

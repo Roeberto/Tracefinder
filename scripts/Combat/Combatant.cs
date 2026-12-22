@@ -43,9 +43,31 @@ namespace Tracefinder.Combat
                 TakingCover = false;
                 Held?.BreakHold();
                 BreakHold();
+                if (SwallowedBy != null && value != SwallowedBy.Position)
+                    LeaveBelly();
                 Moved?.Invoke(value);
+                foreach (Combatant inside in Swallowed)
+                    inside.Position = value;
             }
         }
+        // Bok zajmowanego kwadratu w polach; Position to jego lewy górny róg. Mniejszy niż z rozmiaru, gdy stwór się przeciska.
+        public int Width { get; set; } = 1;
+        public IEnumerable<GridPos> Cells => BattleGrid.Square(Position, Width);
+        public bool Covers(GridPos pos) => pos.X >= Position.X && pos.Y >= Position.Y && pos.X < Position.X + Width && pos.Y < Position.Y + Width;
+        public bool Overlaps(GridPos position, int width) => BattleGrid.DistanceFeet(Position, Width, position, width) == 0;
+        public bool IsIn(HashSet<GridPos> cells) => Cells.Any(cells.Contains);
+        // Własne pole najbliższe podanemu, np. początek stożka
+        public GridPos CellNearest(GridPos pos) => new(Math.Clamp(pos.X, Position.X, Position.X + Width - 1), Math.Clamp(pos.Y, Position.Y, Position.Y + Width - 1));
+
+        // Player Core s. 421: Large 10 stóp, Huge 15, Gargantuan 20
+        public static int SpaceOf(CreatureSize size) => size switch
+        {
+            CreatureSize.Large => 2,
+            CreatureSize.Huge => 3,
+            CreatureSize.Gargantuan => 4,
+            _ => 1
+        };
+
         public int Initiative { get; set; }
         public ActionTracker Actions { get; } = new();
         public CombatMemory Memory { get; } = new();
@@ -79,7 +101,11 @@ namespace Tracefinder.Combat
         public Combatant HeldBy { get; private set; }
         public Combatant Held { get; private set; }
         public bool IsRestrained { get; private set; }
-        public bool IsHeld => HeldBy != null;
+        public bool IsHeld => Holder != null;
+        // Swallow Whole: połknięty dzieli pole z potworem i jest pochwycony, choć paszcza jest już wolna
+        public Combatant SwallowedBy { get; private set; }
+        public List<Combatant> Swallowed { get; } = new();
+        public Combatant Holder => HeldBy ?? SwallowedBy;
         // Ile końców tury trzymającego chwyt jeszcze przetrwa
         public int HoldTurnsLeft { get; set; }
         // Krytyczna porażka Escape blokuje kolejne próby do następnej tury
@@ -100,6 +126,21 @@ namespace Tracefinder.Combat
             target.IsRestrained = restrained;
             // Koniec obecnej tury i koniec następnej
             target.HoldTurnsLeft = 2;
+        }
+
+        public void EnterBelly(Combatant eater)
+        {
+            Position = eater.Position;
+            SwallowedBy = eater;
+            eater.Swallowed.Add(this);
+        }
+
+        public void LeaveBelly()
+        {
+            SwallowedBy?.Swallowed.Remove(this);
+            SwallowedBy = null;
+            foreach (ActiveEffect inside in Effects.Where(e => e.Name == Encounter.SwallowName).ToList())
+                RemoveEffect(inside);
         }
 
         // Uwalnia tę jednostkę z chwytu
@@ -394,6 +435,8 @@ namespace Tracefinder.Combat
         public CharacterBuild Build => _core.Build(_classStats);
         public override bool Knows(string option) => Build.Has(option);
         public int ClassDc => _core.ComputeClassDc(_classStats);
+        public AnimalCompanion Companion => AnimalCompanion.Of(_core, _classStats);
+        public bool HasCompanion => Companion != null;
 
         public override HealthTracker Health => _core.Health;
         public override int Level => _core.Level;
@@ -511,6 +554,7 @@ namespace Tracefinder.Combat
             _statblock = statblock;
             Name = name ?? statblock.Name;
             Side = side;
+            Width = SpaceOf(statblock.Size);
             Position = position;
             _health.SetMaxHp(statblock.MaxHp);
             _health.SetToMaxHp();
@@ -623,7 +667,21 @@ namespace Tracefinder.Combat
         public override HealthTracker Health => _health;
         public override int Level => _statblock.Level;
         public override int BaseSpeedFeet => _statblock.SpeedFeet;
-        public override int BaseArmorClass => _statblock.ArmorClass;
+        public override int BaseArmorClass => ArmorBroken ? _statblock.ConstructArmor.BrokenArmorClass : _statblock.ArmorClass;
+        public bool ArmorBroken { get; private set; }
+        public int Hardness => ArmorBroken ? 0 : _statblock.ConstructArmor.Hardness;
+
+        // Pancerz konstruktu pęka od krytyka i poniżej połowy HP
+        public void StrainArmor(bool critical)
+        {
+            if (Hardness > 0 && (critical || Health.CurrentHp * 2 < Health.MaxHp))
+                ArmorBroken = true;
+        }
+
+        private readonly Dictionary<string, int> _knacksUsed = new();
+        public int? Knack(string name) => _statblock.Knacks.TryGetValue(name, out int value) ? value : null;
+        public int Uses(string name) => _knacksUsed.GetValueOrDefault(name);
+        public void Use(string name) => _knacksUsed[name] = Uses(name) + 1;
         public override int BasePerception => _statblock.Perception;
 
         // Wytrącona broń znika z opcji ataku do czasu RecoverWeapon.

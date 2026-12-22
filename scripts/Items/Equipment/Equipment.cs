@@ -25,6 +25,7 @@ namespace Tracefinder.Items
             public List<WeaponTrait> TraitList = new();
             public int? RangeIncrement; // null = broń wręcz bez cechy Thrown (nie używa mechaniki range increment)
             public int? ReachFeet; // formy bojowe sięgają dalej niż cecha Reach
+            public bool IsLight; // waga Light albo mniejsza
             public int ActionsToReload; // ile akcji zajmuje przeładowanie
             public List<WeaponDamageType> PossibleDamageTypes()
             {

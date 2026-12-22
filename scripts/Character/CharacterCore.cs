@@ -46,6 +46,7 @@ namespace Tracefinder.Character
         public List<string> ExtraLanguages = new();
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }
+        public bool CompanionDown { get; set; } // zwierzę padło w walce i wróci po odpoczynku
         public bool BondedItemDrained { get; set; } // Drain Bonded Item działa raz na dzień
         public Dictionary<int, int> CurriculumSlotsUsed = new(); // dodatkowe sloty maga na zaklęcia z programu szkoły
         public Dictionary<int, List<string>> KnownSpells = new(); // wybrane zaklęcia według rangi miejsca, 0 to sztuczki
@@ -80,7 +81,7 @@ namespace Tracefinder.Character
             return Build(OwnClass).Has(name);
         }
 
-        private ClassStats OwnClass => ClassList.ByName(ClassID);
+        public ClassStats OwnClass => ClassList.ByName(ClassID);
 
         private CharacterBuild _build;
         private int _buildKey;
@@ -259,7 +260,7 @@ namespace Tracefinder.Character
 
         public int FreeSlots(int rank)
         {
-            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) + Familiar.ExtraSlots(this, OwnClass, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
         }
 
         // Jeden dodatkowy slot na rangę na zaklęcia z programu szkoły maga
@@ -352,6 +353,7 @@ namespace Tracefinder.Character
             CurriculumSlotsUsed.Clear();
             FontSlotsUsed = 0;
             BondedItemDrained = false;
+            CompanionDown = false;
             FocusSpent = 0;
             Cursebound = 0;
         }

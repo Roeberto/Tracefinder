@@ -145,6 +145,7 @@ namespace Tracefinder.Character
                         Register(element.Deserialize<ClassFeature>());
                 }
             }
+            AnimalCompanion.AddChoices(feats);
             Feats = feats;
             Heritages = heritages;
             Deities = Load<Deity>("deities");

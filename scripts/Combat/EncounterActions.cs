@@ -134,6 +134,8 @@ namespace Tracefinder.Combat
                 return action.Cells(context).Contains(context.Point) ? null : "Tego pola nie da się tak osiągnąć.";
             if (target == null)
                 return "Na tym polu nie ma celu.";
+            if (Separated(unit, target))
+                return "Między wami jest ciało potwora.";
             if (action.Target is ActionTarget.Ally or ActionTarget.Patient)
             {
                 if (target.Side != unit.Side || action.Target == ActionTarget.Ally && target == unit)
@@ -147,9 +149,9 @@ namespace Tracefinder.Combat
                 return "Celem musi być zdobycz.";
             if (action.Need != StrikeNeed.None && action.RangeFeet == 0)
                 return StrikeRefusal(unit, target, context.Strike);
-            if (action.RangeFeet > 0 && BattleGrid.DistanceFeet(unit.Position, target.Position) > action.RangeFeet)
+            if (action.RangeFeet > 0 && BattleGrid.DistanceFeet(unit, target) > action.RangeFeet)
                 return "Cel jest za daleko.";
-            return target == unit || Grid.HasLineOfSight(unit.Position, target.Position) ? null : "Brak linii widzenia do celu.";
+            return target == unit || Grid.HasLineOfSight(unit, target) ? null : "Brak linii widzenia do celu.";
         }
 
         // Pola do podświetlenia dla akcji
@@ -159,7 +161,7 @@ namespace Tracefinder.Combat
                 return new List<GridPos>();
             if (action.Target == ActionTarget.Cell)
                 return action.Cells(ContextFor(action, null, chosen)).ToList();
-            return _order.Select(c => c.Position).Distinct().Where(p => ActionRefusal(action, p, chosen) == null).ToList();
+            return _order.SelectMany(c => c.Cells).Distinct().Where(p => ActionRefusal(action, p, chosen) == null).ToList();
         }
 
         public ActionResult UseAction(CombatAction action, GridPos? point = null, StrikeOption chosen = null)
@@ -208,7 +210,11 @@ namespace Tracefinder.Combat
 
         private int SkillBonusFor(Combatant unit, SkillName skill, string action, Combatant target = null)
         {
-            return SkillOf(unit, skill, target) + (BravadoActions(unit).Contains(action) ? StylishBonus(unit) : 0);
+            int bonus = SkillOf(unit, skill, target);
+            // Versatile Performance: występ zamiast zastraszania
+            if (action == "Demoralize" && unit.Knows("Versatile Performance"))
+                bonus = Math.Max(bonus, SkillOf(unit, SkillName.Performance, target));
+            return bonus + (BravadoActions(unit).Contains(action) ? StylishBonus(unit) : 0);
         }
 
         private string DemoralizeRoll(Combatant unit, Combatant target, int extra, int? natural = null)
@@ -239,6 +245,8 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, 10 + c.Target.Perception);
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            // Overextending Feint: przeciw odsłoniętemu celowi zwód utrudnia mu ataki
+            goading |= c.Unit.Knows("Overextending Feint") && (c.Target.IsOffGuard || IsFlanked(c.Unit, c.Target));
             if (roll.Degree >= DegreeOfSuccess.Success && goading)
             {
                 c.Target.AddEffect(new ActiveEffect { Name = "Goading Feint", Source = c.Unit, End = EffectEnd.TargetTurnEnd, Turns = 1, AttackPenaltyToSource = 2, EndsAfterOwnStrike = !critical });
@@ -259,6 +267,12 @@ namespace Tracefinder.Combat
                 if (scoundrel && c.Unit.Strikes.Any(s => IsPreciseWeapon(s.Weapon, false)))
                     c.Unit.Actions.GrantFreeStep();
                 text += " Cel jest off-guard.";
+                if (c.Unit.Knows("Distracting Feint"))
+                {
+                    ActiveEffect distracted = Timed("Distracting Feint", c.Unit, EffectEnd.SourceTurnEnd, critical || scoundrel ? 2 : 1);
+                    distracted.Modifiers.Add(new EffectModifier("mod", ["perception", "reflex"], -2, "circumstance"));
+                    c.Target.AddEffect(distracted);
+                }
             }
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
             {
@@ -320,14 +334,14 @@ namespace Tracefinder.Combat
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
             int feet = unit.Knows("Swift Sneak") ? unit.SpeedFeet : unit.SpeedFeet / 2;
-            return Movement.Reachable(Grid, unit.Position, feet, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit)).Keys.ToList();
+            return ReachableFor(unit, feet).Keys.ToList();
         }
 
         private ActionResult Sneak(ActionContext c)
         {
             Combatant unit = c.Unit;
             List<Combatant> unaware = unit.HiddenFrom.Keys.ToList();
-            MovePath path = Movement.CheapestPath(Grid, unit.Position, unit.SpeedFeet, c.Point, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit));
+            MovePath path = PathFor(unit, unit.SpeedFeet, c.Point);
             string stopped = MoveAlong(unit, path.Squares, false);
             if (unit.IsOut)
                 return Done(stopped);
@@ -346,9 +360,10 @@ namespace Tracefinder.Combat
 
         private string SeekRefusal(Combatant unit) => _order.Any(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)) ? null : "Nikt się przed tą jednostką nie ukrywa.";
 
-        private ActionResult Seek(ActionContext c)
+        private ActionResult Seek(ActionContext c) => Done(SeekText(c.Unit));
+
+        private string SeekText(Combatant unit)
         {
-            Combatant unit = c.Unit;
             unit.Memory.Sought = true;
             int natural = Dice.Roll(Dice.DiceSize.D20, 1);
             List<string> found = new();
@@ -360,7 +375,7 @@ namespace Tracefinder.Combat
                 hidden.HiddenFrom.Remove(unit);
                 found.Add(hidden.Name);
             }
-            return Done(found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.");
+            return found.Count > 0 ? $"{unit.Name} wypatruje: {string.Join(", ", found)}." : $"{unit.Name} wypatruje, ale nikogo nie znajduje.";
         }
 
         // ---------- ruch ----------
@@ -372,12 +387,12 @@ namespace Tracefinder.Combat
             int feet = 5;
             if (unit is PlayerCombatant player && player.Knows("Nimble Crawl"))
                 feet = player.Core.GetSkillRank(SkillName.Acrobatics, player.ClassStats) >= ProficiencyRank.Master ? unit.SpeedFeet : Math.Max(unit.SpeedFeet / 2, 5);
-            return Movement.Reachable(Grid, unit.Position, feet, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit)).Keys.ToList();
+            return ReachableFor(unit, feet).Keys.ToList();
         }
 
         private ActionResult Crawl(ActionContext c)
         {
-            MovePath path = Movement.CheapestPath(Grid, c.Unit.Position, c.Unit.SpeedFeet, c.Point, pos => UnitAt(pos) is Combatant other && other.Side != c.Unit.Side, pos => UnitAt(pos) != null, TerrainFor(c.Unit));
+            MovePath path = PathFor(c.Unit, c.Unit.SpeedFeet, c.Point);
             string stopped = MoveAlong(c.Unit, path.Squares, false);
             return Done(stopped ?? $"{c.Unit.Name} czołga się {path.CostFeet} stóp.");
         }
@@ -396,7 +411,7 @@ namespace Tracefinder.Combat
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
             return Grid.AllCells().Where(pos => pos != unit.Position && Grid.IsPassable(pos) && UnitAt(pos) == null
-                && BattleGrid.DistanceFeet(unit.Position, pos) <= feet && Grid.HasLineOfSight(unit.Position, pos)
+                && BattleGrid.DistanceFeet(unit, pos) <= feet && Grid.HasLineOfSight(unit, pos)
                 && Grid.CellsBetween(unit.Position, pos).All(cell => !Grid.IsSolid(cell) && UnitAt(cell) == null)).ToList();
         }
 
@@ -422,8 +437,8 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, LongJumpDc);
             int feet = roll.Degree >= DegreeOfSuccess.Success ? Math.Min(roll.Total / 5 * 5, unit.SpeedFeet) : LeapFeet(unit);
             List<GridPos> line = Grid.CellsBetween(unit.Position, c.Point).Append(c.Point).ToList();
-            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit.Position, p) <= feet && Grid.IsPassable(p) && UnitAt(p) == null, unit.Position);
-            int jumped = BattleGrid.DistanceFeet(unit.Position, landing);
+            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit, p) <= feet && Grid.IsPassable(p) && UnitAt(p) == null, unit.Position);
+            int jumped = BattleGrid.DistanceFeet(unit, landing);
             string stopped = Jump(unit, landing);
             if (stopped == null && roll.Degree == DegreeOfSuccess.CriticalFailure)
                 unit.IsProne = true;
@@ -437,13 +452,12 @@ namespace Tracefinder.Combat
                 return null;
             (MovePath Approach, GridPos Exit)? best = null;
             double bestScore = double.MinValue;
-            bool Blocked(GridPos pos) => UnitAt(pos) is Combatant other && other.Side != unit.Side;
-            foreach (GridPos exit in Grid.AllCells().Where(p => BattleGrid.DistanceFeet(p, foe.Position) <= 5 && Grid.IsPassable(p) && UnitAt(p) == null))
+            foreach (GridPos exit in Grid.AllCells().Where(p => BattleGrid.DistanceFeet(p, foe) <= 5 && Grid.IsPassable(p) && UnitAt(p) == null))
             {
-                GridPos entry = new(2 * foe.Position.X - exit.X, 2 * foe.Position.Y - exit.Y);
+                GridPos entry = new(Mirror(exit.X, 1, foe.Position.X, foe.Width), Mirror(exit.Y, 1, foe.Position.Y, foe.Width));
                 MovePath approach = entry == unit.Position ? new MovePath([entry], 0)
-                    : Movement.CheapestPath(Grid, unit.Position, unit.SpeedFeet, entry, Blocked, p => UnitAt(p) != null, TerrainFor(unit));
-                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 15;
+                    : PathFor(unit, unit.SpeedFeet, entry);
+                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 10 * foe.Width - 5;
                 if (left < 0)
                     continue;
                 // Najlepiej tam, gdzie po drugiej stronie stoi sojusznik, a potem najbliżej
@@ -488,8 +502,8 @@ namespace Tracefinder.Combat
         // Uproszczenie: nowe miejsce celu wybiera gra, najpierw takie, przy którym jest flankowany, potem najdalsze od jego sojuszników
         private int MoveWithinReach(Combatant mover, Combatant target, int feet, int reach)
         {
-            List<GridPos> options = Movement.Reachable(Grid, target.Position, feet, pos => UnitAt(pos) != null, pos => UnitAt(pos) != null, TerrainFor(target)).Keys
-                .Where(p => BattleGrid.DistanceFeet(p, mover.Position) <= reach).ToList();
+            List<GridPos> options = Movement.Reachable(Grid, target.Position, feet, pos => IsOtherAt(target, pos), pos => IsOtherAt(target, pos), TerrainFor(target), target.Width).Keys
+                .Where(p => FeetFrom(target, p, mover) <= reach).ToList();
             if (options.Count == 0)
                 return 0;
             GridPos start = target.Position;
@@ -497,7 +511,7 @@ namespace Tracefinder.Combat
             {
                 target.Position = p;
                 bool flanked = _order.Any(a => a.Side == mover.Side && !a.IsOut && IsFlanked(a, target));
-                int away = _order.Where(o => o.Side == target.Side && o != target && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o.Position, p)).DefaultIfEmpty(0).Min();
+                int away = _order.Where(o => o.Side == target.Side && o != target && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o, target)).DefaultIfEmpty(0).Min();
                 return (flanked ? 1000 : 0) + away;
             }).First();
             target.Position = best;
@@ -597,10 +611,10 @@ namespace Tracefinder.Combat
         private static readonly SkillName[] KnowledgeSkills = [SkillName.Arcana, SkillName.Nature, SkillName.Occultism, SkillName.Religion, SkillName.Society];
 
         // Uproszczenie: nieumarłych rozpoznaje Religia, a pozostałych Natura albo Społeczeństwo, co lepsze
-        private ActionResult RecallKnowledge(ActionContext c, int extra = 0)
+        private ActionResult RecallKnowledge(ActionContext c, int extra = 0) => Done(RecallText(c.Unit, c.Target, extra));
+
+        private string RecallText(Combatant unit, Combatant target, int extra = 0)
         {
-            Combatant unit = c.Unit;
-            Combatant target = c.Target;
             unit.Memory.Recalled.Add(target);
             SkillName skill = target.IsUndead ? SkillName.Religion
                 : SkillOf(unit, SkillName.Nature, target) > SkillOf(unit, SkillName.Society, target) ? SkillName.Nature : SkillName.Society;
@@ -608,7 +622,7 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, LevelDc(target.Level));
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
-                return Done(text);
+                return text;
 
             unit.Memory.Identified.Add(target);
             SaveType weakest = Enum.GetValues<SaveType>().OrderBy(s => target.SaveBonus(s)).First();
@@ -621,7 +635,7 @@ namespace Tracefinder.Combat
                 target.AddEffect(new ActiveEffect { Name = "Mastermind", Source = unit, End = EffectEnd.SourceTurnStart, Turns = critical ? 10 : 1, OffGuardTo = unit });
                 text += " Cel jest off-guard wobec tej postaci.";
             }
-            return Done(text);
+            return text;
         }
 
         private ActionResult Stabilize(ActionContext c)

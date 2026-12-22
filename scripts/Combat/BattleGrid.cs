@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Tracefinder.Combat
 {
@@ -110,6 +111,33 @@ namespace Tracefinder.Combat
             int shorter = Math.Min(dx, dy);
             return (longer + shorter / 2) * FeetPerSquare;
         }
+
+        // Odległość od krawędzi do krawędzi, gdy jednostki zajmują kwadraty o podanych bokach
+        public static int DistanceFeet(GridPos a, int widthA, GridPos b, int widthB)
+        {
+            return DistanceFeet(new GridPos(0, 0), new GridPos(Gap(a.X, widthA, b.X, widthB), Gap(a.Y, widthA, b.Y, widthB)));
+        }
+
+        private static int Gap(int a, int widthA, int b, int widthB) => Math.Max(Math.Max(b - (a + widthA - 1), a - (b + widthB - 1)), 0);
+
+        public static int DistanceFeet(Combatant a, Combatant b) => DistanceFeet(a.Position, a.Width, b.Position, b.Width);
+        public static int DistanceFeet(Combatant a, GridPos b) => DistanceFeet(a.Position, a.Width, b, 1);
+        public static int DistanceFeet(GridPos a, Combatant b) => DistanceFeet(b, a);
+
+        // Pola kwadratu o podanym boku; position to jego lewy górny róg
+        public static IEnumerable<GridPos> Square(GridPos position, int width)
+        {
+            for (int y = 0; y < width; y++)
+            {
+                for (int x = 0; x < width; x++)
+                    yield return new GridPos(position.X + x, position.Y + y);
+            }
+        }
+
+        // Wystarczy jedna para pól, które się widzą
+        public bool HasLineOfSight(Combatant from, Combatant to) => from.Cells.Any(a => to.Cells.Any(b => HasLineOfSight(a, b)));
+        public bool HasLineOfSight(Combatant from, GridPos to) => from.Cells.Any(a => HasLineOfSight(a, to));
+        public bool HasLineOfSight(GridPos from, Combatant to) => HasLineOfSight(to, from);
 
         // Krawędzie pola startowego i docelowego nie zasłaniają, liczą się tylko pola pomiędzy
         public bool HasLineOfSight(GridPos from, GridPos to)

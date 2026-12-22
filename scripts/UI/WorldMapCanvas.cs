@@ -74,6 +74,11 @@ namespace Tracefinder.UI
         private void DrawMarkers(float cell, Vector2 origin)
         {
             float radius = Mathf.Max(cell * 0.75f, 3);
+            foreach (Quest quest in Campaign.Quests)
+            {
+                Vector2 target = origin + new Vector2(quest.X + 0.5f, quest.Y + 0.5f) * cell;
+                DrawArc(target, radius + 5, 0, Mathf.Tau, 24, new Color(0.95f, 0.6f, 0.1f), 3);
+            }
             foreach (Site site in Campaign.Sites)
             {
                 Vector2 center = origin + new Vector2(site.X + 0.5f, site.Y + 0.5f) * cell;
