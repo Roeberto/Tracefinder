@@ -103,6 +103,8 @@ namespace Tracefinder.Combat
                 bonus += DiceFormula.Roll(monster.Statblock.PackAttack);
                 extras += " Pack Attack.";
             }
+            if (target.HeldBy == monster)
+                bonus += monster.Knack("mauler") ?? 0;
             return bonus;
         }
 
@@ -122,6 +124,8 @@ namespace Tracefinder.Combat
             }
             if (strike.Monster.Poison is Consumable poison && result.HitForDamage)
                 text += ExposeTo(monster, target, poison, poison.Dc);
+            if (monster.Knack("sinful-bite") != null && strike.Name == "Jaws")
+                text += SinfulBite(monster, target);
             if (monster == Current && strike.Monster.Effects.Count > 0)
                 monster.FollowUp = (target, strike.Monster.Effects[0]);
             monster.RendTarget = strike.Name == monster.Statblock.Rend ? (target, monster.RendTarget.Target == target ? monster.RendTarget.Hits + 1 : 1, strike) : default;
@@ -177,6 +181,9 @@ namespace Tracefinder.Combat
             }
             ActionResult result = Done(ManeuverSummary(monster, kind switch { "grab" => "chwyta", "knockdown" => "przewraca", _ => "odpycha" }, target, roll, bonus, extras));
             AfterAttack();
+            // Fast Swallow: reakcja zaraz po chwycie
+            if (kind == "grab" && target.HeldBy == monster && monster.Statblock.Swallow is { Fast: true } && CanReact(monster) && SwallowRefusal(true) == null)
+                return UseSwallow(true);
             return result;
         }
 

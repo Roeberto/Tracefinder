@@ -99,9 +99,20 @@ namespace Tracefinder.Combat
                 return encounter.UseBurst(burst, aim).Success;
 
             bool canStrike = BestStrike(encounter, unit, foe) != null;
+            if (unit.Actions.AttacksThisTurn <= 1 && encounter.SwallowRefusal() == null)
+                return encounter.UseSwallow().Success;
+            if (unit.Actions.AttacksThisTurn == 0 && encounter.ThrashTargets() >= 2)
+                return encounter.UseThrash().Success;
+            // Tratowanie zajmuje całą turę, więc opłaca się dopiero przy dwóch ofiarach, a połykacz woli wtedy chwytać
+            if (unit.Statblock.Trample != null && encounter.PlanTrample().Victims.Count >= (unit.Statblock.Swallow != null ? 3 : 2))
+                return encounter.UseTrample().Success;
+            if (encounter.CroakRefusal() == null)
+                return encounter.UseCroak().Success;
             // Z wrogiem obok rzuca tylko zaklęcia ze slotów, a sztuczki zostawia na odległość
             if (encounter.ReadySpell(foe, !canStrike, out GridPos point) is MonsterSpell spell)
                 return encounter.CastMonsterSpell(spell, point).Success;
+            if (!canStrike && !unit.CannotMove && Approach(encounter, unit, foe))
+                return true;
             if (unit.RendTarget.Hits >= 2 && encounter.UseRend().Success)
                 return true;
             if (unit.Held != null && unit.Statblock.Constrict.Formula != null && !unit.HasConstricted)
@@ -110,6 +121,15 @@ namespace Tracefinder.Combat
                 return true;
             // Zamiast ataku z pełną karą pilnuje, żeby zdobycz nie uciekła
             return unit.Held != null && unit.Actions.AttacksThisTurn >= 1 && encounter.KeepHold().Success;
+        }
+
+        // Sposoby na wroga poza zasięgiem, lepsze niż zwykły ruch
+        private static bool Approach(Encounter encounter, MonsterCombatant unit, Combatant foe)
+        {
+            if (encounter.UseLungingBite(foe).Success || encounter.UseCharge(foe).Success)
+                return true;
+            bool far = BattleGrid.DistanceFeet(unit.Position, foe.Position) > unit.SpeedFeet + 5;
+            return far && unit.Actions.FreeMoves == 0 && encounter.UseDash().Success;
         }
 
         private static bool ShouldTrip(Encounter encounter, Combatant unit, Combatant foe)

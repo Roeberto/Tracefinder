@@ -19,7 +19,7 @@ namespace Tracefinder.Combat
         // Kontrolowany bije dawnych sojuszników, zdezorientowany każdego
         public bool CanAttack(Combatant attacker, Combatant target)
         {
-            if (target == attacker || target.IsOut)
+            if (target == attacker || target.IsOut || Separated(attacker, target))
                 return false;
             return attacker.Has(Condition.Confused) || target.Side != attacker.EffectiveSide;
         }
@@ -33,6 +33,7 @@ namespace Tracefinder.Combat
         public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false)
         {
             int total = 0;
+            int cutting = 0;
             foreach (DamagePart part in parts)
             {
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
@@ -40,7 +41,11 @@ namespace Tracefinder.Combat
                 InterruptRegeneration(target, part.Type);
                 int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
                 total += Math.Max(part.Amount + change, 0);
+                if (part.Type is "piercing" or "slashing")
+                    cutting += Math.Max(part.Amount + change, 0);
             }
+            if (target is MonsterCombatant { Hardness: > 0 } construct)
+                total -= construct.Hardness;
             if (total <= 0)
                 return 0;
 
@@ -52,6 +57,8 @@ namespace Tracefinder.Combat
             int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
+            (target as MonsterCombatant)?.StrainArmor(critical);
+            TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
 
@@ -98,7 +105,7 @@ namespace Tracefinder.Combat
         // Na polu powalonego ktoś mógł w tym czasie stanąć, więc ocucony wstaje na najbliższym wolnym
         private void MakeRoom(Combatant unit)
         {
-            if (unit.IsOut || !_order.Any(o => o != unit && !o.IsOut && o.Position == unit.Position))
+            if (unit.IsOut || unit.SwallowedBy != null || !_order.Any(o => o != unit && !o.IsOut && o.SwallowedBy == null && o.Position == unit.Position))
                 return;
             if (NearestFree(unit.Position) is GridPos free)
                 unit.Position = free;
@@ -259,6 +266,7 @@ namespace Tracefinder.Combat
                 if (!unit.Memory.Delayed)
                     TickPersistentDamage(unit);
                 TickAfflictions(unit);
+                DigestSwallowed(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
                 RepeatSaves(unit);
@@ -394,6 +402,7 @@ namespace Tracefinder.Combat
         // Efekty aur i stref nakładają się i znikają wraz z położeniem jednostek
         private void RefreshAreas()
         {
+            RefreshFormations();
             foreach (Combatant unit in _order.ToList())
             {
                 RemoveWhere(unit, e => e.FromArea && !_zones.Any(z => z.Name == e.Name && z.Caster == e.Source && z.Grants(this, unit)));

@@ -232,13 +232,16 @@ namespace Tracefinder.Combat
 
         public Combatant UnitAt(GridPos pos)
         {
-            return _order.FirstOrDefault(c => c.Position == pos && !c.IsOut);
+            return _order.FirstOrDefault(c => c.Position == pos && !c.IsOut && c.SwallowedBy == null);
         }
 
         // Leżący sojusznik obecnej jednostki, którego można jeszcze uratować. Stojąca jednostka na tym polu ma pierwszeństwo.
         public Combatant PatientAt(GridPos pos)
         {
-            return UnitAt(pos) ?? _order.FirstOrDefault(c => c.Position == pos && c.IsOut && !c.Health.IsDead && c.Side == Current?.Side);
+            // Połknięty opatruje na swoim polu siebie, a nie potwora
+            if (Current?.SwallowedBy != null && pos == Current.Position)
+                return Current;
+            return UnitAt(pos) ?? _order.FirstOrDefault(c => c.Position == pos && c.SwallowedBy == null && c.IsOut && !c.Health.IsDead && c.Side == Current?.Side);
         }
 
         // Zasłona liczona po tej samej linii co widzenie: filar daje standardową, przytomna jednostka mniejszą.
@@ -392,7 +395,8 @@ namespace Tracefinder.Combat
         }
 
         // Przejście kolejnych pól ze strefami i reakcjami. Zwraca opis, gdy ruch skończył się wcześniej, a null, gdy jednostka doszła do celu.
-        private string MoveAlong(Combatant unit, IReadOnlyList<GridPos> squares, bool safe)
+        // trample: wróg na drodze nie zatrzymuje, tylko dostaje kopytami
+        private string MoveAlong(Combatant unit, IReadOnlyList<GridPos> squares, bool safe, Action<Combatant> trample = null)
         {
             ReactiveStrikeOutcome leaving = safe ? ReactiveStrikeOutcome.ActionContinues : TriggerReactiveStrikes(unit, move: true);
             if (leaving == ReactiveStrikeOutcome.UnitFell)
@@ -406,7 +410,7 @@ namespace Tracefinder.Combat
             {
                 Combatant occupant = UnitAt(squares[i]);
                 // Przez sojusznika można przejść, ale wróg blokuje ruch.
-                if (occupant != null && occupant.Side != unit.Side)
+                if (occupant != null && occupant.Side != unit.Side && trample == null)
                 {
                     stopped = $"{unit.Name} zatrzymuje się, droga jest zajęta.";
                     break;
@@ -414,6 +418,8 @@ namespace Tracefinder.Combat
 
                 unit.Position = squares[i];
                 reached = i;
+                if (occupant != null && occupant.Side != unit.Side)
+                    trample(occupant);
                 EnterZones(unit);
                 TriggerReadiedStrikes(unit);
                 if (unit.IsOut)
@@ -432,7 +438,7 @@ namespace Tracefinder.Combat
             }
 
             // Na polu innej jednostki nie można stanąć: cofnij się do ostatniego wolnego.
-            while (reached > 0 && _order.Any(c => c != unit && !c.IsOut && c.Position == squares[reached]))
+            while (reached > 0 && _order.Any(c => c != unit && !c.IsOut && c.SwallowedBy == null && c.Position == squares[reached]))
             {
                 reached--;
                 stopped ??= $"{unit.Name} zatrzymuje się, droga jest zajęta.";
@@ -470,6 +476,10 @@ namespace Tracefinder.Combat
             int distance = BattleGrid.DistanceFeet(attacker.Position, target.Position);
             Equipment.Weapon weapon = strike.Weapon;
             bool thrown = false;
+            if (Separated(attacker, target))
+                return ("Między wami jest ciało potwora.", false, null);
+            if (attacker.SwallowedBy != null && !FitsInside(strike))
+                return ("W środku jest miejsce tylko na lekką broń albo pięści.", false, null);
 
             if (weapon.Kind == WeaponKind.Melee)
             {
@@ -671,7 +681,7 @@ namespace Tracefinder.Combat
 
             foreach (Combatant unit in _order)
             {
-                if (unit == boss || unit.Side == boss.Side || unit.IsOut)
+                if (unit == boss || unit.Side == boss.Side || unit.IsOut || Separated(boss, unit))
                     continue;
                 if (BattleGrid.DistanceFeet(boss.Position, unit.Position) > boss.AreaAbility.RadiusFeet)
                     continue;
@@ -849,6 +859,8 @@ namespace Tracefinder.Combat
                 return AfterFinisher;
             if (target == null)
                 return "Brak celu.";
+            if (Separated(attacker, target))
+                return "Między wami jest ciało potwora.";
             if (target == attacker || target.Side == attacker.EffectiveSide)
                 return "Można manewrować tylko przeciwko przeciwnikom.";
             if (target.IsOut)
@@ -1010,7 +1022,8 @@ namespace Tracefinder.Combat
             bonus += AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, false);
             if (unit.IsProne)
                 bonus -= 2;
-            Combatant holder = unit.HeldBy;
+            Combatant holder = unit.Holder;
+            bool swallowed = unit.HeldBy == null && unit.SwallowedBy != null;
             unit.Actions.UseMainAction(1);
             RegisterAttack(unit);
 
@@ -1027,14 +1040,16 @@ namespace Tracefinder.Combat
 
             Check.Result roll = Check.Roll(bonus, GrappleDc(holder));
             string extras = "";
-            if (roll.Degree >= DegreeOfSuccess.Success)
+            if (roll.Degree >= DegreeOfSuccess.Success && swallowed)
+                Disgorge(unit);
+            else if (roll.Degree >= DegreeOfSuccess.Success)
                 unit.BreakHold();
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
             {
                 unit.EscapeBlocked = true;
                 extras = " Kolejna próba dopiero w następnej turze.";
             }
-            return Done(ManeuverSummary(unit, "wyrywa się z chwytu:", holder, roll, bonus, extras));
+            return Done(ManeuverSummary(unit, swallowed ? "wydostaje się ze środka:" : "wyrywa się z chwytu:", holder, roll, bonus, extras));
         }
 
         // Null oznacza, że Take Cover jest teraz możliwe

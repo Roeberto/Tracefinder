@@ -646,7 +646,7 @@ namespace Tracefinder.Combat
                 case "Liberating Step":
                     if (ally.IsHeld)
                     {
-                        Check.Result escape = Check.Roll(EscapeBonus(ally), GrappleDc(ally.HeldBy));
+                        Check.Result escape = Check.Roll(EscapeBonus(ally), GrappleDc(ally.Holder));
                         if (escape.Degree >= DegreeOfSuccess.Success)
                             ally.BreakHold();
                         if (relentless != null)

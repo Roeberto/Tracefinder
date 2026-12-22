@@ -134,6 +134,8 @@ namespace Tracefinder.Combat
                 return action.Cells(context).Contains(context.Point) ? null : "Tego pola nie da się tak osiągnąć.";
             if (target == null)
                 return "Na tym polu nie ma celu.";
+            if (Separated(unit, target))
+                return "Między wami jest ciało potwora.";
             if (action.Target is ActionTarget.Ally or ActionTarget.Patient)
             {
                 if (target.Side != unit.Side || action.Target == ActionTarget.Ally && target == unit)

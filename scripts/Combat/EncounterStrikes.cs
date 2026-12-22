@@ -163,7 +163,9 @@ namespace Tracefinder.Combat
         private static StrikeOption ReadyMeleeStrike(Combatant unit, Combatant target)
         {
             int distance = BattleGrid.DistanceFeet(unit.Position, target.Position);
-            return unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee
+            if (Separated(unit, target))
+                return null;
+            return unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee && (unit.SwallowedBy == null || FitsInside(s))
                 && (s.Carried == null || s.Carried.CanFire)
                 && distance <= AttackRules.MeleeReachFeet(s.Weapon));
         }
@@ -186,6 +188,7 @@ namespace Tracefinder.Combat
                 unit.HiddenFrom.Clear();
                 unit.Held?.BreakHold();
                 unit.BreakHold();
+                FreeFromFallen(unit);
                 RemoveWhere(unit, e => e.Stance != null);
                 ShedRage(unit);
                 SurgeFocus(unit);
@@ -262,6 +265,7 @@ namespace Tracefinder.Combat
             }
 
             roll = AdjustCritical(attacker, target, strike, NudgeFate(attacker, roll, true), thrown, ref extras);
+            roll = SoftenCritical(target, roll, ref extras);
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             result.Roll = roll;
             result.OffGuard = offGuard;
@@ -286,9 +290,10 @@ namespace Tracefinder.Combat
                 List<DamagePart> parts = StrikeDamage(attacker, target, amount, strike.DamageTypeOr(type), critical);
                 parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
                 AddSplash(parts, spec.Splash);
+                parts = DeflectCritical(target, parts, critical, ref extras);
                 amount = DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance);
                 if (!rangedAttack)
-                    extras += TakeThorns(attacker, target);
+                    extras += TakeThorns(attacker, target) + (critical ? StingBack(attacker, target) : "");
             }
             else if (amount > 0)
             {
@@ -345,6 +350,8 @@ namespace Tracefinder.Combat
             if (roll.Degree < DegreeOfSuccess.Success || !CanReact(target, evenRestrained: true))
                 return roll;
 
+            if (Scintillates(target, ref extras))
+                return roll with { Degree = DegreeOfSuccess.Failure };
             bool ranged = thrown || strike.Weapon.Kind == WeaponKind.Ranged;
             // Reactive Shield odpowiada tylko na Strike wręcz
             bool canShield = target.HasReactiveShield && !ranged && target.HasShield && !target.ShieldRaised;
@@ -352,6 +359,7 @@ namespace Tracefinder.Combat
             [
                 ("Nimble Dodge", 2, target.HasNimbleDodge),
                 ("Prevailing Position", 4, target.Stance != null && target.Knows("Prevailing Position")),
+                ("Retract Body", 2, target is MonsterCombatant dragon && dragon.Knack("retract-body") != null),
                 ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
@@ -450,6 +458,8 @@ namespace Tracefinder.Combat
         // Uproszczenie: sprawdzamy tylko geometrię sąsiednich pól, bez zasięgu i broni sojusznika.
         public bool IsFlanked(Combatant attacker, Combatant target)
         {
+            if (target is MonsterCombatant beast && beast.Knack("all-around-vision") != null)
+                return false;
             // Gang Up: wystarczy, że zbir i sojusznik sięgają celu. Korzysta każdy, kto flankuje razem ze zbirem.
             if (ReadyMeleeStrike(attacker, target) != null
                 && _order.Any(c => c != attacker && c != target && c.Side == attacker.Side && !c.IsOut

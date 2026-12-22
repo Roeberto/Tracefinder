@@ -98,6 +98,8 @@ namespace Tracefinder.Combat
             if (!NeedsTarget(spell, castRank, cost))
                 return target == caster ? null : "To zaklęcie działa na rzucającego albo na obszar wokół niego.";
 
+            if (Separated(caster, target))
+                return "Między wami jest ciało potwora.";
             bool rescues = spell.Heals || spell.Script is "stabilize" or "lay-on-hands" or "rebuke" or "touch-of-void";
             if (target.IsOut && (target.Health.IsDead || !rescues || target.Side != caster.Side))
                 return "Ten cel już nie walczy.";
@@ -265,6 +267,8 @@ namespace Tracefinder.Combat
 
         private static bool Includes(Spell spell, Combatant caster, Combatant unit)
         {
+            if (Separated(caster, unit))
+                return false;
             if (spell.SparesCaster > 0 && unit == caster || spell.OnlyUndead > 0 && !unit.IsUndead)
                 return false;
             return spell.Who switch
@@ -287,8 +291,16 @@ namespace Tracefinder.Combat
         // Zaklęcie w dowolne pole: obszary, teleportacja i przywołania
         public ActionResult CastSpellAt(Spell spell, GridPos point, int? chosenRank = null, int? actions = null, string choice = null)
         {
-            Combatant target = UnitAt(point) ?? (spell.Heals ? PatientAt(point) : null);
-            return CastSpellAt(spell, point, target, chosenRank, actions, choice);
+            return CastSpellAt(spell, point, SpellTargetAt(spell, point), chosenRank, actions, choice);
+        }
+
+        // Kogo trafi zaklęcie rzucone na to pole; połknięty dzieli pole z potworem, więc rozstrzyga rodzaj zaklęcia
+        public Combatant SpellTargetAt(Spell spell, GridPos point)
+        {
+            bool heals = spell.Heals || spell.Script is "lay-on-hands" or "touch-of-void";
+            if (Current?.SwallowedBy != null && point == Current.Position && (heals ? HealsTarget(spell, Current) : !spell.IsHostile))
+                return Current;
+            return UnitAt(point) ?? (spell.Heals ? PatientAt(point) : null);
         }
 
         private ActionResult CastSpellAt(Spell spell, GridPos point, Combatant target, int? chosenRank, int? actions, string choice, SpellItem item = null, bool wand = false)

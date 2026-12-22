@@ -908,7 +908,9 @@ namespace Tracefinder.UI
             if (unit.IsProne)
                 states.Add("leży");
             if (unit.IsHeld)
-                states.Add($"{(unit.IsRestrained ? "restrained" : "grabbed")} ({unit.HeldBy.Name})");
+                states.Add($"{(unit.SwallowedBy != null ? "połknięcie" : unit.IsRestrained ? "restrained" : "grabbed")} ({unit.Holder.Name})");
+            if (unit.Swallowed.Count > 0)
+                states.Add($"w środku: {string.Join(", ", unit.Swallowed.Select(s => s.Name))}");
             if (unit.Held != null)
                 states.Add($"trzyma: {unit.Held.Name}");
             if (unit.TakingCover)

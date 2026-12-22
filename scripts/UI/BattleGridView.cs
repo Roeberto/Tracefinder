@@ -539,6 +539,9 @@ namespace Tracefinder.UI
 
         private void DrawUnit(Combatant unit, float cell, Vector2 origin)
         {
+            // Połkniętego nie widać
+            if (unit.SwallowedBy != null)
+                return;
             Vector2 center = origin + (_shown[unit] + new Vector2(0.5f, 0.5f)) * cell;
             float size = cell * (unit.UsesManeuvers ? BossScale : ScaleOf(unit.Size));
             Texture2D token = MapArt.Token(unit.Token);
