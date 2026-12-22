@@ -367,7 +367,7 @@ namespace Tracefinder.Combat
             int bonus = attacker.AttackBonus(strike, thrown) + PenaltyFor(attacker, target, strike.Weapon.HasTrait<AgileTrait>(), attacker.Actions.AttacksThisTurn);
             double hit = Math.Clamp((21 + bonus - target.ArmorClass) / 20.0, 0.05, 0.95);
             double critical = Math.Clamp((11 + bonus - target.ArmorClass) / 20.0, 0.05, 0.95);
-            double damage = strike.Weapon.DiceNumber * (Dice.NumerOfSides(strike.Weapon.DamageDice) + 1) / 2.0 + attacker.DamageBonus(strike, thrown);
+            double damage = DiceOf(strike) * (Dice.NumerOfSides(strike.Weapon.DamageDice) + 1) / 2.0 + attacker.DamageBonus(strike, thrown);
             if (strike.Monster != null)
                 damage += strike.Monster.Extra.Sum(e => DiceFormula.Average(e.Formula)) + (strike.Monster.Poison != null ? 3 : 0) + (strike.Monster.Effects.Count > 0 ? 2 : 0);
             return (hit + critical) * damage;

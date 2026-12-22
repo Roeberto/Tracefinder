@@ -292,5 +292,17 @@ namespace Tracefinder.Tests
                 Assert.True(e.Log.Any(l => l.StartsWith("Pierwszy") || l.StartsWith("Drugi")), data.Name);
             }
         }
+
+        // Balans gry: samotny bohater spotyka wyraźnie słabsze potwory, a drużyna ma pełny budżet
+        [Theory]
+        [InlineData(5, 3)]
+        [InlineData(8, 5)]
+        [InlineData(12, 9)]
+        public void SoloHeroMeetsWeakerMonsters(int level, int highest)
+        {
+            for (int seed = 0; seed < 60; seed++)
+                Assert.All(MonsterFactory.ForBiome(new Random(seed), level, Threat.Severe, Biome.Forest), m => Assert.InRange(m.Level, -1, highest));
+            Assert.Contains(Enumerable.Range(0, 60), seed => MonsterFactory.ForBiome(new Random(seed), level, Threat.Severe, Biome.Forest, 4).Any(m => m.Level > highest));
+        }
     }
 }
