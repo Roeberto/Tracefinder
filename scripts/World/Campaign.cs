@@ -173,7 +173,7 @@ namespace Tracefinder.World
         public string Objective()
         {
             if (Completed)
-                return Epilogue ? "Władca Popiołów został pokonany. W osadach czekają nowe zlecenia." : "Władca Popiołów został pokonany.";
+                return Epilogue ? "Władca Popiołów został pokonany. Na tablicach w osadach są kolejne zlecenia." : "Władca Popiołów został pokonany.";
             if (FortressOpen)
                 return $"Wszystkie klucze zdobyte. Idź do miejsca: {FortressName}.";
             return $"Zniszcz trzy leża i zdobądź klucze do twierdzy ({LairsCleared} z {LairCount}).";
@@ -586,7 +586,7 @@ namespace Tracefinder.World
                 _cleared.Select(c => new[] { c.X, c.Y }).ToList(),
                 FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed,
                 _party.Skip(1).Select(CharacterRepository.ToSave).ToList(),
-                _quests.ToList(), new Dictionary<string, int>(_boardRounds), _talks.ToList(), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue);
+                _quests.ToList(), new Dictionary<string, int>(_boardRounds), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue);
         }
 
         public static Campaign FromSave(CampaignSave save)
@@ -614,11 +614,10 @@ namespace Tracefinder.World
             }
             foreach (int[] cell in save.Cleared ?? new List<int[]>())
                 campaign._cleared.Add((cell[0], cell[1]));
-            // Zlecenie ze scenariuszem, którego już nie ma, przepada
-            campaign._quests.AddRange((save.Quests ?? new List<Quest>()).Where(q => QuestList.ByKey(q.Scenario) != null).Take(MaxActiveQuests));
+            // Wyzwanie ze starszego zapisu nie ma listy umiejętności, więc przepada
+            campaign._quests.AddRange((save.Quests ?? new List<Quest>()).Where(q => q.Kind != QuestKind.Challenge || q.Skills.Count > 0).Take(MaxActiveQuests));
             foreach (KeyValuePair<string, int> round in save.BoardRounds ?? new Dictionary<string, int>())
                 campaign._boardRounds[round.Key] = round.Value;
-            campaign._talks.UnionWith(save.Talks ?? new List<string>());
             campaign._everRecruited.UnionWith(save.EverRecruited ?? campaign._party.Skip(1).Select(m => m.Name).ToList());
             return campaign;
         }
@@ -639,7 +638,6 @@ namespace Tracefinder.World
         List<CharacterSave> Companions = null,
         List<Quest> Quests = null,
         Dictionary<string, int> BoardRounds = null,
-        List<string> Talks = null,
         List<string> EverRecruited = null,
         int QuestsDone = 0,
         int StepsSinceWork = Campaign.StepsBetweenJobs,

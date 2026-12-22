@@ -122,7 +122,7 @@ namespace Tracefinder.Tests
                 if (here.Kind == QuestKind.Hunt)
                     Fight(Campaign.QuestPlan(here));
                 else
-                    Campaign.AttemptChallenge(here, here.Approaches.OrderByDescending(a => Campaign.SkillBonusOf(Campaign.BestAt(a.Skill), a.Skill)).First().Skill);
+                    Campaign.AttemptChallenge(here, here.Approaches.OrderByDescending(s => Campaign.SkillBonusOf(Campaign.BestAt(s), s)).First());
                 _steps++;
                 return true;
             }
@@ -273,8 +273,6 @@ namespace Tracefinder.Tests
             if (Campaign.CurrentSite?.Kind == SiteKind.Town)
             {
                 Campaign.Work();
-                foreach (Talk talk in Campaign.AvailableTalks())
-                    Campaign.AnswerTalk(talk.Id, _steps % talk.Replies.Length);
                 // Zlecenia bierze tylko wtedy, gdy i tak musi zdobyć poziom
                 Site target = Campaign.Sites.Where(s => s.Kind != SiteKind.Town && !Campaign.IsCleared(s)).OrderBy(s => s.Level).First();
                 if (Campaign.Hero.Level < RequiredLevel(target))

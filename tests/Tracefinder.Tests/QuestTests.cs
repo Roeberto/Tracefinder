@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Tracefinder.Tests
 {
-    // Zlecenia, praca, skradanie, rozmowy i gra po zakończeniu kampanii
+    // Zlecenia, praca, skradanie i gra po zakończeniu kampanii
     public class QuestTests
     {
         private static Campaign Start(int size = 1)
@@ -29,20 +29,6 @@ namespace Tracefinder.Tests
             return c.Quests.Single(q => q.Id == offer.Id);
         }
 
-        [Fact]
-        public void EveryScenarioIsComplete()
-        {
-            Assert.Equal(QuestList.All.Count, QuestList.All.Select(s => s.Key).Distinct().Count());
-            foreach (QuestScenario s in QuestList.All.Where(s => s.Kind == QuestKind.Challenge))
-            {
-                Assert.Equal(3, s.Approaches.Select(a => a.Skill).Distinct().Count());
-                Assert.False(string.IsNullOrEmpty(s.Won) || string.IsNullOrEmpty(s.Lost), s.Key);
-            }
-            foreach (string name in Companions.Names)
-                Assert.Equal(3, Conversations.All.Count(t => t.Companion == name));
-            Assert.All(Conversations.All, t => Assert.True(t.Replies.Length >= 2));
-        }
-
         // Na wielu światach każda osada ma trzy osiągalne zlecenia
         [Fact]
         public void EveryTownOffersReachableQuests()
@@ -56,12 +42,13 @@ namespace Tracefinder.Tests
                     c.Travel(town.X, town.Y, out _);
                     IReadOnlyList<Quest> board = c.QuestBoard();
                     Assert.Equal(3, board.Count);
-                    Assert.Equal(board.Select(q => (q.Id, q.X, q.Y, q.Scenario)), c.QuestBoard().Select(q => (q.Id, q.X, q.Y, q.Scenario)));
+                    Assert.Equal(board.Select(q => (q.Id, q.X, q.Y, string.Join(",", q.Skills))), c.QuestBoard().Select(q => (q.Id, q.X, q.Y, string.Join(",", q.Skills))));
                     foreach (Quest q in board)
                     {
                         Assert.True(reachable.ContainsKey((q.X, q.Y)));
                         Assert.Equal(q.Kind == QuestKind.Delivery, c.SiteAt(q.X, q.Y) != null);
                         Assert.NotEqual((town.X, town.Y), (q.X, q.Y));
+                        Assert.Equal(q.Kind == QuestKind.Challenge ? 3 : 0, q.Skills.Distinct().Count());
                     }
                 }
             }
@@ -110,7 +97,7 @@ namespace Tracefinder.Tests
             Assert.NotEmpty(plan.Enemies);
             Assert.NotEmpty(c.BuildEncounter(plan).Combatants.OfType<MonsterCombatant>());
             VictoryReward reward = c.ResolveVictory(plan, c.PartyLevel);
-            Assert.Contains(quest.Title, reward.QuestText);
+            Assert.Contains(quest.Name, reward.QuestText);
             Assert.Empty(c.Quests);
             Assert.All(c.Party, m => Assert.True(m.Experience > 0));
         }
@@ -124,13 +111,13 @@ namespace Tracefinder.Tests
                 Dice.SetSeed(seed);
                 Campaign c = Start();
                 Quest quest = Take(c, QuestKind.Challenge);
-                SkillName first = quest.Approaches.First().Skill;
+                SkillName first = quest.Approaches.First();
                 Assert.Null(c.AttemptChallenge(quest, first));
                 c.Travel(quest.X, quest.Y, out _);
                 int silver = c.Hero.Silver, tries = 0;
                 while (c.QuestHere != null)
                 {
-                    SkillName skill = quest.Approaches.First().Skill;
+                    SkillName skill = quest.Approaches.First();
                     Assert.NotNull(c.AttemptChallenge(quest, skill));
                     Assert.Null(c.AttemptChallenge(quest, skill));
                     tries++;
@@ -193,26 +180,6 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
-        public void TalksOpenWithProgressAndHappenOnce()
-        {
-            Campaign c = Start();
-            c.Recruit("Lis");
-            Assert.Empty(c.AvailableTalks());
-            c.ResolveVictory(new EncounterPlan(new List<Statblock>(), Threat.Low, null), 1);
-            c.ResolveVictory(new EncounterPlan(new List<Statblock>(), Threat.Low, null), 1);
-            Talk talk = Assert.Single(c.AvailableTalks());
-            Assert.Equal("lis-1", talk.Id);
-            int points = c.Party[1].Health.HeroPoints;
-            Assert.Null(c.AnswerTalk(talk.Id, 5));
-            Assert.NotNull(c.AnswerTalk(talk.Id, 0));
-            Assert.Equal(Math.Min(points + 1, HealthTracker.MaxHeroPoints), c.Party[1].Health.HeroPoints);
-            Assert.Empty(c.AvailableTalks());
-            foreach (Site lair in c.Sites.Where(s => s.Kind == SiteKind.Lair).ToList())
-                c.ResolveVictory(c.SitePlan(lair), c.PartyLevel);
-            Assert.Equal(["lis-2", "lis-3"], c.AvailableTalks().Select(t => t.Id));
-        }
-
-        [Fact]
         public void DismissedCompanionBringsSilverOnlyOnce()
         {
             Campaign c = Start();
@@ -241,7 +208,7 @@ namespace Tracefinder.Tests
         }
 
         [Fact]
-        public void SaveKeepsQuestsTalksAndProgress()
+        public void SaveKeepsQuestsAndProgress()
         {
             string file = Path.Combine(Path.GetTempPath(), "tracefinder-quests-" + Guid.NewGuid() + ".json");
             try
@@ -253,7 +220,7 @@ namespace Tracefinder.Tests
                 for (int seed = 0; quest.Tried.Count == 0 || c.QuestHere == null; seed++)
                 {
                     Dice.SetSeed(seed);
-                    c.AttemptChallenge(quest, quest.Approaches.First().Skill);
+                    c.AttemptChallenge(quest, quest.Approaches.First());
                     Assert.NotNull(c.QuestHere);
                 }
                 c.Sneaking = true;
@@ -266,7 +233,7 @@ namespace Tracefinder.Tests
                 Assert.Equal((c.StepsSinceWork, c.QuestsDone, c.Epilogue), (loaded.StepsSinceWork, loaded.QuestsDone, loaded.Epilogue));
 
                 // Zapis sprzed zleceń też się wczytuje
-                CampaignSave old = c.ToSave() with { Quests = null, BoardRounds = null, Talks = null, EverRecruited = null };
+                CampaignSave old = c.ToSave() with { Quests = null, BoardRounds = null, EverRecruited = null };
                 Campaign restored = Campaign.FromSave(old);
                 Assert.Empty(restored.Quests);
                 Assert.Equal(2, restored.Party.Count);

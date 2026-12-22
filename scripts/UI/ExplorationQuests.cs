@@ -7,15 +7,13 @@ using Tracefinder.World;
 
 namespace Tracefinder.UI
 {
-    // Zlecenia, praca, skradanie i rozmowy na mapie świata
+    // Zlecenia, praca i skradanie na mapie świata
     public partial class ExplorationView
     {
         private const float TextWidth = 520f;
 
         private VBoxContainer _questLog;
         private VBoxContainer _questBox;
-        private VBoxContainer _talkBox;
-        private PanelContainer _talkPanel;
         private Button _sneak;
         private float _walkSpeed;
 
@@ -32,14 +30,6 @@ namespace Tracefinder.UI
             _sneak.Toggled += SetSneaking;
             GetNode<HBoxContainer>("Hud/Root/Hotbar/Row").AddChild(_sneak);
             SetSneaking(_campaign.Sneaking);
-
-            _talkPanel = new PanelContainer { Name = "TalkPanel", Visible = false, CustomMinimumSize = new Vector2(TextWidth + 60, 0) };
-            _talkPanel.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.Center);
-            _talkPanel.GrowHorizontal = Control.GrowDirection.Both;
-            _talkPanel.GrowVertical = Control.GrowDirection.Both;
-            _talkBox = new VBoxContainer { Name = "TalkBox" };
-            _talkPanel.AddChild(_talkBox);
-            GetNode<Control>("Hud/Root").AddChild(_talkPanel);
         }
 
         private void SetSneaking(bool sneaking)
@@ -78,11 +68,11 @@ namespace Tracefinder.UI
             foreach (Quest quest in _campaign.Quests)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = $"Zlecenie: {quest.Title}, {_campaign.QuestGoal(quest)}", ThemeTypeVariation = "LightLabel" });
+                row.AddChild(new Label { Text = $"Zlecenie: {quest.Name}, {_campaign.QuestGoal(quest)}", ThemeTypeVariation = "LightLabel" });
                 AddButton(row, "Abandon" + quest.Kind, "Porzuć", () =>
                 {
                     _campaign.AbandonQuest(quest.Id);
-                    Report($"Zlecenie porzucone: {quest.Title}.");
+                    Report($"Zlecenie porzucone: {quest.Name}.");
                 });
                 _questLog.AddChild(row);
             }
@@ -92,9 +82,6 @@ namespace Tracefinder.UI
                 ShowTown();
             else if (site == null && _campaign.QuestHere is Quest here)
                 ShowQuest(here);
-
-            foreach (Talk talk in _campaign.AvailableTalks().Take(1))
-                AddButton(_companionRows, "TalkButton", $"Porozmawiaj: {talk.Companion}", () => OpenTalk(talk));
         }
 
         private void ShowTown()
@@ -105,11 +92,12 @@ namespace Tracefinder.UI
                 _questBox.AddChild(new Label { Text = room ? "Tablica zleceń:" : $"Tablica zleceń (najwyżej {Campaign.MaxActiveQuests} naraz):" });
             foreach (Quest offer in board)
             {
-                _questBox.AddChild(Paragraph(offer.Text));
-                AddButton(_questBox, "Accept" + offer.Kind, $"{offer.Title}: {_campaign.QuestGoal(offer)}, {UiText.Money(_campaign.QuestSilver(offer))}", () =>
+                if (!string.IsNullOrWhiteSpace(offer.Text))
+                    _questBox.AddChild(Paragraph(offer.Text));
+                AddButton(_questBox, "Accept" + offer.Kind, $"{offer.Name}: {_campaign.QuestGoal(offer)}, {UiText.Money(_campaign.QuestSilver(offer))}", () =>
                 {
                     if (_campaign.AcceptQuest(offer.Id))
-                        Report($"Przyjęte zlecenie: {offer.Title}. Cel jest zaznaczony na mapie.");
+                        Report($"Przyjęte zlecenie: {offer.Name}. Cel jest zaznaczony na mapie.");
                 }, room);
             }
 
@@ -123,19 +111,19 @@ namespace Tracefinder.UI
         private void ShowQuest(Quest quest)
         {
             GetNode<Control>("%SitePanel").Visible = true;
-            GetNode<Label>("%SiteName").Text = quest.Title;
-            GetNode<Label>("%SiteDescription").Text = quest.Text;
+            GetNode<Label>("%SiteName").Text = quest.Name;
+            GetNode<Label>("%SiteDescription").Text = quest.Text ?? (quest.Kind == QuestKind.Challenge ? "Dwa sukcesy przed dwiema porażkami, każda umiejętność raz." : "Tu czekają przeciwnicy.");
             GetNode<Button>("%ShopButton").Visible = false;
             Button action = GetNode<Button>("%SiteActionButton");
             action.Visible = quest.Kind == QuestKind.Hunt;
             action.Disabled = false;
             action.Text = "Zaatakuj";
-            foreach (Approach approach in quest.Approaches)
+            foreach (SkillName skill in quest.Approaches)
             {
-                CharacterCore best = _campaign.BestAt(approach.Skill);
-                AddButton(_questBox, "Try" + approach.Skill, $"{approach.Text} ({approach.Skill}, {best.Name} {_campaign.SkillBonusOf(best, approach.Skill):+0;-0})", () =>
+                CharacterCore best = _campaign.BestAt(skill);
+                AddButton(_questBox, "Try" + skill, $"{skill} ({best.Name} {_campaign.SkillBonusOf(best, skill):+0;-0})", () =>
                 {
-                    if (_campaign.AttemptChallenge(quest, approach.Skill) is QuestOutcome outcome)
+                    if (_campaign.AttemptChallenge(quest, skill) is QuestOutcome outcome)
                         Report(outcome.Text);
                 });
             }
@@ -162,32 +150,6 @@ namespace Tracefinder.UI
             dialog.Canceled += dialog.QueueFree;
             AddChild(dialog);
             dialog.PopupCentered();
-        }
-
-        private void OpenTalk(Talk talk)
-        {
-            Clear(_talkBox);
-            _talkBox.AddChild(new Label { Text = $"{talk.Companion}: {talk.Title}" });
-            _talkBox.AddChild(Paragraph(talk.Text));
-            for (int i = 0; i < talk.Replies.Length; i++)
-            {
-                int reply = i;
-                AddButton(_talkBox, "Reply" + i, talk.Replies[i].Text, () =>
-                {
-                    CloseTalk();
-                    if (_campaign.AnswerTalk(talk.Id, reply) is QuestOutcome outcome)
-                        Report(outcome.Text);
-                });
-            }
-            AddButton(_talkBox, "TalkLater", "Później", CloseTalk);
-            GetNode<Control>("%SitePanel").Visible = false;
-            _talkPanel.Visible = true;
-        }
-
-        private void CloseTalk()
-        {
-            _talkPanel.Visible = false;
-            Refresh();
         }
 
         // Pola celów zleceń, do testów interfejsu bez okna

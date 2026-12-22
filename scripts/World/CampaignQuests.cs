@@ -7,12 +7,12 @@ using Tracefinder.Items;
 
 namespace Tracefinder.World
 {
-    // Rozliczenie zlecenia, próby albo rozmowy
+    // Rozliczenie zlecenia albo próby
     public record QuestOutcome(string Text, int Silver, int Experience, int LevelsGained);
 
     public record WorkResult(CharacterCore Worker, SkillName Skill, DegreeOfSuccess Degree, int Silver);
 
-    // Zlecenia, praca, skradanie i rozmowy, czyli wszystko poza walką
+    // Zlecenia, praca i skradanie, czyli wszystko poza walką
     public partial class Campaign
     {
         public const int MaxActiveQuests = 3;
@@ -23,6 +23,7 @@ namespace Tracefinder.World
         private const int FarthestQuestSteps = 9;
         // Dwa sukcesy przed dwiema porażkami; krytyczne liczą się podwójnie. Własna zasada, nie PF2e.
         private const int NeededResults = 2;
+        private const int ChallengeSkills = 3;
 
         // GM Core s. 56: XP za małe i średnie osiągnięcie
         private const int MinorAccomplishment = 10;
@@ -39,7 +40,6 @@ namespace Tracefinder.World
 
         private readonly List<Quest> _quests = new();
         private readonly Dictionary<string, int> _boardRounds = new();
-        private readonly HashSet<string> _talks = new();
         private readonly HashSet<string> _everRecruited = new();
         private readonly List<string> _news = new();
 
@@ -87,13 +87,12 @@ namespace Tracefinder.World
             List<Quest> offers = new();
             foreach (QuestKind kind in Enum.GetValues<QuestKind>())
             {
-                List<QuestScenario> scenarios = QuestList.All.Where(s => s.Kind == kind).ToList();
-                QuestScenario scenario = scenarios[random.Next(scenarios.Count)];
+                List<SkillName> skills = kind == QuestKind.Challenge ? Enum.GetValues<SkillName>().OrderBy(_ => random.Next()).Take(ChallengeSkills).ToList() : new();
                 int spot = random.Next(int.MaxValue);
                 if (kind == QuestKind.Delivery ? otherTowns.Count == 0 : wild.Count == 0)
                     continue;
                 (int x, int y) = kind == QuestKind.Delivery ? (otherTowns[spot % otherTowns.Count].X, otherTowns[spot % otherTowns.Count].Y) : wild[spot % wild.Count];
-                offers.Add(new Quest { Id = $"{town.Name}/{round}/{kind}", Scenario = scenario.Key, Town = town.Name, X = x, Y = y, Level = PartyLevel });
+                offers.Add(new Quest { Id = $"{town.Name}/{round}/{kind}", Kind = kind, Town = town.Name, X = x, Y = y, Level = PartyLevel, Skills = skills });
             }
             return offers.Where(o => _quests.All(q => q.Id != o.Id && (q.X != o.X || q.Y != o.Y || o.Kind == QuestKind.Delivery))).ToList();
         }
@@ -138,7 +137,7 @@ namespace Tracefinder.World
             return new EncounterPlan(MonsterFactory.ForBiome(Roller, PartyLevel, threat, Map[X, Y], FightingSize), threat, null, quest);
         }
 
-        private QuestOutcome FinishQuest(Quest quest, int award, string story)
+        private QuestOutcome FinishQuest(Quest quest, int award, string result)
         {
             Close(quest);
             QuestsDone++;
@@ -151,7 +150,7 @@ namespace Tracefinder.World
                 foreach (CharacterCore member in Living)
                     member.Health.GainHeroPoint();
             }
-            return new QuestOutcome($"{quest.Title}: {story} Nagroda: {silver / ShopCatalog.SilverPerGold} gp i {experience} XP{(award >= ModerateAccomplishment ? " oraz Hero Point dla każdego" : "")}.", silver, experience, levels);
+            return new QuestOutcome($"{quest.Name}: {result} Nagroda: {silver / ShopCatalog.SilverPerGold} gp i {experience} XP{(award >= ModerateAccomplishment ? " oraz Hero Point dla każdego" : "")}.", silver, experience, levels);
         }
 
         private void Close(Quest quest)
@@ -183,7 +182,7 @@ namespace Tracefinder.World
         // Jedna próba w wyzwaniu. Zwraca null, gdy to podejście nie jest już dostępne.
         public QuestOutcome AttemptChallenge(Quest quest, SkillName skill)
         {
-            if (quest == null || quest != QuestHere || quest.Kind != QuestKind.Challenge || quest.Approaches.All(a => a.Skill != skill))
+            if (quest == null || quest != QuestHere || quest.Kind != QuestKind.Challenge || !quest.Approaches.Contains(skill))
                 return null;
 
             CharacterCore member = BestAt(skill);
@@ -199,13 +198,13 @@ namespace Tracefinder.World
             string text = $"{member.Name}, {skill}: {roll.Natural} + {bonus} = {roll.Total} przeciw DC {roll.Dc}, {(roll.Degree >= DegreeOfSuccess.Success ? "udało się" : "nie udało się")}. ";
             if (quest.Successes >= NeededResults)
             {
-                QuestOutcome done = FinishQuest(quest, ModerateAccomplishment, quest.Story.Won);
+                QuestOutcome done = FinishQuest(quest, ModerateAccomplishment, "udane.");
                 return done with { Text = text + done.Text };
             }
             if (quest.Failures >= NeededResults)
             {
                 Close(quest);
-                return new QuestOutcome($"{text}{quest.Title}: {quest.Story.Lost}", 0, 0, 0);
+                return new QuestOutcome($"{text}{quest.Name}: nieudane.", 0, 0, 0);
             }
             return new QuestOutcome($"{text}Sukcesy {quest.Successes} z {NeededResults}, porażki {quest.Failures} z {NeededResults}.", 0, 0, 0);
         }
@@ -269,39 +268,6 @@ namespace Tracefinder.World
         }
 
         // ---------- towarzysze ----------
-
-        public IReadOnlyList<Talk> AvailableTalks()
-        {
-            return Conversations.All.Where(t => !_talks.Contains(t.Id) && Living.Any(m => m != Hero && m.Name == t.Companion) && t.Ready(this)).ToList();
-        }
-
-        public QuestOutcome AnswerTalk(string id, int reply)
-        {
-            Talk talk = AvailableTalks().FirstOrDefault(t => t.Id == id);
-            if (talk == null || reply < 0 || reply >= talk.Replies.Length)
-                return null;
-            _talks.Add(id);
-            TalkReply chosen = talk.Replies[reply];
-            string gift = "";
-            switch (chosen.Gift)
-            {
-                case TalkGift.CompanionHeroPoint:
-                    Living.First(m => m.Name == talk.Companion).Health.GainHeroPoint();
-                    gift = $"{talk.Companion}: Hero Point";
-                    break;
-                case TalkGift.HeroHeroPoint:
-                    Hero.Health.GainHeroPoint();
-                    gift = $"{Hero.Name}: Hero Point";
-                    break;
-                default:
-                    Consumable item = FoundItem();
-                    Hero.AddItem(item);
-                    gift = $"Otrzymujesz: {item.Name}";
-                    break;
-            }
-            (int experience, int levels) = Award(MinorAccomplishment);
-            return new QuestOutcome($"{chosen.Answer} ({gift}, {experience} XP)", 0, experience, levels);
-        }
 
         // Odprawiony towarzysz zabiera swój sprzęt, a po ponownym werbunku zaczyna od nowego
         public bool Dismiss(string name)
