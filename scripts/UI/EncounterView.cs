@@ -63,6 +63,7 @@ namespace Tracefinder.UI
             _log = GetNode<RichTextLabel>("%LogText");
             _message = GetNode<Label>("%MessageLabel");
 
+            BuildGmPanel();
             _picker = OptionPicker.AddTo(this);
             CharacterCore character = GameSession.CurrentCharacter();
             ClassStats classStats = GameSession.CharacterClass;
@@ -602,7 +603,7 @@ namespace Tracefinder.UI
 
         private void OnCellClicked(GridPos pos)
         {
-            if (!IsPlayerTurn)
+            if (GmClick(pos) || !IsPlayerTurn)
                 return;
 
             switch (_mode)
@@ -741,6 +742,7 @@ namespace Tracefinder.UI
 
             GetNode<Label>("%RoundLabel").Text = $"Runda {_encounter.Round}";
             FillInitiative();
+            FillGmUnits();
 
             bool active = unit != null;
             GetNode<Label>("%ActiveName").Text = active ? unit.Name : FinishedText();

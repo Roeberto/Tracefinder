@@ -1,4 +1,6 @@
+using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
 
@@ -31,7 +33,15 @@ namespace Tracefinder.Character
     // Uses 0 oznacza dowolną liczbę użyć
     public record MonsterSpell(Spell Spell, int Rank, int Uses, int Dc, int Attack);
 
-    public class Statblock
+    // Korekta trudności stwora (Monster Core, AoN Rules ID 3262)
+    public enum CreatureAdjustment
+    {
+        Weak = -1,
+        None = 0,
+        Elite = 1
+    }
+
+    public record Statblock
     {
         // Zdolność obszarowa potwora. To własny balans kampanii, nie dane PF2e.
         public record AreaAbility(string Name, int Actions, int RadiusFeet, int DiceCount, Dice.DiceSize Die, int Flat, int Dc, SaveType Save);
@@ -91,6 +101,51 @@ namespace Tracefinder.Character
         public IReadOnlyDictionary<string, int> Knacks { get; init; } = new Dictionary<string, int>();
         // Zdolności, których gra nie wykonuje, tylko z opisu
         public IReadOnlyList<(string Name, string Text)> OtherAbilities { get; init; } = [];
+
+        // Rekord tylko dla kopii ze zmianami (with); dwa stwory to ten sam wpis wyłącznie wtedy, gdy to ten sam obiekt
+        public virtual bool Equals(Statblock other) => ReferenceEquals(this, other);
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
+
+        private static int AdjustedHp(int level, CreatureAdjustment adjustment)
+        {
+            return adjustment switch
+            {
+                CreatureAdjustment.Elite => level <= 1 ? 10 : level <= 4 ? 15 : level <= 19 ? 20 : 30,
+                CreatureAdjustment.Weak => level <= 2 ? -10 : level <= 5 ? -15 : level <= 20 ? -20 : -30,
+                _ => 0
+            };
+        }
+
+        // Elite i weak: ±2 do AC, ataków, DC, rzutów, Percepcji i obrażeń ciosów oraz HP według poziomu.
+        // Uproszczenie: obrażenia zaklęć, zionięć i trucizn zostają bez zmian.
+        public Statblock Adjusted(CreatureAdjustment adjustment)
+        {
+            if (adjustment == CreatureAdjustment.None)
+                return this;
+            int shift = 2 * (int)adjustment;
+            bool elite = adjustment == CreatureAdjustment.Elite;
+            return this with
+            {
+                Name = $"{Name} ({(elite ? "elite" : "weak")})",
+                Level = elite ? Level + (Level <= 0 ? 2 : 1) : Level - (Level == 1 ? 2 : 1),
+                MaxHp = Math.Max(MaxHp + AdjustedHp(Level, adjustment), 1),
+                ArmorClass = ArmorClass + shift,
+                Perception = Perception + shift,
+                Fortitude = Fortitude + shift,
+                Reflex = Reflex + shift,
+                Will = Will + shift,
+                Athletics = Athletics + shift,
+                Strikes = Strikes.Select(s => s with { AttackBonus = s.AttackBonus + shift, DamageBonus = s.DamageBonus + shift }).ToList(),
+                Area = Area == null ? null : Area with { Dc = Area.Dc + shift },
+                Constrict = Constrict.Formula == null ? Constrict : (Constrict.Formula, Constrict.Type, Constrict.Dc + shift),
+                Auras = Auras.Select(a => a with { Dc = a.Dc > 0 ? a.Dc + shift : 0 }).ToList(),
+                Bursts = Bursts.Select(b => b with { Dc = b.Dc + shift }).ToList(),
+                Spells = Spells.Select(s => s with { Dc = s.Dc + shift, Attack = s.Attack + shift }).ToList(),
+                Trample = Trample == null ? null : Trample with { Dc = Trample.Dc + shift },
+                ConstructArmor = ConstructArmor.Hardness == 0 ? ConstructArmor : (ConstructArmor.Hardness, ConstructArmor.BrokenArmorClass + shift),
+                Sting = Sting.Formula == null ? Sting : (Sting.Formula, Sting.Dc + shift)
+            };
+        }
     }
 
     // Monster Core, odczytane z danych systemu PF2e dla Foundry VTT

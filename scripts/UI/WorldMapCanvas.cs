@@ -6,6 +6,8 @@ namespace Tracefinder.UI
 {
     public partial class WorldMapCanvas : Control
     {
+        // Pole wskazane przez GM-a
+        public (int X, int Y)? Marked { get; set; }
         public event Action<int, int> CellClicked;
         public event Action<int, int> CellHovered;
         public WorldMap Map { get; set; }
@@ -94,6 +96,8 @@ namespace Tracefinder.UI
 
             Vector2 hero = origin + new Vector2(Campaign.X + 0.5f, Campaign.Y + 0.5f) * cell;
             DrawArc(hero, radius + 3, 0, Mathf.Tau, 24, new Color(1, 1, 1), 2);
+            if (Marked is (int markedX, int markedY))
+                DrawRect(new Rect2(origin + new Vector2(markedX, markedY) * cell, new Vector2(cell, cell)).Grow(3), new Color(0.75f, 0.1f, 0.75f), false, 3);
         }
 
         public override void _GuiInput(InputEvent @event)

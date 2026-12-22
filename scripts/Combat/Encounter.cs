@@ -195,6 +195,12 @@ namespace Tracefinder.Combat
             if (partyStanding && enemiesStanding)
                 return false;
 
+            Finish(partyStanding);
+            return true;
+        }
+
+        private void Finish(bool partyStanding)
+        {
             State = EncounterState.Finished;
             Winner = partyStanding ? Side.Party : Side.Enemies;
             Write(Winner == Side.Party ? "Drużyna wygrywa starcie." : "Drużyna przegrywa starcie.");
@@ -215,7 +221,6 @@ namespace Tracefinder.Combat
                     weapon.Reload();
             }
             Finished?.Invoke();
-            return true;
         }
 
         private void AwardExperience()

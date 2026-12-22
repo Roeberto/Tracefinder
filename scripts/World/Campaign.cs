@@ -27,7 +27,7 @@ namespace Tracefinder.World
 
     public record Site(SiteKind Kind, int X, int Y, string Name, int Level, string Description);
 
-    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site, Quest Quest = null);
+    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site, Quest Quest = null, GmGround Ground = GmGround.Map, int? Silver = null);
 
     public record VictoryReward(int Silver, int LevelsGained, Consumable Potion, bool CampaignComplete, string QuestText = null);
 
@@ -203,7 +203,7 @@ namespace Tracefinder.World
             if (QuestHere != null)
                 return TravelEvent.EnteredQuest;
 
-            if (StepsSinceFight >= StepsBetweenAmbushes && Roller.Next(100) < AmbushPercent(Map[x, y]))
+            if (!AmbushesOff && StepsSinceFight >= StepsBetweenAmbushes && Roller.Next(100) < AmbushPercent(Map[x, y]))
             {
                 ambush = WildPlan();
                 if (Sneaking && SneaksPast(ambush))
@@ -285,6 +285,8 @@ namespace Tracefinder.World
         // Zwykłe starcia toczą się na terenie z mapy, a leża i twierdza mają własne wnętrza
         public Location LocationFor(EncounterPlan plan)
         {
+            if (plan.Ground != GmGround.Map)
+                return GmLocation(plan.Ground);
             MapStyle style = MapStyle.Outdoor;
             if (plan.Site?.Kind == SiteKind.Fortress)
                 style = MapStyle.Keep;
@@ -316,11 +318,12 @@ namespace Tracefinder.World
                 units.Add(new PlayerCombatant(member, ClassOf(member), location.PartySpawns[spawnOrder[units.Count]]));
             }
             int partySize = units.Count;
-            for (int i = 0; i < plan.Enemies.Count && i < location.EnemySpawns.Count; i++)
+            List<GridPos> places = EnemyPlaces(location, plan.Enemies.Count);
+            for (int i = 0; i < plan.Enemies.Count && i < places.Count; i++)
             {
                 Statblock enemy = plan.Enemies[i];
                 string name = plan.Enemies.Count(e => e.Name == enemy.Name) > 1 ? $"{enemy.Name} {i + 1}" : enemy.Name;
-                units.Add(new MonsterCombatant(enemy, location.EnemySpawns[i], name));
+                units.Add(new MonsterCombatant(enemy, places[i], name));
             }
             return new Encounter(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1] };
         }
@@ -330,7 +333,7 @@ namespace Tracefinder.World
             FightsWon++;
             StepsSinceFight = 0;
 
-            int silver = Rewards.TreasureGp(levelBeforeFight, plan.Threat) * ShopCatalog.SilverPerGold * TreasureMultiplier;
+            int silver = plan.Silver ?? Rewards.TreasureGp(levelBeforeFight, plan.Threat) * ShopCatalog.SilverPerGold * TreasureMultiplier;
             Hero.Silver += silver;
 
             Consumable potion = null;
@@ -427,7 +430,7 @@ namespace Tracefinder.World
         // Obóz w dziczy leczy tak samo, ale może przerwać go zasadzka. Wtedy odpoczynku nie ma, a zwraca się plan walki.
         public EncounterPlan Camp()
         {
-            if (Roller.Next(100) < CampAmbushPercent)
+            if (!AmbushesOff && Roller.Next(100) < CampAmbushPercent)
                 return WildPlan();
             foreach (CharacterCore member in Living)
                 member.Rest();
@@ -586,7 +589,8 @@ namespace Tracefinder.World
                 _cleared.Select(c => new[] { c.X, c.Y }).ToList(),
                 FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed,
                 _party.Skip(1).Select(CharacterRepository.ToSave).ToList(),
-                _quests.ToList(), new Dictionary<string, int>(_boardRounds), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue);
+                _quests.ToList(), new Dictionary<string, int>(_boardRounds), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue,
+                _postedQuests.ToList(), _gmEncounters.ToList(), AmbushesOff);
         }
 
         public static Campaign FromSave(CampaignSave save)
@@ -604,7 +608,8 @@ namespace Tracefinder.World
                 QuestsDone = save.QuestsDone,
                 StepsSinceWork = save.StepsSinceWork,
                 Sneaking = save.Sneaking,
-                Epilogue = save.Epilogue
+                Epilogue = save.Epilogue,
+                AmbushesOff = save.AmbushesOff
             };
             foreach (CharacterSave companionSave in (save.Companions ?? new List<CharacterSave>()).Take(MaxPartySize - 1))
             {
@@ -615,7 +620,9 @@ namespace Tracefinder.World
             foreach (int[] cell in save.Cleared ?? new List<int[]>())
                 campaign._cleared.Add((cell[0], cell[1]));
             // Wyzwanie ze starszego zapisu nie ma listy umiejętności, więc przepada
-            campaign._quests.AddRange((save.Quests ?? new List<Quest>()).Where(q => q.Kind != QuestKind.Challenge || q.Skills.Count > 0).Take(MaxActiveQuests));
+            campaign._quests.AddRange((save.Quests ?? new List<Quest>()).Where(q => q.Kind != QuestKind.Challenge || q.Skills.Count > 0));
+            campaign._postedQuests.AddRange(save.PostedQuests ?? new List<Quest>());
+            campaign._gmEncounters.AddRange(save.GmEncounters ?? new List<GmEncounter>());
             foreach (KeyValuePair<string, int> round in save.BoardRounds ?? new Dictionary<string, int>())
                 campaign._boardRounds[round.Key] = round.Value;
             campaign._everRecruited.UnionWith(save.EverRecruited ?? campaign._party.Skip(1).Select(m => m.Name).ToList());
@@ -642,5 +649,8 @@ namespace Tracefinder.World
         int QuestsDone = 0,
         int StepsSinceWork = Campaign.StepsBetweenJobs,
         bool Sneaking = false,
-        bool Epilogue = false);
+        bool Epilogue = false,
+        List<Quest> PostedQuests = null,
+        List<GmEncounter> GmEncounters = null,
+        bool AmbushesOff = false);
 }
