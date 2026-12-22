@@ -128,7 +128,7 @@ namespace Tracefinder.Combat
         {
             if (encounter.UseLungingBite(foe).Success || encounter.UseCharge(foe).Success)
                 return true;
-            bool far = BattleGrid.DistanceFeet(unit.Position, foe.Position) > unit.SpeedFeet + 5;
+            bool far = BattleGrid.DistanceFeet(unit, foe) > unit.SpeedFeet + 5;
             return far && unit.Actions.FreeMoves == 0 && encounter.UseDash().Success;
         }
 
@@ -151,18 +151,18 @@ namespace Tracefinder.Combat
             List<Combatant> foes = encounter.Combatants.Where(c => !c.IsOut && c.Side != unit.Side).ToList();
             if (foes.Count == 0)
                 return false;
-            int Distance(GridPos pos) => foes.Min(f => BattleGrid.DistanceFeet(f.Position, pos));
+            int Distance(GridPos pos) => foes.Min(f => Encounter.FeetFrom(unit, pos, f));
             GridPos best = encounter.StrideTargets().Keys.OrderByDescending(Distance).FirstOrDefault(unit.Position);
             return Distance(best) > Distance(unit.Position) && encounter.Stride(best).Success;
         }
 
         private static bool StepAway(Encounter encounter, Combatant unit, Combatant foe)
         {
-            int current = BattleGrid.DistanceFeet(unit.Position, foe.Position);
+            int current = BattleGrid.DistanceFeet(unit, foe);
             GridPos? best = null;
             foreach (GridPos target in encounter.StepTargets())
             {
-                int distance = BattleGrid.DistanceFeet(target, foe.Position);
+                int distance = Encounter.FeetFrom(unit, target, foe);
                 if (distance > current)
                 {
                     current = distance;
@@ -191,8 +191,8 @@ namespace Tracefinder.Combat
                 .Where(c => encounter.CanAttack(unit, c))
                 // Śpiących i skamieniałych zostawia na koniec
                 .OrderBy(c => c.IsHiddenFrom(unit) ? 1 : 0)
-                .ThenBy(c => c.IsHelpless && BattleGrid.DistanceFeet(c.Position, unit.Position) > 5 ? 1 : 0)
-                .ThenBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
+                .ThenBy(c => c.IsHelpless && BattleGrid.DistanceFeet(c, unit) > 5 ? 1 : 0)
+                .ThenBy(c => BattleGrid.DistanceFeet(c, unit))
                 .FirstOrDefault();
         }
 
@@ -255,7 +255,10 @@ namespace Tracefinder.Combat
         // Liczy drogę od celu, a nie linię prostą, żeby nie utknąć po złej stronie ściany
         private static bool MoveToward(Encounter encounter, Combatant unit, Combatant foe)
         {
-            Dictionary<GridPos, int> toFoe = Movement.Reachable(encounter.Grid, foe.Position, UnlimitedFeet, _ => false, _ => false);
+            // Duży stwór szuka drogi do miejsc obok wroga, w których się zmieści
+            Dictionary<GridPos, int> toFoe = unit.Width == 1
+                ? Movement.Reachable(encounter.Grid, foe.Position, UnlimitedFeet, _ => false, _ => false)
+                : Movement.Distances(encounter.Grid, encounter.PlacesNextTo(unit, foe), UnlimitedFeet, unit.Width);
             int current = toFoe.GetValueOrDefault(unit.Position, int.MaxValue);
 
             GridPos? best = null;

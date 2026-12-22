@@ -51,9 +51,9 @@ namespace Tracefinder.Combat
         {
             if (!witch.Knows("Familiar (Witch)") || witch.IsOut)
                 return "";
-            bool Near(Combatant unit) => !unit.IsOut && BattleGrid.DistanceFeet(unit.Position, witch.Position) <= PatronFeet && Grid.HasLineOfSight(witch.Position, unit.Position);
+            bool Near(Combatant unit) => !unit.IsOut && BattleGrid.DistanceFeet(unit, witch) <= PatronFeet && Grid.HasLineOfSight(witch, unit);
             Combatant foe = hexed != null && hexed.Side != witch.Side && Near(hexed) ? hexed
-                : _order.Where(o => o.Side != witch.Side && Near(o)).OrderBy(o => BattleGrid.DistanceFeet(o.Position, witch.Position)).FirstOrDefault();
+                : _order.Where(o => o.Side != witch.Side && Near(o)).OrderBy(o => BattleGrid.DistanceFeet(o, witch)).FirstOrDefault();
 
             if (witch.Knows("Faith's Flamekeeper"))
             {
@@ -65,7 +65,7 @@ namespace Tracefinder.Combat
             }
             if (witch.Knows("Wilding Steward"))
             {
-                Combatant hidden = _order.FirstOrDefault(o => o.Side != witch.Side && !o.IsOut && o.HiddenFrom.Count > 0 && BattleGrid.DistanceFeet(o.Position, witch.Position) <= 60);
+                Combatant hidden = _order.FirstOrDefault(o => o.Side != witch.Side && !o.IsOut && o.HiddenFrom.Count > 0 && BattleGrid.DistanceFeet(o, witch) <= 60);
                 hidden?.HiddenFrom.Clear();
                 return hidden == null ? "" : $" Chowaniec wskazuje: {hidden.Name}.";
             }
@@ -103,9 +103,9 @@ namespace Tracefinder.Combat
                 foreach (ActiveZone old in _zones.Where(z => z.Name == "Familiar of Freezing Rime" && z.Caster == witch).ToList())
                     RemoveZone(old);
                 ActiveZone ice = new() { Name = "Familiar of Freezing Rime", Caster = witch, Zone = new SpellZone { Difficult = 1 }, Turns = 1 };
-                for (int x = foe.Position.X - 1; x <= foe.Position.X + 1; x++)
+                for (int x = foe.Position.X - 1; x <= foe.Position.X + foe.Width; x++)
                 {
-                    for (int y = foe.Position.Y - 1; y <= foe.Position.Y + 1; y++)
+                    for (int y = foe.Position.Y - 1; y <= foe.Position.Y + foe.Width; y++)
                     {
                         if (Grid.InBounds(new GridPos(x, y)))
                             ice.Cells.Add(new GridPos(x, y));
@@ -145,7 +145,7 @@ namespace Tracefinder.Combat
 
         private bool ScriptFlanks(Combatant attacker, Combatant target)
         {
-            return target.HasModifier("script") && target.Effects.Any(e => e.Name == ScriptName && e.Source.Side == attacker.Side) && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 5;
+            return target.HasModifier("script") && target.Effects.Any(e => e.Name == ScriptName && e.Source.Side == attacker.Side) && BattleGrid.DistanceFeet(attacker, target) <= 5;
         }
     }
 }

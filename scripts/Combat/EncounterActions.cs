@@ -149,9 +149,9 @@ namespace Tracefinder.Combat
                 return "Celem musi być zdobycz.";
             if (action.Need != StrikeNeed.None && action.RangeFeet == 0)
                 return StrikeRefusal(unit, target, context.Strike);
-            if (action.RangeFeet > 0 && BattleGrid.DistanceFeet(unit.Position, target.Position) > action.RangeFeet)
+            if (action.RangeFeet > 0 && BattleGrid.DistanceFeet(unit, target) > action.RangeFeet)
                 return "Cel jest za daleko.";
-            return target == unit || Grid.HasLineOfSight(unit.Position, target.Position) ? null : "Brak linii widzenia do celu.";
+            return target == unit || Grid.HasLineOfSight(unit, target) ? null : "Brak linii widzenia do celu.";
         }
 
         // Pola do podświetlenia dla akcji
@@ -161,7 +161,7 @@ namespace Tracefinder.Combat
                 return new List<GridPos>();
             if (action.Target == ActionTarget.Cell)
                 return action.Cells(ContextFor(action, null, chosen)).ToList();
-            return _order.Select(c => c.Position).Distinct().Where(p => ActionRefusal(action, p, chosen) == null).ToList();
+            return _order.SelectMany(c => c.Cells).Distinct().Where(p => ActionRefusal(action, p, chosen) == null).ToList();
         }
 
         public ActionResult UseAction(CombatAction action, GridPos? point = null, StrikeOption chosen = null)
@@ -334,14 +334,14 @@ namespace Tracefinder.Combat
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
             int feet = unit.Knows("Swift Sneak") ? unit.SpeedFeet : unit.SpeedFeet / 2;
-            return Movement.Reachable(Grid, unit.Position, feet, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit)).Keys.ToList();
+            return ReachableFor(unit, feet).Keys.ToList();
         }
 
         private ActionResult Sneak(ActionContext c)
         {
             Combatant unit = c.Unit;
             List<Combatant> unaware = unit.HiddenFrom.Keys.ToList();
-            MovePath path = Movement.CheapestPath(Grid, unit.Position, unit.SpeedFeet, c.Point, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit));
+            MovePath path = PathFor(unit, unit.SpeedFeet, c.Point);
             string stopped = MoveAlong(unit, path.Squares, false);
             if (unit.IsOut)
                 return Done(stopped);
@@ -387,12 +387,12 @@ namespace Tracefinder.Combat
             int feet = 5;
             if (unit is PlayerCombatant player && player.Knows("Nimble Crawl"))
                 feet = player.Core.GetSkillRank(SkillName.Acrobatics, player.ClassStats) >= ProficiencyRank.Master ? unit.SpeedFeet : Math.Max(unit.SpeedFeet / 2, 5);
-            return Movement.Reachable(Grid, unit.Position, feet, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side, pos => UnitAt(pos) != null, TerrainFor(unit)).Keys.ToList();
+            return ReachableFor(unit, feet).Keys.ToList();
         }
 
         private ActionResult Crawl(ActionContext c)
         {
-            MovePath path = Movement.CheapestPath(Grid, c.Unit.Position, c.Unit.SpeedFeet, c.Point, pos => UnitAt(pos) is Combatant other && other.Side != c.Unit.Side, pos => UnitAt(pos) != null, TerrainFor(c.Unit));
+            MovePath path = PathFor(c.Unit, c.Unit.SpeedFeet, c.Point);
             string stopped = MoveAlong(c.Unit, path.Squares, false);
             return Done(stopped ?? $"{c.Unit.Name} czołga się {path.CostFeet} stóp.");
         }
@@ -411,7 +411,7 @@ namespace Tracefinder.Combat
             if (unit.IsProne || unit.CannotMove)
                 return new List<GridPos>();
             return Grid.AllCells().Where(pos => pos != unit.Position && Grid.IsPassable(pos) && UnitAt(pos) == null
-                && BattleGrid.DistanceFeet(unit.Position, pos) <= feet && Grid.HasLineOfSight(unit.Position, pos)
+                && BattleGrid.DistanceFeet(unit, pos) <= feet && Grid.HasLineOfSight(unit, pos)
                 && Grid.CellsBetween(unit.Position, pos).All(cell => !Grid.IsSolid(cell) && UnitAt(cell) == null)).ToList();
         }
 
@@ -437,8 +437,8 @@ namespace Tracefinder.Combat
             Check.Result roll = Check.Roll(bonus, LongJumpDc);
             int feet = roll.Degree >= DegreeOfSuccess.Success ? Math.Min(roll.Total / 5 * 5, unit.SpeedFeet) : LeapFeet(unit);
             List<GridPos> line = Grid.CellsBetween(unit.Position, c.Point).Append(c.Point).ToList();
-            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit.Position, p) <= feet && Grid.IsPassable(p) && UnitAt(p) == null, unit.Position);
-            int jumped = BattleGrid.DistanceFeet(unit.Position, landing);
+            GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit, p) <= feet && Grid.IsPassable(p) && UnitAt(p) == null, unit.Position);
+            int jumped = BattleGrid.DistanceFeet(unit, landing);
             string stopped = Jump(unit, landing);
             if (stopped == null && roll.Degree == DegreeOfSuccess.CriticalFailure)
                 unit.IsProne = true;
@@ -452,13 +452,12 @@ namespace Tracefinder.Combat
                 return null;
             (MovePath Approach, GridPos Exit)? best = null;
             double bestScore = double.MinValue;
-            bool Blocked(GridPos pos) => UnitAt(pos) is Combatant other && other.Side != unit.Side;
-            foreach (GridPos exit in Grid.AllCells().Where(p => BattleGrid.DistanceFeet(p, foe.Position) <= 5 && Grid.IsPassable(p) && UnitAt(p) == null))
+            foreach (GridPos exit in Grid.AllCells().Where(p => BattleGrid.DistanceFeet(p, foe) <= 5 && Grid.IsPassable(p) && UnitAt(p) == null))
             {
-                GridPos entry = new(2 * foe.Position.X - exit.X, 2 * foe.Position.Y - exit.Y);
+                GridPos entry = new(Mirror(exit.X, 1, foe.Position.X, foe.Width), Mirror(exit.Y, 1, foe.Position.Y, foe.Width));
                 MovePath approach = entry == unit.Position ? new MovePath([entry], 0)
-                    : Movement.CheapestPath(Grid, unit.Position, unit.SpeedFeet, entry, Blocked, p => UnitAt(p) != null, TerrainFor(unit));
-                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 15;
+                    : PathFor(unit, unit.SpeedFeet, entry);
+                int left = unit.SpeedFeet - (approach?.CostFeet ?? 1000) - 10 * foe.Width - 5;
                 if (left < 0)
                     continue;
                 // Najlepiej tam, gdzie po drugiej stronie stoi sojusznik, a potem najbliżej
@@ -503,8 +502,8 @@ namespace Tracefinder.Combat
         // Uproszczenie: nowe miejsce celu wybiera gra, najpierw takie, przy którym jest flankowany, potem najdalsze od jego sojuszników
         private int MoveWithinReach(Combatant mover, Combatant target, int feet, int reach)
         {
-            List<GridPos> options = Movement.Reachable(Grid, target.Position, feet, pos => UnitAt(pos) != null, pos => UnitAt(pos) != null, TerrainFor(target)).Keys
-                .Where(p => BattleGrid.DistanceFeet(p, mover.Position) <= reach).ToList();
+            List<GridPos> options = Movement.Reachable(Grid, target.Position, feet, pos => IsOtherAt(target, pos), pos => IsOtherAt(target, pos), TerrainFor(target), target.Width).Keys
+                .Where(p => FeetFrom(target, p, mover) <= reach).ToList();
             if (options.Count == 0)
                 return 0;
             GridPos start = target.Position;
@@ -512,7 +511,7 @@ namespace Tracefinder.Combat
             {
                 target.Position = p;
                 bool flanked = _order.Any(a => a.Side == mover.Side && !a.IsOut && IsFlanked(a, target));
-                int away = _order.Where(o => o.Side == target.Side && o != target && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o.Position, p)).DefaultIfEmpty(0).Min();
+                int away = _order.Where(o => o.Side == target.Side && o != target && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o, target)).DefaultIfEmpty(0).Min();
                 return (flanked ? 1000 : 0) + away;
             }).First();
             target.Position = best;

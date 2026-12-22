@@ -94,7 +94,7 @@ namespace Tracefinder.Combat
             int cost = actions ?? spell.Actions;
             int castRank = rank ?? DefaultRank(spell);
             if (TargetsPoint(spell, castRank, cost))
-                return SpellPointRefusal(spell, target.Position, rank, actions);
+                return SpellPointRefusal(spell, AimCell(target), rank, actions);
             if (!NeedsTarget(spell, castRank, cost))
                 return target == caster ? null : "To zaklęcie działa na rzucającego albo na obszar wokół niego.";
 
@@ -108,9 +108,9 @@ namespace Tracefinder.Combat
             if (side != null)
                 return side;
 
-            if (BattleGrid.DistanceFeet(caster.Position, target.Position) > SpellRange(spell, rank, actions))
+            if (BattleGrid.DistanceFeet(caster, target) > SpellRange(spell, rank, actions))
                 return "Cel jest poza zasięgiem zaklęcia.";
-            if (target != caster && !Grid.HasLineOfSight(caster.Position, target.Position))
+            if (target != caster && !Grid.HasLineOfSight(caster, target))
                 return "Brak linii widzenia do celu.";
             return null;
         }
@@ -156,10 +156,10 @@ namespace Tracefinder.Combat
             SpellArea area = spell.AreaAt(rank ?? DefaultRank(spell), actions ?? spell.Actions);
             bool directed = spell.TeleportFeet == 0 && area?.Shape is "cone" or "line";
             if (directed)
-                return point == caster.Position ? "Wskaż kierunek." : null;
-            if (BattleGrid.DistanceFeet(caster.Position, point) > range)
+                return caster.Covers(point) ? "Wskaż kierunek." : null;
+            if (BattleGrid.DistanceFeet(caster, point) > range)
                 return "Cel jest poza zasięgiem zaklęcia.";
-            if (point != caster.Position && !Grid.HasLineOfSight(caster.Position, point))
+            if (!caster.Covers(point) && !Grid.HasLineOfSight(caster, point))
                 return "Brak linii widzenia do celu.";
             if ((spell.TeleportFeet > 0 || spell.Summons != null) && (!Grid.IsPassable(point) || UnitAt(point) != null))
                 return "To pole musi być wolne.";
@@ -173,7 +173,8 @@ namespace Tracefinder.Combat
             HashSet<GridPos> cells = new();
             if (area == null)
                 return cells;
-            GridPos caster = Current.Position;
+            // Stożek i linia zaczynają się na brzegu rzucającego, od strony celu
+            GridPos caster = Current.CellNearest(point);
             switch (area.Shape)
             {
                 case "cone":
@@ -207,10 +208,10 @@ namespace Tracefinder.Combat
                     AddWallCells(cells, caster, point, area.Feet);
                     break;
                 default:
-                    GridPos origin = area.Shape == "emanation" ? caster : point;
+                    List<GridPos> origins = area.Shape == "emanation" ? Current.Cells.ToList() : [point];
                     foreach (GridPos cell in Grid.AllCells())
                     {
-                        if (BattleGrid.DistanceFeet(origin, cell) <= area.Feet && !Grid.IsSolid(cell) && (cell == origin || Grid.HasLineOfSight(origin, cell)))
+                        if (!Grid.IsSolid(cell) && origins.Any(o => BattleGrid.DistanceFeet(o, cell) <= area.Feet && (cell == o || Grid.HasLineOfSight(o, cell))))
                             cells.Add(cell);
                     }
                     break;
@@ -248,7 +249,7 @@ namespace Tracefinder.Combat
             {
                 cast.InArea = true;
                 HashSet<GridPos> cells = SpellCells(spell, cast.Point, cast.Rank, cast.Actions);
-                return Spared(cast, _order.Where(c => !c.IsOut && cells.Contains(c.Position) && Includes(spell, cast.Caster, c)).ToList());
+                return Spared(cast, _order.Where(c => !c.IsOut && c.IsIn(cells) && Includes(spell, cast.Caster, c)).ToList());
             }
             if (target == null)
                 return new List<Combatant> { cast.Caster };
@@ -260,7 +261,7 @@ namespace Tracefinder.Combat
                 bool hostile = target.Side != cast.Caster.Side;
                 targets.AddRange(_order
                     .Where(c => c != target && !c.IsOut && c.Side != cast.Caster.Side == hostile && SpellTargetRefusal(spell, c, cast.Rank, cast.Actions) == null)
-                    .OrderBy(c => BattleGrid.DistanceFeet(c.Position, target.Position)).Take(count - 1));
+                    .OrderBy(c => BattleGrid.DistanceFeet(c, target)).Take(count - 1));
             }
             return targets;
         }
@@ -285,7 +286,14 @@ namespace Tracefinder.Combat
 
         public ActionResult CastSpell(Spell spell, Combatant target, int? chosenRank = null, int? actions = null, string choice = null)
         {
-            return CastSpellAt(spell, target?.Position ?? Current?.Position ?? default, target, chosenRank, actions, choice);
+            return CastSpellAt(spell, target == null ? Current?.Position ?? default : AimCell(target), target, chosenRank, actions, choice);
+        }
+
+        // Pole celu, w które mierzy obecna jednostka: najbliższe widoczne
+        private GridPos AimCell(Combatant target)
+        {
+            return Current == null || target.Width == 1 ? target.Position
+                : target.Cells.OrderBy(p => Grid.HasLineOfSight(Current, p) ? 0 : 1).ThenBy(p => BattleGrid.DistanceFeet(Current, p)).First();
         }
 
         // Zaklęcie w dowolne pole: obszary, teleportacja i przywołania
@@ -355,7 +363,7 @@ namespace Tracefinder.Combat
                 choice = choices[0].Value;
 
             int baseRange = spell.RangeAt(rank, cost);
-            bool reached = needsTarget && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster.Position, point) > baseRange
+            bool reached = needsTarget && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster, point) > baseRange
                 && spell.AreaAt(rank, cost)?.Shape is not ("cone" or "line");
             caster.Actions.UseMainAction(cost - saved + (reached ? 1 : 0));
             if (item == null)
@@ -684,8 +692,8 @@ namespace Tracefinder.Combat
             // Communal Healing: gracz nie wybiera drugiej osoby, dostaje ją najbardziej potrzebujący w zasięgu
             Combatant second = _order
                 .Where(c => c != unit && c.Side == cast.Caster.Side && !c.IsUndead && !c.Health.IsDead && c.Health.CurrentHp < c.Health.MaxHp
-                    && BattleGrid.DistanceFeet(cast.Caster.Position, c.Position) <= spell.RangeAt(cast.Rank, cast.Actions)
-                    && (c == cast.Caster || Grid.HasLineOfSight(cast.Caster.Position, c.Position)))
+                    && BattleGrid.DistanceFeet(cast.Caster, c) <= spell.RangeAt(cast.Rank, cast.Actions)
+                    && (c == cast.Caster || Grid.HasLineOfSight(cast.Caster, c)))
                 .OrderBy(c => (double)c.Health.CurrentHp / c.Health.MaxHp)
                 .FirstOrDefault();
             if (second == null)
@@ -943,10 +951,10 @@ namespace Tracefinder.Combat
         private int PullTowards(GridPos point, Combatant unit, int feet)
         {
             int moved = 0;
-            while (moved < feet && unit.Position != point)
+            while (moved < feet && !unit.Covers(point))
             {
                 GridPos next = new(unit.Position.X + Math.Sign(point.X - unit.Position.X), unit.Position.Y + Math.Sign(point.Y - unit.Position.Y));
-                if (!Grid.IsPassable(next) || UnitAt(next) != null)
+                if (!CanStand(unit, next))
                     break;
                 unit.Position = next;
                 moved += BattleGrid.FeetPerSquare;
@@ -1118,7 +1126,7 @@ namespace Tracefinder.Combat
             Spell spell = sustained.Spell;
             bool same = spell.RepeatsDamageOnly;
             target ??= sustained.Targets.FirstOrDefault(c => !c.IsOut && c.Side != caster.Side)
-                ?? _order.Where(c => c.Side != caster.Side && !c.IsOut && !same).OrderBy(c => BattleGrid.DistanceFeet(c.Position, caster.Position)).FirstOrDefault();
+                ?? _order.Where(c => c.Side != caster.Side && !c.IsOut && !same).OrderBy(c => BattleGrid.DistanceFeet(c, caster)).FirstOrDefault();
             if (target == null)
                 return "nie ma już celu";
             if (SpellTargetRefusal(spell, target, sustained.Rank) is string refusal)
@@ -1217,6 +1225,9 @@ namespace Tracefinder.Combat
         {
             Statblock statblock = (cast.Choice != null ? MonsterList.ByName(cast.Choice) : null) ?? MonsterFactory.Summoned(cast.Spell.Summons, Spellcasting.SummonLevel(cast.Rank));
             MonsterCombatant creature = new(statblock, cast.Point, statblock.Name, cast.Caster.Side) { SummonedBy = cast.Caster, Initiative = cast.Caster.Initiative };
+            Fit(creature);
+            if (!CanStand(creature, creature.Position) && NearestFree(cast.Point, creature) is GridPos free)
+                creature.Position = free;
             // Istota działa zaraz po rzucającym
             _order.Insert(_order.IndexOf(cast.Caster) + 1, creature);
             SustainedSpell sustained = StartSustaining(cast, new List<Combatant>(), null, creature);

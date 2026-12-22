@@ -50,6 +50,24 @@ namespace Tracefinder.Combat
                     inside.Position = value;
             }
         }
+        // Bok zajmowanego kwadratu w polach; Position to jego lewy górny róg. Mniejszy niż z rozmiaru, gdy stwór się przeciska.
+        public int Width { get; set; } = 1;
+        public IEnumerable<GridPos> Cells => BattleGrid.Square(Position, Width);
+        public bool Covers(GridPos pos) => pos.X >= Position.X && pos.Y >= Position.Y && pos.X < Position.X + Width && pos.Y < Position.Y + Width;
+        public bool Overlaps(GridPos position, int width) => BattleGrid.DistanceFeet(Position, Width, position, width) == 0;
+        public bool IsIn(HashSet<GridPos> cells) => Cells.Any(cells.Contains);
+        // Własne pole najbliższe podanemu, np. początek stożka
+        public GridPos CellNearest(GridPos pos) => new(Math.Clamp(pos.X, Position.X, Position.X + Width - 1), Math.Clamp(pos.Y, Position.Y, Position.Y + Width - 1));
+
+        // Player Core s. 421: Large 10 stóp, Huge 15, Gargantuan 20
+        public static int SpaceOf(CreatureSize size) => size switch
+        {
+            CreatureSize.Large => 2,
+            CreatureSize.Huge => 3,
+            CreatureSize.Gargantuan => 4,
+            _ => 1
+        };
+
         public int Initiative { get; set; }
         public ActionTracker Actions { get; } = new();
         public CombatMemory Memory { get; } = new();
@@ -536,6 +554,7 @@ namespace Tracefinder.Combat
             _statblock = statblock;
             Name = name ?? statblock.Name;
             Side = side;
+            Width = SpaceOf(statblock.Size);
             Position = position;
             _health.SetMaxHp(statblock.MaxHp);
             _health.SetToMaxHp();

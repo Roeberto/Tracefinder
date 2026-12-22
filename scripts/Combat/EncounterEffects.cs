@@ -105,9 +105,9 @@ namespace Tracefinder.Combat
         // Na polu powalonego ktoś mógł w tym czasie stanąć, więc ocucony wstaje na najbliższym wolnym
         private void MakeRoom(Combatant unit)
         {
-            if (unit.IsOut || unit.SwallowedBy != null || !_order.Any(o => o != unit && !o.IsOut && o.SwallowedBy == null && o.Position == unit.Position))
+            if (unit.IsOut || unit.SwallowedBy != null || !Occupants(unit, unit.Position).Any())
                 return;
-            if (NearestFree(unit.Position) is GridPos free)
+            if (NearestFree(unit.Position, unit) is GridPos free)
                 unit.Position = free;
         }
 
@@ -174,7 +174,7 @@ namespace Tracefinder.Combat
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość
-            bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 30;
+            bool catEye = attacker.Knows("Blind-Fight") || attacker.HasModifier("cateye") && BattleGrid.DistanceFeet(attacker, target) <= 30;
             if (attacker.Has(Condition.Blinded) || target.IsHiddenFrom(attacker) || (target.Has(Condition.Invisible) || target.Has(Condition.Undetected)) && !seesInvisible)
                 return catEye ? ConcealedDc : HiddenDc;
             if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
@@ -185,7 +185,7 @@ namespace Tracefinder.Combat
         // Cloak of Colors olśniewa sąsiadów
         private bool IsDazzledByCloak(Combatant attacker)
         {
-            return _order.Any(c => c.Side != attacker.Side && !c.IsOut && c.HasModifier("dazzle") && BattleGrid.DistanceFeet(c.Position, attacker.Position) <= 5);
+            return _order.Any(c => c.Side != attacker.Side && !c.IsOut && c.HasModifier("dazzle") && BattleGrid.DistanceFeet(c, attacker) <= 5);
         }
 
         // Null, gdy test się udał albo nie był potrzebny
@@ -468,12 +468,12 @@ namespace Tracefinder.Combat
 
         public bool Covers(GridPos pos)
         {
-            return AuraFeet > 0 ? BattleGrid.DistanceFeet(Caster.Position, pos) <= AuraFeet : Cells.Contains(pos);
+            return AuraFeet > 0 ? BattleGrid.DistanceFeet(Caster, pos) <= AuraFeet : Cells.Contains(pos);
         }
 
         public bool Contains(Encounter encounter, Combatant unit)
         {
-            return Covers(unit.Position) && (AuraFeet == 0 || !Caster.IsOut && (unit == Caster || encounter.Grid.HasLineOfSight(Caster.Position, unit.Position)));
+            return unit.Cells.Any(Covers) && (AuraFeet == 0 || !Caster.IsOut && (unit == Caster || encounter.Grid.HasLineOfSight(Caster, unit)));
         }
 
         public bool Grants(Encounter encounter, Combatant unit)

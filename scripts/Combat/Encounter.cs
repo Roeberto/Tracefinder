@@ -69,6 +69,7 @@ namespace Tracefinder.Combat
             _order = combatants.ToList();
             if (_order.Count == 0)
                 throw new ArgumentException("Starcie wymaga co najmniej jednej jednostki.");
+            FitCreatures();
             BringCompanions();
         }
 
@@ -232,7 +233,7 @@ namespace Tracefinder.Combat
 
         public Combatant UnitAt(GridPos pos)
         {
-            return _order.FirstOrDefault(c => c.Position == pos && !c.IsOut && c.SwallowedBy == null);
+            return _order.FirstOrDefault(c => !c.IsOut && c.SwallowedBy == null && c.Covers(pos));
         }
 
         // Leżący sojusznik obecnej jednostki, którego można jeszcze uratować. Stojąca jednostka na tym polu ma pierwszeństwo.
@@ -241,26 +242,36 @@ namespace Tracefinder.Combat
             // Połknięty opatruje na swoim polu siebie, a nie potwora
             if (Current?.SwallowedBy != null && pos == Current.Position)
                 return Current;
-            return UnitAt(pos) ?? _order.FirstOrDefault(c => c.Position == pos && c.SwallowedBy == null && c.IsOut && !c.Health.IsDead && c.Side == Current?.Side);
+            return UnitAt(pos) ?? _order.FirstOrDefault(c => c.Covers(pos) && c.SwallowedBy == null && c.IsOut && !c.Health.IsDead && c.Side == Current?.Side);
         }
 
         // Zasłona liczona po tej samej linii co widzenie: filar daje standardową, przytomna jednostka mniejszą.
         // Standard ma pierwszeństwo. Attacker jest wyłączony, bo stoi na początku linii.
         public CoverLevel CoverBetween(GridPos from, Combatant target, Combatant attacker = null)
         {
-            // Ściana przerywa linię efektu: nie ma zasłony, bo nie ma czego zasłaniać.
-            if (!Grid.HasLineOfSight(from, target.Position))
-                return CoverLevel.None;
+            // Duże stworzenia: liczy się najmniej zasłonięta z linii między ich polami
+            IEnumerable<GridPos> starts = attacker != null && attacker.Position == from ? attacker.Cells : [from];
+            return starts.SelectMany(a => target.Cells.Where(b => Grid.HasLineOfSight(a, b)).Select(b => CoverOnLine(a, b, target, attacker)))
+                .DefaultIfEmpty(CoverLevel.None).Min();
+        }
+
+        // Ściana przerywa linię efektu, więc takie linie są pomijane: nie ma czego zasłaniać.
+        private CoverLevel CoverOnLine(GridPos from, GridPos to, Combatant target, Combatant attacker)
+        {
 
             CoverLevel level = CoverLevel.None;
-            foreach (GridPos cell in Grid.CellsBetween(from, target.Position))
+            foreach (GridPos cell in Grid.CellsBetween(from, to))
             {
                 if (Grid[cell] == TerrainType.Pillar)
                     return CoverLevel.Standard;
 
                 Combatant blocker = UnitAt(cell);
-                if (blocker != null && blocker != attacker && blocker != target)
-                    level = CoverLevel.Lesser;
+                if (blocker == null || blocker == attacker || blocker == target)
+                    continue;
+                // Stworzenie o dwa rozmiary większe od obu stron zasłania jak filar (Player Core s. 424)
+                if (blocker.Width > 1 && blocker.Size >= target.Size + 2 && (attacker == null || blocker.Size >= attacker.Size + 2))
+                    return CoverLevel.Standard;
+                level = CoverLevel.Lesser;
             }
             return level;
         }
@@ -304,13 +315,70 @@ namespace Tracefinder.Combat
             if (unit == null || unit.IsProne || unit.CannotMove)
                 return new Dictionary<GridPos, int>();
 
-            return Movement.Reachable(
-                Grid,
-                unit.Position,
-                unit.SpeedFeet,
-                pos => UnitAt(pos) is Combatant other && other.Side != unit.Side,
-                pos => UnitAt(pos) != null,
-                TerrainFor(unit));
+            return ReachableFor(unit, unit.SpeedFeet);
+        }
+
+        private bool IsFoeAt(Combatant unit, GridPos pos) => UnitAt(pos) is Combatant other && other.Side != unit.Side;
+        private bool IsOtherAt(Combatant unit, GridPos pos) => _order.Any(c => c != unit && !c.IsOut && c.SwallowedBy == null && c.Covers(pos));
+
+        private Dictionary<GridPos, int> ReachableFor(Combatant unit, int feet)
+        {
+            return Movement.Reachable(Grid, unit.Position, feet, pos => IsFoeAt(unit, pos), pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
+        }
+
+        private MovePath PathFor(Combatant unit, int feet, GridPos destination)
+        {
+            return Movement.CheapestPath(Grid, unit.Position, feet, destination, pos => IsFoeAt(unit, pos), pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
+        }
+
+        // Czy jednostka zmieści się, stojąc lewym górnym rogiem na tym polu
+        private bool CanStand(Combatant unit, GridPos position)
+        {
+            return BattleGrid.Square(position, unit.Width).All(pos => Grid.IsPassable(pos) && !IsOtherAt(unit, pos));
+        }
+
+        // Kliknięte pole nie musi być rogiem: wybiera najtańsze ustawienie, w którym jednostka je zajmie
+        private GridPos AnchorFor(Combatant unit, GridPos pos)
+        {
+            if (unit.Width == 1)
+                return pos;
+            return StrideTargets().Where(t => BattleGrid.Square(t.Key, unit.Width).Contains(pos)).OrderBy(t => t.Value).Select(t => (GridPos?)t.Key).FirstOrDefault() ?? pos;
+        }
+
+        // Rozstawia duże stworzenia tam, gdzie się mieszczą. Uproszczenie Squeeze: kto nie dojdzie do wroga, zajmuje przez całą walkę mniej miejsca.
+        private void FitCreatures()
+        {
+            foreach (Combatant unit in _order.Where(c => c.Width > 1).OrderByDescending(c => c.Width).ToList())
+                Fit(unit);
+        }
+
+        private void Fit(Combatant unit)
+        {
+            GridPos wanted = unit.Position;
+            for (; unit.Width > 1; unit.Width--)
+            {
+                if (NearestFree(wanted, unit) is not GridPos place)
+                    continue;
+                if (!ReachesFoes(unit, place))
+                    continue;
+                unit.Position = place;
+                return;
+            }
+        }
+
+        // Ustawienia obok wroga, na które pozwala teren
+        public List<GridPos> PlacesNextTo(Combatant unit, Combatant foe)
+        {
+            return Grid.AllCells().Where(p => FeetFrom(unit, p, foe) is > 0 and <= BattleGrid.FeetPerSquare && BattleGrid.Square(p, unit.Width).All(Grid.IsPassable)).ToList();
+        }
+
+        private bool ReachesFoes(Combatant unit, GridPos place)
+        {
+            List<Combatant> foes = _order.Where(c => c.Side != unit.Side && !c.IsOut).ToList();
+            if (foes.Count == 0)
+                return true;
+            Dictionary<GridPos, int> reach = Movement.Distances(Grid, [place], int.MaxValue / 2, unit.Width);
+            return foes.Any(f => reach.Keys.Any(p => BattleGrid.DistanceFeet(p, unit.Width, f.Position, f.Width) <= BattleGrid.FeetPerSquare));
         }
 
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
@@ -327,8 +395,8 @@ namespace Tracefinder.Combat
                 return new List<GridPos>();
             // Tygrysia postawa: krok na 10 stóp, o ile szybkość to przynajmniej 20
             if (unit.Stance?.Feat == "Tiger Stance" && unit.SpeedFeet >= 20)
-                return Movement.Reachable(Grid, unit.Position, 10, pos => UnitAt(pos) is Combatant other && other.Side != unit.Side || TerrainFor(unit).IsDifficult(pos), pos => UnitAt(pos) != null, TerrainFor(unit)).Keys.ToList();
-            return Movement.StepTargets(Grid, unit.Position, pos => UnitAt(pos) != null, TerrainFor(unit));
+                return Movement.Reachable(Grid, unit.Position, 10, pos => IsFoeAt(unit, pos) || TerrainFor(unit).IsDifficult(pos), pos => IsOtherAt(unit, pos), TerrainFor(unit)).Keys.ToList();
+            return Movement.StepTargets(Grid, unit.Position, pos => IsOtherAt(unit, pos), TerrainFor(unit), unit.Width);
         }
 
         private ActionResult CheckCanAct(int cost)
@@ -370,14 +438,7 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "Powalona jednostka nie może iść; najpierw wstań.");
 
             Combatant unit = Current;
-            MovePath path = Movement.CheapestPath(
-                Grid,
-                unit.Position,
-                unit.SpeedFeet,
-                destination,
-                pos => UnitAt(pos) is Combatant other && other.Side != unit.Side,
-                pos => UnitAt(pos) != null,
-                TerrainFor(unit));
+            MovePath path = PathFor(unit, unit.SpeedFeet, destination);
             if (path == null)
                 return new ActionResult(false, "Tego pola nie da się osiągnąć w jednym ruchu.");
 
@@ -408,9 +469,9 @@ namespace Tracefinder.Combat
             string stopped = null;
             for (int i = 1; i < squares.Count; i++)
             {
-                Combatant occupant = UnitAt(squares[i]);
+                List<Combatant> foes = Occupants(unit, squares[i]).Where(o => o.Side != unit.Side).ToList();
                 // Przez sojusznika można przejść, ale wróg blokuje ruch.
-                if (occupant != null && occupant.Side != unit.Side && trample == null)
+                if (foes.Count > 0 && trample == null)
                 {
                     stopped = $"{unit.Name} zatrzymuje się, droga jest zajęta.";
                     break;
@@ -418,8 +479,8 @@ namespace Tracefinder.Combat
 
                 unit.Position = squares[i];
                 reached = i;
-                if (occupant != null && occupant.Side != unit.Side)
-                    trample(occupant);
+                foreach (Combatant foe in foes)
+                    trample(foe);
                 EnterZones(unit);
                 TriggerReadiedStrikes(unit);
                 if (unit.IsOut)
@@ -438,13 +499,18 @@ namespace Tracefinder.Combat
             }
 
             // Na polu innej jednostki nie można stanąć: cofnij się do ostatniego wolnego.
-            while (reached > 0 && _order.Any(c => c != unit && !c.IsOut && c.SwallowedBy == null && c.Position == squares[reached]))
+            while (reached > 0 && Occupants(unit, squares[reached]).Any())
             {
                 reached--;
                 stopped ??= $"{unit.Name} zatrzymuje się, droga jest zajęta.";
             }
             unit.Position = squares[reached];
             return stopped;
+        }
+
+        private IEnumerable<Combatant> Occupants(Combatant unit, GridPos position)
+        {
+            return _order.Where(c => c != unit && !c.IsOut && c.SwallowedBy == null && c.Overlaps(position, unit.Width));
         }
 
         public ActionResult Step(GridPos destination)
@@ -473,7 +539,7 @@ namespace Tracefinder.Combat
         // Czy i jak ta broń sięga celu. Null w Refusal oznacza, że atak jest możliwy.
         public (string Refusal, bool Thrown, int? RangeIncrement) StrikeReach(Combatant attacker, Combatant target, StrikeOption strike)
         {
-            int distance = BattleGrid.DistanceFeet(attacker.Position, target.Position);
+            int distance = BattleGrid.DistanceFeet(attacker, target);
             Equipment.Weapon weapon = strike.Weapon;
             bool thrown = false;
             if (Separated(attacker, target))
@@ -501,7 +567,7 @@ namespace Tracefinder.Combat
                 return ("Cel jest poza maksymalnym zasięgiem.", thrown, increment);
             if (strike.Monster?.MaxRangeFeet > 0 && distance > strike.Monster.MaxRangeFeet)
                 return ("Cel jest poza maksymalnym zasięgiem.", thrown, increment);
-            if (!Grid.HasLineOfSight(attacker.Position, target.Position))
+            if (!Grid.HasLineOfSight(attacker, target))
                 return ("Brak linii widzenia do celu.", thrown, increment);
             return (null, thrown, increment);
         }
@@ -651,12 +717,12 @@ namespace Tracefinder.Combat
         }
 
         // Pchanie po prostej od źródła; zatrzymuje się przed nieprzejezdnym polem albo jednostką.
-        // Uproszczenie: kierunek to znak różnicy współrzędnych, bez modelowania rozmiarów stworzeń.
+        // Uproszczenie: kierunek to strona, po której cel wystaje poza pola źródła.
         public int PushAway(Combatant source, Combatant target, int feet)
         {
             int steps = feet / BattleGrid.FeetPerSquare;
-            int dx = Math.Sign(target.Position.X - source.Position.X);
-            int dy = Math.Sign(target.Position.Y - source.Position.Y);
+            int dx = SideOf(source.Position.X, source.Width, target.Position.X, target.Width);
+            int dy = SideOf(source.Position.Y, source.Width, target.Position.Y, target.Width);
             if ((dx == 0 && dy == 0) || steps <= 0)
                 return 0;
 
@@ -664,12 +730,17 @@ namespace Tracefinder.Combat
             for (int i = 0; i < steps; i++)
             {
                 GridPos next = new(target.Position.X + dx, target.Position.Y + dy);
-                if (!Grid.IsPassable(next) || UnitAt(next) != null)
+                if (!CanStand(target, next))
                     break;
                 target.Position = next;
                 moved += BattleGrid.FeetPerSquare;
             }
             return moved;
+        }
+
+        private static int SideOf(int source, int sourceWidth, int target, int targetWidth)
+        {
+            return target >= source + sourceWidth ? 1 : target + targetWidth <= source ? -1 : 0;
         }
 
         // Cele zdolności obszarowej: przeciwnicy w promieniu z linią widzenia. Boss i jego sojusznicy są pomijani.
@@ -683,9 +754,9 @@ namespace Tracefinder.Combat
             {
                 if (unit == boss || unit.Side == boss.Side || unit.IsOut || Separated(boss, unit))
                     continue;
-                if (BattleGrid.DistanceFeet(boss.Position, unit.Position) > boss.AreaAbility.RadiusFeet)
+                if (BattleGrid.DistanceFeet(boss, unit) > boss.AreaAbility.RadiusFeet)
                     continue;
-                if (!Grid.HasLineOfSight(boss.Position, unit.Position))
+                if (!Grid.HasLineOfSight(boss, unit))
                     continue;
                 targets.Add(unit);
             }
@@ -875,7 +946,7 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, type, target.HeldBy == attacker || ignoreHands);
             if (setup.Refusal != null)
                 return setup.Refusal;
-            if (BattleGrid.DistanceFeet(attacker.Position, target.Position) > setup.Reach)
+            if (BattleGrid.DistanceFeet(attacker, target) > setup.Reach)
                 return "Cel jest poza zasięgiem broni wręcz.";
 
             if (type == ManeuverType.Disarm)
@@ -1066,9 +1137,9 @@ namespace Tracefinder.Combat
         // Ściana albo filar obok, albo standardowa zasłona przed którymś z przeciwników
         private bool HasCoverFeature(Combatant unit)
         {
-            for (int dx = -1; dx <= 1; dx++)
+            for (int dx = -1; dx <= unit.Width; dx++)
             {
-                for (int dy = -1; dy <= 1; dy++)
+                for (int dy = -1; dy <= unit.Width; dy++)
                 {
                     GridPos pos = new(unit.Position.X + dx, unit.Position.Y + dy);
                     if (Grid.InBounds(pos) && Grid[pos] is TerrainType.Wall or TerrainType.Pillar)
@@ -1190,7 +1261,7 @@ namespace Tracefinder.Combat
                 return "Tego celu nie da się opatrzyć.";
             if (target.UsedBattleMedicine)
                 return "Battle Medicine już zużyte na tym celu w tej walce.";
-            if (BattleGrid.DistanceFeet(player.Position, target.Position) > 5)
+            if (BattleGrid.DistanceFeet(player, target) > 5)
                 return "Pacjent musi być na sąsiednim polu.";
             return null;
         }

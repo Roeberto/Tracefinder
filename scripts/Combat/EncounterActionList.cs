@@ -81,7 +81,7 @@ namespace Tracefinder.Combat
                 Name = "Leap", Target = ActionTarget.Cell, Summary = "Skok o 10 stóp (15 przy szybkości 30) nad wodą i trudnym terenem.",
                 Cells = c => c.Encounter.JumpCells(c.Unit, LeapFeet(c.Unit)), Run = c =>
                 {
-                    int feet = BattleGrid.DistanceFeet(c.Unit.Position, c.Point);
+                    int feet = BattleGrid.DistanceFeet(c.Unit, c.Point);
                     return c.Encounter.Done(c.Encounter.Jump(c.Unit, c.Point) ?? $"{c.Unit.Name} skacze {feet} stóp.");
                 }
             },
@@ -320,7 +320,7 @@ namespace Tracefinder.Combat
                 return c.Encounter.Done($"{c.Unit.Name} odrzuca {target.Name}.{c.Encounter.PushText(c.Unit, target, 5)}");
             }, rage: true, target: ActionTarget.None, refusal: LastStrikeRefusal),
             Feat("Terrifying Howl", 1, StrikeNeed.None, c => c.Encounter.TerrifyingHowl(c), rage: true, target: ActionTarget.None, refusal: c =>
-                c.Encounter.Watchers(c.Unit).Any(f => BattleGrid.DistanceFeet(c.Unit.Position, f.Position) <= 30 && !c.Unit.Memory.Demoralized.Contains(f)) ? null : "W zasięgu nie ma nikogo, kogo da się jeszcze zastraszyć."),
+                c.Encounter.Watchers(c.Unit).Any(f => BattleGrid.DistanceFeet(c.Unit, f) <= 30 && !c.Unit.Memory.Demoralized.Contains(f)) ? null : "W zasięgu nie ma nikogo, kogo da się jeszcze zastraszyć."),
             Feat("Smite", 1, StrikeNeed.None, c =>
             {
                 foreach (Combatant foe in c.Encounter._order)
@@ -424,7 +424,7 @@ namespace Tracefinder.Combat
             })),
             FinisherAction("Impaling Finisher", c => c.Encounter.StrikeBoth(c, c.Encounter.BehindOf(c.Unit, c.Target), true), c =>
                 DamageRefusal(c, WeaponDamageType.Bludgeoning, WeaponDamageType.Piercing)
-                ?? (c.Target != null && BattleGrid.DistanceFeet(c.Unit.Position, c.Target.Position) > 5 ? "Cel musi stać obok." : null)),
+                ?? (c.Target != null && BattleGrid.DistanceFeet(c.Unit, c.Target) > 5 ? "Cel musi stać obok." : null)),
             FinisherAction("Bleeding Finisher", c => c.Encounter.Finisher(c, r =>
             {
                 if (r.Hit)

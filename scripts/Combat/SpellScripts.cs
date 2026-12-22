@@ -88,8 +88,8 @@ namespace Tracefinder.Combat
                         ActiveEffect immunity = new() { Name = "Odporność na Discern Secrets", Source = caster, End = EffectEnd.SourceTurnStart, Turns = 10 };
                         immunity.Modifiers.Add(new EffectModifier("discerned", [], 1));
                         ally.AddEffect(immunity);
-                        Combatant unknown = _order.Where(o => o.Side != ally.Side && !o.IsOut && !ally.Memory.Recalled.Contains(o) && Grid.HasLineOfSight(ally.Position, o.Position))
-                            .OrderBy(o => BattleGrid.DistanceFeet(o.Position, ally.Position)).FirstOrDefault();
+                        Combatant unknown = _order.Where(o => o.Side != ally.Side && !o.IsOut && !ally.Memory.Recalled.Contains(o) && Grid.HasLineOfSight(ally, o))
+                            .OrderBy(o => BattleGrid.DistanceFeet(o, ally)).FirstOrDefault();
                         if (SeekRefusal(ally) == null)
                             texts.Add(SeekText(ally).TrimEnd('.'));
                         else if (unknown != null)
@@ -101,7 +101,7 @@ namespace Tracefinder.Combat
                     return string.Join("; ", texts);
 
                 case "needle":
-                    Combatant named = _order.Where(o => o.Side == caster.Side && !o.IsOut).OrderBy(o => BattleGrid.DistanceFeet(o.Position, target.Position)).First();
+                    Combatant named = _order.Where(o => o.Side == caster.Side && !o.IsOut).OrderBy(o => BattleGrid.DistanceFeet(o, target)).First();
                     target.AddEffect(new ActiveEffect
                     {
                         Name = cast.Spell.Name, Source = caster, Spell = cast.Spell, Rank = cast.Rank, Dc = cast.Dc, Save = SaveType.Will, End = EffectEnd.SourceTurnStart, Turns = 10, Avenges = named
@@ -175,7 +175,7 @@ namespace Tracefinder.Combat
             int dice = cast.Actions == 1 ? 2 + (cast.Rank - 2) : 4 + 2 * (cast.Rank - 2);
             List<Combatant> targets = new() { target };
             targets.AddRange(_order.Where(c => c != target && SpellTargetRefusal(cast.Spell, c, cast.Rank, cast.Actions) == null)
-                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, target.Position)).Take(cast.Actions - 1));
+                .OrderBy(c => BattleGrid.DistanceFeet(c, target)).Take(cast.Actions - 1));
             int attacks = cast.Caster.Actions.AttacksThisTurn;
             List<string> parts = new();
             foreach (Combatant unit in targets)
@@ -206,8 +206,8 @@ namespace Tracefinder.Combat
                     break;
                 Combatant from = next;
                 next = _order.Where(c => c.Side != cast.Caster.Side && !c.IsOut && !hit.Contains(c)
-                        && BattleGrid.DistanceFeet(from.Position, c.Position) <= 30 && Grid.HasLineOfSight(from.Position, c.Position))
-                    .OrderBy(c => BattleGrid.DistanceFeet(from.Position, c.Position)).FirstOrDefault();
+                        && BattleGrid.DistanceFeet(from, c) <= 30 && Grid.HasLineOfSight(from, c))
+                    .OrderBy(c => BattleGrid.DistanceFeet(from, c)).FirstOrDefault();
             }
             return string.Join("; ", parts);
         }

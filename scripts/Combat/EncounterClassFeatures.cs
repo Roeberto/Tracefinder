@@ -127,8 +127,8 @@ namespace Tracefinder.Combat
         private Combatant NearestVisibleFoe(Combatant unit, int feet)
         {
             return _order.Where(c => c.Side != unit.Side && !c.IsOut && !c.IsHiddenFrom(unit)
-                    && BattleGrid.DistanceFeet(unit.Position, c.Position) <= feet && Grid.HasLineOfSight(unit.Position, c.Position))
-                .OrderBy(c => BattleGrid.DistanceFeet(unit.Position, c.Position)).FirstOrDefault();
+                    && BattleGrid.DistanceFeet(unit, c) <= feet && Grid.HasLineOfSight(unit, c))
+                .OrderBy(c => BattleGrid.DistanceFeet(unit, c)).FirstOrDefault();
         }
 
         // ---------- barbarzyńca ----------
@@ -367,7 +367,7 @@ namespace Tracefinder.Combat
                 extras += " Strategic Strike.";
             }
             if (player.Stance?.Feat == "Point Blank Stance" && weapon.Kind == WeaponKind.Ranged && !weapon.HasTrait<VolleyTrait>()
-                && BattleGrid.DistanceFeet(player.Position, target.Position) <= weapon.RangeIncrement)
+                && BattleGrid.DistanceFeet(player, target) <= weapon.RangeIncrement)
                 bonus += 2;
             return bonus;
         }
@@ -437,7 +437,7 @@ namespace Tracefinder.Combat
                 return;
             if (attacker.Knows("Cleave") && attacker.IsRaging)
             {
-                Combatant next = _order.FirstOrDefault(c => c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c.Position, fallen.Position) <= 5 && ReadyMeleeStrike(attacker, c) != null);
+                Combatant next = _order.FirstOrDefault(c => c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c, fallen) <= 5 && ReadyMeleeStrike(attacker, c) != null);
                 if (next != null)
                 {
                     _pending.Enqueue(() => ReactionStrike(attacker, next, "Cleave"));
@@ -551,8 +551,8 @@ namespace Tracefinder.Combat
                     Inflict(target, Condition.Stunned, 1);
                     return $" {target.Name}: ogłuszenie 1.";
                 case WeaponGroup.Axe:
-                    Combatant second = _order.FirstOrDefault(c => c != target && c.Side == target.Side && !c.IsOut && BattleGrid.DistanceFeet(c.Position, target.Position) <= 5
-                        && BattleGrid.DistanceFeet(c.Position, attacker.Position) <= AttackRules.MeleeReachFeet(strike.Weapon) && c.ArmorClass < result.Roll.Total);
+                    Combatant second = _order.FirstOrDefault(c => c != target && c.Side == target.Side && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= 5
+                        && BattleGrid.DistanceFeet(c, attacker) <= AttackRules.MeleeReachFeet(strike.Weapon) && c.ArmorClass < result.Roll.Total);
                     if (second == null)
                         return "";
                     int dealt = DealDamage(attacker, second, Dice.Roll(strike.Weapon.DamageDice, dice), strike.DamageTypeOr(strike.Weapon.DamageType));
@@ -597,7 +597,7 @@ namespace Tracefinder.Combat
             foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true)))
             {
                 if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
-                    || BattleGrid.DistanceFeet(player.Position, source.Position) > ChampionAura(player) || BattleGrid.DistanceFeet(player.Position, target.Position) > ChampionAura(player))
+                    || BattleGrid.DistanceFeet(player, source) > ChampionAura(player) || BattleGrid.DistanceFeet(player, target) > ChampionAura(player))
                     continue;
                 int? changed = target == champion ? DefendSelf(player, source, total) : DefendAlly(player, source, target, total);
                 if (changed.HasValue)
@@ -726,7 +726,7 @@ namespace Tracefinder.Combat
         // Czy ta jednostka ma się przed kim schować: zasłona standardowa, brak linii widzenia albo ukrycie
         private bool CanHideFrom(Combatant unit, Combatant observer)
         {
-            return !Grid.HasLineOfSight(observer.Position, unit.Position) || unit.Has(Condition.Concealed) || unit.Has(Condition.Invisible)
+            return !Grid.HasLineOfSight(observer, unit) || unit.Has(Condition.Concealed) || unit.Has(Condition.Invisible)
                 || EffectiveCover(observer.Position, unit, observer, true) >= CoverLevel.Standard;
         }
 

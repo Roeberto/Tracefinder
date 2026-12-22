@@ -127,9 +127,9 @@ namespace Tracefinder.Combat
                 return none;
 
             bool CanTrample(Combatant unit) => CanAttack(monster, unit) && unit.Size <= trample.Size;
-            bool Blocked(GridPos pos) => UnitAt(pos) is Combatant other && other.Side != monster.Side && !CanTrample(other);
+            bool Blocked(GridPos pos) => IsFoeAt(monster, pos) && !CanTrample(UnitAt(pos));
             MovePath Leg(GridPos from, GridPos to, int feet, bool exit) =>
-                Movement.CheapestPath(Grid, from, feet, to, Blocked, pos => exit && UnitAt(pos) != null, TerrainFor(monster));
+                Movement.CheapestPath(Grid, from, feet, to, Blocked, pos => exit && IsOtherAt(monster, pos), TerrainFor(monster), monster.Width);
 
             int budget = 2 * monster.SpeedFeet;
             GridPos at = monster.Position;
@@ -138,14 +138,20 @@ namespace Tracefinder.Combat
             List<Combatant> left = _order.Where(CanTrample).ToList();
             while (left.Count > 0)
             {
-                Combatant next = left.OrderBy(o => BattleGrid.DistanceFeet(o.Position, at)).First();
+                Combatant next = left.OrderBy(o => FeetFrom(monster, at, o)).First();
                 left.Remove(next);
-                if (path.Contains(next.Position) || Leg(at, next.Position, budget, false) is not { } leg)
+                if (path.Any(p => next.Overlaps(p, monster.Width)))
                     continue;
+                // Duży stwór może nadepnąć ofiarę którymkolwiek ze swoich pól
+                MovePath leg = BattleGrid.Square(new GridPos(next.Position.X - monster.Width + 1, next.Position.Y - monster.Width + 1), monster.Width)
+                    .Select(p => Leg(at, p, budget, false)).Where(p => p != null).OrderBy(p => p.CostFeet).FirstOrDefault();
+                if (leg == null)
+                    continue;
+                GridPos over = leg.Squares[^1];
                 MovePath exit = null;
-                foreach (GridPos free in Around(next.Position).Where(p => Grid.IsPassable(p) && UnitAt(p) == null))
+                foreach (GridPos free in Around(over, monster.Width).Where(p => p != monster.Position && CanStand(monster, p)))
                 {
-                    if (Leg(next.Position, free, budget - leg.CostFeet, true) is { } way && (exit == null || way.CostFeet < exit.CostFeet))
+                    if (Leg(over, free, budget - leg.CostFeet, true) is { } way && (exit == null || way.CostFeet < exit.CostFeet))
                         exit = way;
                 }
                 if (exit == null)
@@ -153,16 +159,16 @@ namespace Tracefinder.Combat
                 path.AddRange(leg.Squares.Skip(1));
                 best = [.. path, .. exit.Squares.Skip(1)];
                 budget -= leg.CostFeet;
-                at = next.Position;
+                at = over;
             }
-            return best == null ? none : (best, _order.Where(o => CanTrample(o) && best.Contains(o.Position)).ToList());
+            return best == null ? none : (best, _order.Where(o => CanTrample(o) && best.Any(p => o.Overlaps(p, monster.Width))).ToList());
         }
 
-        private IEnumerable<GridPos> Around(GridPos center)
+        private IEnumerable<GridPos> Around(GridPos center, int steps = 1)
         {
-            for (int x = center.X - 1; x <= center.X + 1; x++)
+            for (int x = center.X - steps; x <= center.X + steps; x++)
             {
-                for (int y = center.Y - 1; y <= center.Y + 1; y++)
+                for (int y = center.Y - steps; y <= center.Y + steps; y++)
                 {
                     GridPos pos = new(x, y);
                     if (pos != center && Grid.InBounds(pos))
@@ -222,15 +228,14 @@ namespace Tracefinder.Combat
             int cheapest = int.MaxValue;
             foreach ((GridPos pos, int feet) in StrideTargets())
             {
-                int distance = BattleGrid.DistanceFeet(pos, foe.Position);
-                if (feet < cheapest && Grid.HasLineOfSight(pos, foe.Position) && strikes.Any(s => distance <= AttackRules.MeleeReachFeet(s.Weapon)))
+                int distance = FeetFrom(monster, pos, foe);
+                if (feet < cheapest && BattleGrid.Square(pos, monster.Width).Any(p => Grid.HasLineOfSight(p, foe)) && strikes.Any(s => distance <= AttackRules.MeleeReachFeet(s.Weapon)))
                     (landing, cheapest) = (pos, feet);
             }
             if (landing is not GridPos destination)
                 return new ActionResult(false, "Cel jest za daleko na szarżę.");
 
-            MovePath path = Movement.CheapestPath(Grid, monster.Position, monster.SpeedFeet, destination,
-                pos => UnitAt(pos) is Combatant other && other.Side != monster.Side, pos => UnitAt(pos) != null, TerrainFor(monster));
+            MovePath path = PathFor(monster, monster.SpeedFeet, destination);
             string name = impaling ? "Impaling Charge" : "Pounce";
             monster.Actions.UseMainAction(cost);
             monster.Memory.LastAction = name;
@@ -281,7 +286,7 @@ namespace Tracefinder.Combat
             if (CheckCanAct(2) is ActionResult refused)
                 return refused;
             StrikeOption jaws = monster.Strikes.FirstOrDefault(s => s.Name == "Jaws");
-            if (jaws == null || !CanAttack(monster, foe) || BattleGrid.DistanceFeet(monster.Position, foe.Position) > LungeFeet || !Grid.HasLineOfSight(monster.Position, foe.Position))
+            if (jaws == null || !CanAttack(monster, foe) || BattleGrid.DistanceFeet(monster, foe) > LungeFeet || !Grid.HasLineOfSight(monster, foe))
                 return new ActionResult(false, "Cel jest poza zasięgiem.");
             monster.Actions.UseMainAction(2);
             return FinishStrike(monster, MakeStrike(monster, foe, jaws, StrikeSpec.Plain), " (Lunging Bite)");
@@ -342,7 +347,7 @@ namespace Tracefinder.Combat
 
         private IEnumerable<Combatant> CroakTargets(MonsterCombatant monster)
         {
-            return _order.Where(o => o.Side != monster.Side && !o.IsOut && !Separated(monster, o) && !o.Has(Condition.Frightened) && !o.IsImmune("mental") && BattleGrid.DistanceFeet(o.Position, monster.Position) <= CroakFeet);
+            return _order.Where(o => o.Side != monster.Side && !o.IsOut && !Separated(monster, o) && !o.Has(Condition.Frightened) && !o.IsImmune("mental") && BattleGrid.DistanceFeet(o, monster) <= CroakFeet);
         }
 
         public ActionResult UseCroak()
@@ -430,7 +435,7 @@ namespace Tracefinder.Combat
         {
             foreach (MonsterCombatant monster in _order.OfType<MonsterCombatant>().Where(m => m.Knack("formation") != null))
             {
-                bool closed = !monster.IsOut && _order.Count(o => o != monster && !o.IsOut && o.Side == monster.Side && BattleGrid.DistanceFeet(o.Position, monster.Position) <= 5) >= 2;
+                bool closed = !monster.IsOut && _order.Count(o => o != monster && !o.IsOut && o.Side == monster.Side && BattleGrid.DistanceFeet(o, monster) <= 5) >= 2;
                 bool has = monster.Effects.Any(e => e.Name == "Formation");
                 if (closed == has)
                     continue;

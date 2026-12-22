@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Tracefinder.Combat
 {
@@ -30,10 +31,21 @@ namespace Tracefinder.Combat
             int budgetFeet,
             Func<GridPos, bool> isBlocked,
             Func<GridPos, bool> isOccupied,
-            MoveTerrain terrain = null)
+            MoveTerrain terrain = null,
+            int width = 1)
         {
             Dictionary<GridPos, int> result = new();
-            Search(grid, start, budgetFeet, isBlocked, isOccupied, result, false, terrain);
+            Search(grid, [start], budgetFeet, isBlocked, isOccupied, result, false, terrain, width);
+            return result;
+        }
+
+        // Koszt drogi do każdego pola od najbliższego z pól startowych, bez zważania na jednostki
+        public static Dictionary<GridPos, int> Distances(BattleGrid grid, IReadOnlyCollection<GridPos> starts, int budgetFeet, int width)
+        {
+            Dictionary<GridPos, int> result = new();
+            Search(grid, starts, budgetFeet, _ => false, _ => false, result, false, null, width);
+            foreach (GridPos start in starts)
+                result[start] = 0;
             return result;
         }
 
@@ -45,12 +57,13 @@ namespace Tracefinder.Combat
             GridPos destination,
             Func<GridPos, bool> isBlocked,
             Func<GridPos, bool> isOccupied,
-            MoveTerrain terrain = null)
+            MoveTerrain terrain = null,
+            int width = 1)
         {
-            if (destination == start || isOccupied(destination))
+            if (destination == start || Any(destination, width, isOccupied))
                 return null;
 
-            SearchResult search = Search(grid, start, budgetFeet, isBlocked, isOccupied, null, true, terrain);
+            SearchResult search = Search(grid, [start], budgetFeet, isBlocked, isOccupied, null, true, terrain, width);
             (GridPos Pos, bool OddDiagonal)? best = null;
             int bestCost = int.MaxValue;
             foreach (bool oddDiagonal in new[] { false, true })
@@ -78,21 +91,26 @@ namespace Tracefinder.Combat
         }
 
         // Wspólne przeszukiwanie stanów (pole, parzystość przekątnej) dla Reachable i CheapestPath.
+        // Pole oznacza lewy górny róg kwadratu o boku width, a warunki dotyczą każdego pola pod nim.
         private static SearchResult Search(
             BattleGrid grid,
-            GridPos start,
+            IReadOnlyCollection<GridPos> starts,
             int budgetFeet,
             Func<GridPos, bool> isBlocked,
             Func<GridPos, bool> isOccupied,
             Dictionary<GridPos, int> result,
             bool trackPath,
-            MoveTerrain terrain)
+            MoveTerrain terrain,
+            int width)
         {
             terrain ??= new MoveTerrain(pos => grid[pos] == TerrainType.Difficult, false);
             SearchResult search = new();
-            search.Cost[(start, false)] = 0;
             PriorityQueue<(GridPos Pos, bool OddDiagonal, int Cost), int> queue = new();
-            queue.Enqueue((start, false, 0), 0);
+            foreach (GridPos start in starts)
+            {
+                search.Cost[(start, false)] = 0;
+                queue.Enqueue((start, false, 0), 0);
+            }
 
             while (queue.Count > 0)
             {
@@ -100,18 +118,18 @@ namespace Tracefinder.Combat
                 if (search.Cost[(pos, oddDiagonal)] < cost)
                     continue;
 
-                if (result != null && pos != start && !isOccupied(pos) && (!result.TryGetValue(pos, out int known) || cost < known))
+                if (result != null && !starts.Contains(pos) && !Any(pos, width, isOccupied) && (!result.TryGetValue(pos, out int known) || cost < known))
                     result[pos] = cost;
 
                 foreach ((int dx, int dy) in Directions)
                 {
                     GridPos next = new(pos.X + dx, pos.Y + dy);
-                    if (!CanEnter(grid, pos, next, terrain.OverWater) || isBlocked(next))
+                    if (!CanEnter(grid, pos, next, terrain.OverWater, width) || Any(next, width, isBlocked))
                         continue;
 
                     bool diagonal = dx != 0 && dy != 0;
                     int stepCost = diagonal && oddDiagonal ? 10 : BattleGrid.FeetPerSquare;
-                    if (terrain.IsDifficult(next))
+                    if (Any(next, width, terrain.IsDifficult))
                         stepCost += BattleGrid.FeetPerSquare;
 
                     int nextCost = cost + stepCost;
@@ -132,17 +150,35 @@ namespace Tracefinder.Combat
         }
 
         // Step to jedno pole, nie wolno nim wejść na trudny teren
-        public static List<GridPos> StepTargets(BattleGrid grid, GridPos start, Func<GridPos, bool> isOccupied, MoveTerrain terrain = null)
+        public static List<GridPos> StepTargets(BattleGrid grid, GridPos start, Func<GridPos, bool> isOccupied, MoveTerrain terrain = null, int width = 1)
         {
             terrain ??= new MoveTerrain(pos => grid[pos] == TerrainType.Difficult, false);
             List<GridPos> targets = new();
             foreach ((int dx, int dy) in Directions)
             {
                 GridPos next = new(start.X + dx, start.Y + dy);
-                if (CanEnter(grid, start, next, terrain.OverWater) && !terrain.IsDifficult(next) && !isOccupied(next))
+                if (CanEnter(grid, start, next, terrain.OverWater, width) && !Any(next, width, terrain.IsDifficult) && !Any(next, width, isOccupied))
                     targets.Add(next);
             }
             return targets;
+        }
+
+        private static bool Any(GridPos position, int width, Func<GridPos, bool> match)
+        {
+            return width == 1 ? match(position) : BattleGrid.Square(position, width).Any(match);
+        }
+
+        private static bool CanEnter(BattleGrid grid, GridPos from, GridPos to, bool overWater, int width)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                for (int y = 0; y < width; y++)
+                {
+                    if (!CanEnter(grid, new GridPos(from.X + x, from.Y + y), new GridPos(to.X + x, to.Y + y), overWater))
+                        return false;
+                }
+            }
+            return true;
         }
 
         // Nie da się ściąć rogu ściany ani filara po przekątnej

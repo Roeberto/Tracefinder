@@ -523,9 +523,12 @@ namespace Tracefinder.Tests
                 }
                 Assert.InRange(hero.Actions.MainActions, 0, 4);
                 Assert.All(e.Combatants, c => Assert.InRange(c.Health.CurrentHp, 0, c.Health.MaxHp));
-                List<GridPos> standing = e.Combatants.Where(c => !c.IsOut).Select(c => c.Position).ToList();
-                Assert.Equal(standing.Count, standing.Distinct().Count());
-                Assert.All(standing, p => Assert.True(grid.IsPassable(p)));
+                List<Combatant> standing = e.Combatants.Where(c => !c.IsOut && c.SwallowedBy == null).ToList();
+                foreach (IGrouping<GridPos, (GridPos Pos, Combatant Unit)> shared in standing.SelectMany(c => c.Cells.Select(p => (Pos: p, Unit: c))).GroupBy(c => c.Pos))
+                {
+                    Assert.True(shared.Count() == 1, $"{shared.Key}: {string.Join(", ", shared.Select(s => $"{s.Unit.Name} {s.Unit.Position} bok {s.Unit.Width}"))}\n{string.Join("\n", e.Log.TakeLast(6))}");
+                    Assert.True(grid.IsPassable(shared.Key) || shared.First().Unit.Flies || shared.First().Unit.HasModifier("fly"), $"{shared.Key} {shared.First().Unit.Name}");
+                }
             }
         }
 

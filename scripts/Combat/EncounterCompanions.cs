@@ -56,8 +56,12 @@ namespace Tracefinder.Combat
         {
             foreach (PlayerCombatant owner in _order.OfType<PlayerCombatant>().Where(p => p.HasCompanion && !p.Core.CompanionDown).ToList())
             {
-                if (NearestFree(owner.Position) is GridPos place)
-                    _order.Insert(_order.IndexOf(owner) + 1, new CompanionCombatant(owner.Companion, owner, place));
+                CompanionCombatant pet = new(owner.Companion, owner, owner.Position);
+                Fit(pet);
+                if (NearestFree(owner.Position, pet) is not GridPos place)
+                    continue;
+                pet.Position = place;
+                _order.Insert(_order.IndexOf(owner) + 1, pet);
             }
         }
 
@@ -81,7 +85,8 @@ namespace Tracefinder.Combat
             return free && pet.Actions.MainActions > 0;
         }
 
-        private GridPos? NearestFree(GridPos from)
+        // unit: kto ma się tam zmieścić; domyślnie ktoś na jedno pole
+        private GridPos? NearestFree(GridPos from, Combatant unit = null)
         {
             GridPos? best = null;
             (int, int) bestRank = default;
@@ -90,7 +95,7 @@ namespace Tracefinder.Combat
                 for (int y = 0; y < Grid.Height; y++)
                 {
                     GridPos pos = new(x, y);
-                    if (!Grid.IsPassable(pos) || UnitAt(pos) != null)
+                    if (unit == null ? !Grid.IsPassable(pos) || UnitAt(pos) != null : !CanStand(unit, pos))
                         continue;
                     // Pole za ścianą tylko wtedy, gdy nie ma innego
                     (int, int) rank = (Grid.HasLineOfSight(from, pos) ? 0 : 1, BattleGrid.DistanceFeet(pos, from));
@@ -151,12 +156,12 @@ namespace Tracefinder.Combat
         {
             if (target.IsOut || pet.IsPacified || pet.Has(Condition.Fleeing) || InPetReach(pet, target))
                 return false;
-            GridPos[] near = StrideTargets().Where(t => BattleGrid.DistanceFeet(t.Key, target.Position) <= 5)
+            GridPos[] near = StrideTargets().Where(t => BattleGrid.DistanceFeet(t.Key, target) <= 5)
                 .OrderBy(t => IsFlankedFrom(t.Key, pet, target) ? 0 : 1).ThenBy(t => t.Value).Select(t => t.Key).ToArray();
             return near.Length > 0 && Stride(near[0]).Success;
         }
 
-        private static bool InPetReach(Combatant pet, Combatant target) => BattleGrid.DistanceFeet(pet.Position, target.Position) <= 5;
+        private static bool InPetReach(Combatant pet, Combatant target) => BattleGrid.DistanceFeet(pet, target) <= 5;
 
         // Zwierzę zbliża się tak długo, jak ma akcje, i zostawia tyle, ile potrzeba na resztę rozkazu
         private bool Approach(CompanionCombatant pet, Combatant target, int keep)
@@ -178,14 +183,14 @@ namespace Tracefinder.Combat
                 return [];
             CompanionCombatant before = _commanded;
             _commanded = pet;
-            List<GridPos> cells = StrideTargets().Keys.Where(p => p != pet.Position).ToList();
+            List<GridPos> cells = StrideTargets().Keys.SelectMany(p => BattleGrid.Square(p, pet.Width)).Where(p => !pet.Covers(p)).Distinct().ToList();
             _commanded = before;
             return cells;
         }
 
         private void MoveCompanion(CompanionCombatant pet, GridPos point)
         {
-            Stride(point);
+            Stride(AnchorFor(pet, point));
             Combatant foe = _order.Where(o => CanAttack(pet, o) && InPetReach(pet, o)).OrderBy(o => o.Health.CurrentHp).FirstOrDefault();
             if (foe != null && PetActs(pet))
                 SendCompanion(pet, foe);
@@ -220,7 +225,7 @@ namespace Tracefinder.Combat
             void Slow(int feet, EffectEnd end, int turns) => target.AddEffect(new ActiveEffect { Name = pet.Name, Source = attacker, End = end, Turns = turns, Modifiers = { new EffectModifier("mod", ["speed"], -feet, "status") } });
             switch (pet.Companion.Type.Key)
             {
-                case "horse" when melee && attacker.Memory.LastAction == "Stride" && attacker.Memory.MovedFeet >= 10 && BattleGrid.DistanceFeet(pet.Position, attacker.Position) <= 5:
+                case "horse" when melee && attacker.Memory.LastAction == "Stride" && attacker.Memory.MovedFeet >= 10 && BattleGrid.DistanceFeet(pet, attacker) <= 5:
                     return Hurt(2 * DiceOf(strike), DamageTypeName(strike));
                 case "riding-drake":
                     return Hurt(Dice.Roll(4, dice), "fire");
@@ -278,7 +283,7 @@ namespace Tracefinder.Combat
         {
             foreach (ActiveEffect latch in mover.Effects.Where(e => e.Name == LatchName).ToList())
             {
-                if (CompanionOf(latch.Source) is { IsOut: false, IsHeld: false } pet && !InPetReach(pet, mover) && NearestFree(mover.Position) is GridPos place)
+                if (CompanionOf(latch.Source) is { IsOut: false, IsHeld: false } pet && !InPetReach(pet, mover) && NearestFree(mover.Position, pet) is GridPos place)
                 {
                     pet.Position = place;
                     Write($"{pet.Name} nie puszcza: {mover.Name}.");
@@ -297,8 +302,8 @@ namespace Tracefinder.Combat
                 return true;
             if (pet.Companion.Type.Key != "dromaeosaur" || !owner.HasModifier("support") || attacker != owner || !InPetReach(owner, target))
                 return false;
-            GridPos opposite = new(2 * target.Position.X - owner.Position.X, 2 * target.Position.Y - owner.Position.Y);
-            return Grid.InBounds(opposite) && Grid.IsPassable(opposite) && UnitAt(opposite) == null && BattleGrid.DistanceFeet(pet.Position, opposite) <= 10;
+            GridPos opposite = MirrorCell(owner, target);
+            return Grid.InBounds(opposite) && Grid.IsPassable(opposite) && UnitAt(opposite) == null && BattleGrid.DistanceFeet(pet, opposite) <= 10;
         }
 
         // Wąż: wróg w jego splotach nie reaguje na działania właściciela
@@ -458,7 +463,7 @@ namespace Tracefinder.Combat
             PetStrike(pet, target, "talon", null, 0);
             if (pet.IsOut || pet.CannotMove || State != EncounterState.InProgress)
                 return;
-            MovePath back = Movement.CheapestPath(Grid, pet.Position, pet.SpeedFeet / 2, start, p => UnitAt(p) is Combatant o && o.Side != pet.Side, p => UnitAt(p) != null, TerrainFor(pet));
+            MovePath back = PathFor(pet, pet.SpeedFeet / 2, start);
             if (back != null)
                 Write(MoveAlong(pet, back.Squares, false) ?? $"{pet.Name} odlatuje.");
         }
@@ -477,7 +482,7 @@ namespace Tracefinder.Combat
 
         private void Frighten(CompanionCombatant pet, Combatant target)
         {
-            if (BattleGrid.DistanceFeet(pet.Position, target.Position) > 30 && !CloseIn(pet, target) || !PetActs(pet) || BattleGrid.DistanceFeet(pet.Position, target.Position) > 30)
+            if (BattleGrid.DistanceFeet(pet, target) > 30 && !CloseIn(pet, target) || !PetActs(pet) || BattleGrid.DistanceFeet(pet, target) > 30)
                 return;
             pet.Actions.UseMainAction(1);
             int bonus = pet.Companion.Intimidation;

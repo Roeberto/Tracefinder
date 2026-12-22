@@ -79,7 +79,7 @@ namespace Tracefinder.Combat
         {
             if (unit.Knows("Triple Shot") && !first.IsOut)
                 return first;
-            return _order.Where(o => o != first && StrikeRefusal(unit, o, strike) == null).OrderBy(o => BattleGrid.DistanceFeet(unit.Position, o.Position)).FirstOrDefault();
+            return _order.Where(o => o != first && StrikeRefusal(unit, o, strike) == null).OrderBy(o => BattleGrid.DistanceFeet(unit, o)).FirstOrDefault();
         }
 
         // Jeden rzut porównany z dwoma celami. Uproszczenie: obrażenia losują się dla każdego celu osobno.
@@ -97,12 +97,12 @@ namespace Tracefinder.Combat
 
         private Combatant SwipeSecond(Combatant unit, Combatant first, StrikeOption strike)
         {
-            return _order.FirstOrDefault(o => o != first && BattleGrid.DistanceFeet(o.Position, first.Position) <= 5 && StrikeRefusal(unit, o, strike, true) == null);
+            return _order.FirstOrDefault(o => o != first && BattleGrid.DistanceFeet(o, first) <= 5 && StrikeRefusal(unit, o, strike, true) == null);
         }
 
         private Combatant BehindOf(Combatant unit, Combatant first)
         {
-            Combatant second = UnitAt(new GridPos(2 * first.Position.X - unit.Position.X, 2 * first.Position.Y - unit.Position.Y));
+            Combatant second = UnitAt(MirrorCell(unit, first));
             return second != null && CanAttack(unit, second) ? second : null;
         }
 
@@ -158,7 +158,7 @@ namespace Tracefinder.Combat
             foreach (GridPos pos in StepTargets())
             {
                 c.Unit.Position = pos;
-                int distance = _order.Where(o => o.Side != c.Unit.Side && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o.Position, pos)).DefaultIfEmpty(0).Min();
+                int distance = _order.Where(o => o.Side != c.Unit.Side && !o.IsOut).Select(o => BattleGrid.DistanceFeet(o, pos)).DefaultIfEmpty(0).Min();
                 if (distance > bestDistance && StrikeRefusal(c.Unit, c.Target, c.Strike) == null)
                     (best, bestDistance) = (pos, distance);
             }
@@ -177,8 +177,8 @@ namespace Tracefinder.Combat
 
         private GridPos? KickLanding(ActionContext c)
         {
-            List<GridPos> near = JumpCells(c.Unit, LeapFeet(c.Unit)).Where(p => BattleGrid.DistanceFeet(p, c.Target.Position) <= 5).ToList();
-            return near.Count == 0 ? null : near.OrderByDescending(p => IsFlankedFrom(p, c.Unit, c.Target)).ThenBy(p => BattleGrid.DistanceFeet(p, c.Unit.Position)).First();
+            List<GridPos> near = JumpCells(c.Unit, LeapFeet(c.Unit)).Where(p => BattleGrid.DistanceFeet(p, c.Target) <= 5).ToList();
+            return near.Count == 0 ? null : near.OrderByDescending(p => IsFlankedFrom(p, c.Unit, c.Target)).ThenBy(p => BattleGrid.DistanceFeet(p, c.Unit)).First();
         }
 
         private ActionResult FlyingKick(ActionContext c)
@@ -305,7 +305,7 @@ namespace Tracefinder.Combat
 
         private ActionResult TerrifyingHowl(ActionContext c)
         {
-            List<string> texts = Watchers(c.Unit).Where(f => BattleGrid.DistanceFeet(c.Unit.Position, f.Position) <= 30 && !c.Unit.Memory.Demoralized.Contains(f))
+            List<string> texts = Watchers(c.Unit).Where(f => BattleGrid.DistanceFeet(c.Unit, f) <= 30 && !c.Unit.Memory.Demoralized.Contains(f))
                 .ToList().Select(f => DemoralizeRoll(c.Unit, f, 0)).ToList();
             return Done(string.Join(" ", texts));
         }
@@ -314,7 +314,7 @@ namespace Tracefinder.Combat
         {
             int dc = 10 + SkillOf(c.Unit, SkillName.Intimidation);
             List<string> scared = new();
-            foreach (Combatant foe in Watchers(c.Unit).Where(f => BattleGrid.DistanceFeet(c.Unit.Position, f.Position) <= 15 && !f.IsImmune("mental")).ToList())
+            foreach (Combatant foe in Watchers(c.Unit).Where(f => BattleGrid.DistanceFeet(c.Unit, f) <= 15 && !f.IsImmune("mental")).ToList())
             {
                 Check.Result save = AbilitySave(c.Unit, foe, SaveType.Will, dc, against: "mental");
                 if (save.Degree >= DegreeOfSuccess.Success)

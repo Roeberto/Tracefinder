@@ -97,7 +97,7 @@ namespace Tracefinder.Combat
             }),
             Feat("Rebounding Toss", 2, StrikeNeed.Any, c => c.Encounter.ReboundingToss(c), flourish: true, refusal: c =>
                 !IsMeleeWeaponWith(c.Strike, w => w.HasTrait<ThrownTrait>()) ? "Potrzebna jest broń do rzucania."
-                : c.Target != null && BattleGrid.DistanceFeet(c.Unit.Position, c.Target.Position) <= 5 ? "Cel musi stać dalej, żeby broń odbiła się po rzucie." : null),
+                : c.Target != null && BattleGrid.DistanceFeet(c.Unit, c.Target) <= 5 ? "Cel musi stać dalej, żeby broń odbiła się po rzucie." : null),
 
             // ---------- barbarzyńca ----------
             Feat("Shake it Off", 1, StrikeNeed.None, c =>
@@ -232,7 +232,7 @@ namespace Tracefinder.Combat
                 Dice.DiceSize die = c.Player.Core.Cursebound >= 3 ? Dice.DiceSize.D8 : Dice.DiceSize.D6;
                 int amount = Dice.Roll(die, c.Unit.Level / 2);
                 // Uproszczenie: fala omija wrogów, bo gracz ustawiłby się tak samo
-                IEnumerable<string> healed = c.Encounter._order.Where(o => o.Side == c.Unit.Side && !o.IsUndead && !o.Health.IsDead && BattleGrid.DistanceFeet(o.Position, c.Unit.Position) <= 15)
+                IEnumerable<string> healed = c.Encounter._order.Where(o => o.Side == c.Unit.Side && !o.IsUndead && !o.Health.IsDead && BattleGrid.DistanceFeet(o, c.Unit) <= 15)
                     .ToList().Select(o => $"{o.Name} +{c.Encounter.HealUnit(o, amount)} HP");
                 return c.Encounter.Done($"{c.Unit.Name} rozlewa wody stworzenia: {string.Join(", ", healed.ToList())}.");
             })
@@ -319,8 +319,8 @@ namespace Tracefinder.Combat
         {
             int before = c.Unit.Actions.AttacksThisTurn;
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, new StrikeSpec { AttacksBefore = before });
-            Combatant second = _order.Where(o => o != c.Target && CanAttack(c.Unit, o) && BattleGrid.DistanceFeet(o.Position, c.Target.Position) <= 10 && Grid.HasLineOfSight(c.Target.Position, o.Position))
-                .OrderBy(o => BattleGrid.DistanceFeet(o.Position, c.Target.Position)).FirstOrDefault();
+            Combatant second = _order.Where(o => o != c.Target && CanAttack(c.Unit, o) && BattleGrid.DistanceFeet(o, c.Target) <= 10 && Grid.HasLineOfSight(c.Target, o))
+                .OrderBy(o => BattleGrid.DistanceFeet(o, c.Target)).FirstOrDefault();
             StrikeResult next = first.Hit && !c.Unit.IsOut && second != null ? MakeStrike(c.Unit, second, c.Strike, new StrikeSpec { AttacksBefore = before }) : null;
             return FinishPair(c, first, next);
         }
@@ -344,7 +344,7 @@ namespace Tracefinder.Combat
             string type = DragonDamage(c.Player) ?? "fire";
             int amount = Dice.Roll(Dice.DiceSize.D6, c.Unit.Level);
             HashSet<GridPos> cells = SpellCells(RageBreath, c.Target.Position, 1, 2);
-            List<string> texts = _order.Where(o => o != c.Unit && !o.IsOut && cells.Contains(o.Position)).ToList()
+            List<string> texts = _order.Where(o => o != c.Unit && !o.IsOut && o.IsIn(cells)).ToList()
                 .Select(o => BasicSave(c.Unit, o, SaveType.Reflex, c.Player.ClassDc, amount, type)).ToList();
             ActsHostile(c.Unit);
             return Done($"{c.Unit.Name} zieje smoczym gniewem: {string.Join("; ", texts)}.");
@@ -353,7 +353,7 @@ namespace Tracefinder.Combat
         private string ScouringRage(PlayerCombatant unit)
         {
             string type = unit.Knows("Dragon Instinct") ? DragonDamage(unit) ?? "fire" : unit.Knows("Spirit Instinct") ? "spirit" : unit.Strikes.FirstOrDefault()?.DamageTypeOr(unit.Strikes[0].Weapon.DamageType) ?? "bludgeoning";
-            List<string> texts = Watchers(unit).Where(f => BattleGrid.DistanceFeet(f.Position, unit.Position) <= 20).ToList()
+            List<string> texts = Watchers(unit).Where(f => BattleGrid.DistanceFeet(f, unit) <= 20).ToList()
                 .Select(f => BasicSave(unit, f, SaveType.Fortitude, unit.ClassDc, unit.Level, type)).ToList();
             return texts.Count > 0 ? $" Scouring Rage: {string.Join("; ", texts)}." : "";
         }
@@ -389,7 +389,7 @@ namespace Tracefinder.Combat
 
         private IEnumerable<Combatant> DisplayTargets(Combatant unit)
         {
-            return Watchers(unit).Where(f => BattleGrid.DistanceFeet(unit.Position, f.Position) <= 30 && !unit.Memory.Demoralized.Contains(f));
+            return Watchers(unit).Where(f => BattleGrid.DistanceFeet(unit, f) <= 30 && !unit.Memory.Demoralized.Contains(f));
         }
 
         private ActionResult DeimaticDisplay(ActionContext c)
@@ -454,7 +454,7 @@ namespace Tracefinder.Combat
             if (result.Hit && !c.Unit.IsOut)
             {
                 Combatant ally = _order.Where(o => o != c.Unit && o.Side == c.Unit.Side && !o.Health.IsDead && o.IsUndead == c.Unit.IsUndead && o.Health.CurrentHp < o.Health.MaxHp
-                    && BattleGrid.DistanceFeet(o.Position, c.Target.Position) <= 5).OrderBy(o => (double)o.Health.CurrentHp / o.Health.MaxHp).FirstOrDefault();
+                    && BattleGrid.DistanceFeet(o, c.Target) <= 5).OrderBy(o => (double)o.Health.CurrentHp / o.Health.MaxHp).FirstOrDefault();
                 if (ally != null)
                     extra = $" {ally.Name} odzyskuje {HealUnit(ally, amount)} HP.";
             }
@@ -621,7 +621,7 @@ namespace Tracefinder.Combat
                 ApplyCurse(cursed);
             foreach (PlayerCombatant oracle in _order.OfType<PlayerCombatant>().Where(u => u.Knows("Oracular Warning") && u.Core.Cursebound < MaxCurse(u)).ToList())
             {
-                List<Combatant> warned = _order.Where(o => o != oracle && o.Side == oracle.Side && !o.IsOut && BattleGrid.DistanceFeet(o.Position, oracle.Position) <= 20).ToList();
+                List<Combatant> warned = _order.Where(o => o != oracle && o.Side == oracle.Side && !o.IsOut && BattleGrid.DistanceFeet(o, oracle) <= 20).ToList();
                 if (warned.Count == 0)
                     continue;
                 int bonus = Math.Max(oracle.Core.Cursebound + 1, 2);

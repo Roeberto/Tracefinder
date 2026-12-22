@@ -182,7 +182,7 @@ namespace Tracefinder.UI
                 float progress = floater.Age / FloaterSeconds;
                 float alpha = Mathf.Clamp((1 - progress) * 2.5f, 0, 1);
                 float width = font.GetStringSize(floater.Text, HorizontalAlignment.Left, -1, fontSize).X;
-                Vector2 place = origin + (_shown[floater.Unit] + new Vector2(0.5f, 0.1f - 0.7f * progress - 0.5f * row)) * cell - new Vector2(width / 2, 0);
+                Vector2 place = origin + (_shown[floater.Unit] + new Vector2(0.5f * floater.Unit.Width, 0.1f - 0.7f * progress - 0.5f * row)) * cell - new Vector2(width / 2, 0);
                 DrawStringOutline(font, place, floater.Text, HorizontalAlignment.Left, -1, fontSize, 6, new Color(0, 0, 0, alpha));
                 DrawString(font, place, floater.Text, HorizontalAlignment.Left, -1, fontSize, new Color(floater.Color, alpha));
             }
@@ -419,7 +419,7 @@ namespace Tracefinder.UI
             // Drużyna widzi razem: pole jest odsłonięte, gdy widzi je ktokolwiek przytomny
             List<GridPos> viewers = _encounter.Combatants
                 .Where(c => c.Side == Tracefinder.Combat.Side.Party && !c.IsOut)
-                .Select(c => c.Position)
+                .SelectMany(c => c.Cells)
                 .ToList();
             if (viewers.Count == 0 || viewers.SequenceEqual(_visionFrom))
                 return;
@@ -526,14 +526,11 @@ namespace Tracefinder.UI
             return _encounter.Grid.InBounds(pos) && _encounter.Grid[pos] != TerrainType.Wall;
         }
 
-        // Jednostka zawsze zajmuje jedno pole, ale duże stwory widać z daleka
-        private static float ScaleOf(CreatureSize size) => size switch
+        // Bok żetonu w polach: duże stwory wypełniają swój kwadrat, a małe są tylko trochę większe od pola
+        private static float ScaleOf(Combatant unit) => unit.Width > 1 ? unit.Width * 1.15f : unit.UsesManeuvers ? BossScale : unit.Size switch
         {
             CreatureSize.Tiny => 1.0f,
             CreatureSize.Small => 1.25f,
-            CreatureSize.Large => 1.8f,
-            CreatureSize.Huge => 2.2f,
-            CreatureSize.Gargantuan => 2.6f,
             _ => TokenScale
         };
 
@@ -542,24 +539,26 @@ namespace Tracefinder.UI
             // Połkniętego nie widać
             if (unit.SwallowedBy != null)
                 return;
-            Vector2 center = origin + (_shown[unit] + new Vector2(0.5f, 0.5f)) * cell;
-            float size = cell * (unit.UsesManeuvers ? BossScale : ScaleOf(unit.Size));
+            Vector2 center = origin + (_shown[unit] + new Vector2(0.5f, 0.5f) * unit.Width) * cell;
+            float size = cell * ScaleOf(unit);
+            // Obwódka i pasek życia rosną razem z zajętym kwadratem
+            float space = cell * unit.Width;
             Texture2D token = MapArt.Token(unit.Token);
 
             // Obwódka strony, żeby ciemny żeton nie ginął na ciemnej podłodze
             if (!unit.IsOut)
             {
                 Color side = unit.Side == Tracefinder.Combat.Side.Party ? PartyBar : EnemyBar;
-                DrawArc(center, cell * 0.46f, 0, Mathf.Tau, 40, new Color(side, 0.85f), 1.5f, true);
+                DrawArc(center, space * 0.46f, 0, Mathf.Tau, 40, new Color(side, 0.85f), 1.5f, true);
             }
 
             if (unit == _encounter.Current && !unit.IsOut)
             {
-                DrawArc(center, cell * 0.52f, 0, Mathf.Tau, 48, new Color(0, 0, 0, 0.6f), 5, true);
-                DrawArc(center, cell * 0.52f, 0, Mathf.Tau, 48, ActiveRing, 2.5f, true);
+                DrawArc(center, space * 0.52f, 0, Mathf.Tau, 48, new Color(0, 0, 0, 0.6f), 5, true);
+                DrawArc(center, space * 0.52f, 0, Mathf.Tau, 48, ActiveRing, 2.5f, true);
             }
 
-            bool visible = _seen[unit.Position.X, unit.Position.Y];
+            bool visible = unit.Cells.Any(p => _seen[p.X, p.Y]);
             Color tint = unit.IsOut ? new Color(0.42f, 0.36f, 0.36f, 0.75f) : visible ? new Color(1, 1, 1) : new Color(0.62f, 0.62f, 0.68f);
             if (_flash.TryGetValue(unit, out float flash))
                 tint = tint.Lerp(new Color(1f, 0.25f, 0.2f, tint.A), flash / FlashSeconds);
@@ -572,7 +571,7 @@ namespace Tracefinder.UI
                 return;
 
             float fraction = (float)unit.Health.CurrentHp / Mathf.Max(unit.Health.MaxHp, 1);
-            Rect2 bar = new(center + new Vector2(-cell * 0.42f, cell * 0.38f), new Vector2(cell * 0.84f, Mathf.Max(cell * 0.09f, 4)));
+            Rect2 bar = new(center + new Vector2(-space * 0.42f, space * 0.38f), new Vector2(space * 0.84f, Mathf.Max(cell * 0.09f, 4)));
             DrawRect(bar.Grow(1), new Color(0, 0, 0, 0.85f));
             DrawRect(new Rect2(bar.Position, new Vector2(bar.Size.X * fraction, bar.Size.Y)), unit.Side == Tracefinder.Combat.Side.Party ? PartyBar : EnemyBar);
         }
@@ -582,11 +581,11 @@ namespace Tracefinder.UI
         {
             Combatant foe = _encounter.Combatants
                 .Where(c => c.Side != unit.Side && !c.IsOut)
-                .OrderBy(c => BattleGrid.DistanceFeet(c.Position, unit.Position))
+                .OrderBy(c => BattleGrid.DistanceFeet(c, unit))
                 .FirstOrDefault();
             if (foe == null)
                 return 0;
-            Vector2 direction = new(foe.Position.X - unit.Position.X, foe.Position.Y - unit.Position.Y);
+            Vector2 direction = new(foe.Position.X - unit.Position.X + (foe.Width - unit.Width) / 2f, foe.Position.Y - unit.Position.Y + (foe.Width - unit.Width) / 2f);
             return direction.Angle() + Mathf.Pi / 2;
         }
 

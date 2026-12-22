@@ -193,7 +193,7 @@ namespace Tracefinder.Tests
             PlayerCombatant hero = Hero(6, 5);
             Encounter e = Fight(tiger, hero);
             Assert.True(e.UseCharge(hero).Success);
-            Assert.True(BattleGrid.DistanceFeet(tiger.Position, hero.Position) <= 5);
+            Assert.True(BattleGrid.DistanceFeet(tiger, hero) <= 5);
             Assert.Equal((2, 1), (tiger.Actions.MainActions, tiger.Actions.AttacksThisTurn));
         }
 
@@ -349,7 +349,7 @@ namespace Tracefinder.Tests
             {
                 MonsterCombatant monster = Monster(name, 2, 5);
                 bool close = name is "Cave Worm" or "Tyrannosaurus" or "Wrathspawn" or "Mukradi";
-                int x = close ? 3 : name == "Riding Horse" ? 20 : 6;
+                int x = close ? 3 : name == "Riding Horse" ? 20 : name.EndsWith("Dragon (Young)") ? 7 : 6;
                 Encounter e = Fight(monster, Hero(x, 5), Hero(x, 6));
                 // Smoki zaczynają od zionięcia, a tu chodzi o to, co robią bez niego
                 foreach (MonsterBurst burst in monster.Statblock.Bursts)

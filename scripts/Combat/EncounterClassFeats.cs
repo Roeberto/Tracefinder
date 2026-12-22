@@ -31,7 +31,7 @@ namespace Tracefinder.Combat
             }, range: 1000),
             Feat("Underhanded Assault", 2, StrikeNeed.Melee, c => c.Encounter.UnderhandedAssault(c), range: 1000, refusal: c =>
                 c.Target == null ? null
-                : !c.Encounter._order.Any(a => a != c.Unit && a.Side == c.Unit.Side && !a.IsOut && BattleGrid.DistanceFeet(a.Position, c.Target.Position) <= 5) ? "Obok celu musi stać sojusznik."
+                : !c.Encounter._order.Any(a => a != c.Unit && a.Side == c.Unit.Side && !a.IsOut && BattleGrid.DistanceFeet(a, c.Target) <= 5) ? "Obok celu musi stać sojusznik."
                 : c.Unit.IsProne || c.Unit.CannotMove || c.Encounter.PathNextTo(c.Unit, c.Target, SneakFeet(c.Unit)) == null ? "Nie da się tam podkraść." : null),
             Feat("Shove Down", 0, StrikeNeed.None, c => c.Encounter.ShoveDown(c), target: ActionTarget.None, refusal: c =>
                 c.Unit.Memory.LastAction == "Maneuver" && c.Unit.Memory.Shoved is { IsOut: false, IsProne: false } ? null : "Ostatnią akcją musi być udany Shove."),
@@ -175,7 +175,7 @@ namespace Tracefinder.Combat
             if (spec.IsReaction || attacker.Side == target.Side || !target.Knows("Sidestep") || !CanReact(target))
                 return;
             Combatant other = _order.FirstOrDefault(o => o != target && o != attacker && o.Side != target.Side && !o.IsOut
-                && BattleGrid.DistanceFeet(o.Position, target.Position) <= 5 && StrikeReach(attacker, o, strike).Refusal == null);
+                && BattleGrid.DistanceFeet(o, target) <= 5 && StrikeReach(attacker, o, strike).Refusal == null);
             if (other == null)
                 return;
             int before = Math.Max(attacker.Actions.AttacksThisTurn - 1, 0);
@@ -218,7 +218,7 @@ namespace Tracefinder.Combat
                 blessing.Modifiers.Add(new EffectModifier("temp", [], critical ? attacker.Level : attacker.Level / 2));
                 attacker.AddEffect(blessing);
             }
-            if (critical && melee && target is PlayerCombatant druid && druid.Knows("Storm Retribution") && BattleGrid.DistanceFeet(attacker.Position, target.Position) <= 5)
+            if (critical && melee && target is PlayerCombatant druid && druid.Knows("Storm Retribution") && BattleGrid.DistanceFeet(attacker, target) <= 5)
                 _pending.Enqueue(() => StormRetribution(druid, attacker));
             return text;
         }
@@ -248,7 +248,7 @@ namespace Tracefinder.Combat
             if (mover.IsProne)
                 return false;
             foreach (Combatant monk in _order.Where(m => m.Stance?.Feat == "Tangled Forest Stance" && m.Side != mover.EffectiveSide && !m.IsOut && !m.IsHelpless && !m.Has(Condition.Stunned)
-                && BattleGrid.DistanceFeet(m.Position, mover.Position) <= 5))
+                && BattleGrid.DistanceFeet(m, mover) <= 5))
             {
                 if (!mover.Memory.Entangled.Add((monk, Round, mover.Actions.MainActions)))
                     continue;
@@ -509,7 +509,7 @@ namespace Tracefinder.Combat
             foreach (Combatant ally in Inspired(bard, song).Where(a => !a.IsProne && !a.CannotMove).ToList())
             {
                 Combatant foe = NearestVisibleFoe(ally, 1000);
-                if (foe == null || BattleGrid.DistanceFeet(ally.Position, foe.Position) <= 5 || PathNextTo(ally, foe, ally.SpeedFeet) is not MovePath path)
+                if (foe == null || BattleGrid.DistanceFeet(ally, foe) <= 5 || PathNextTo(ally, foe, ally.SpeedFeet) is not MovePath path)
                     continue;
                 ally.Actions.UseReaction();
                 Write(MoveAlong(ally, path.Squares, false) ?? $"Courageous Advance! {ally.Name} rusza na {foe.Name}: {path.CostFeet} stóp.");
@@ -527,7 +527,7 @@ namespace Tracefinder.Combat
             {
                 _pending.Enqueue(() =>
                 {
-                    if (!CanReact(cleric) || cleric.IsProne || cleric.CannotMove || !fallen.IsOut || BattleGrid.DistanceFeet(cleric.Position, fallen.Position) <= 5
+                    if (!CanReact(cleric) || cleric.IsProne || cleric.CannotMove || !fallen.IsOut || BattleGrid.DistanceFeet(cleric, fallen) <= 5
                         || PathNextTo(cleric, fallen, cleric.SpeedFeet + 10) is not MovePath path)
                         return;
                     cleric.Actions.UseReaction();
@@ -562,7 +562,7 @@ namespace Tracefinder.Combat
 
         private bool InDespair(Combatant unit)
         {
-            return _order.Any(c => c.Side != unit.Side && !c.IsOut && c.Knows("Aura of Despair") && BattleGrid.DistanceFeet(c.Position, unit.Position) <= ChampionAura(c));
+            return _order.Any(c => c.Side != unit.Side && !c.IsOut && c.Knows("Aura of Despair") && BattleGrid.DistanceFeet(c, unit) <= ChampionAura(c));
         }
 
         // Aura of Courage: strach sojuszników słabnie na końcu tury championa
@@ -570,7 +570,7 @@ namespace Tracefinder.Combat
         {
             if (champion.IsOut || !champion.Knows("Aura of Courage"))
                 return;
-            foreach (Combatant ally in _order.Where(a => a != champion && a.Side == champion.Side && !a.IsOut && BattleGrid.DistanceFeet(a.Position, champion.Position) <= ChampionAura(champion)))
+            foreach (Combatant ally in _order.Where(a => a != champion && a.Side == champion.Side && !a.IsOut && BattleGrid.DistanceFeet(a, champion) <= ChampionAura(champion)))
                 ally.SetLingering(Condition.Frightened, Math.Max(ally.LingeringValue(Condition.Frightened) - 1, 0));
         }
 
@@ -583,7 +583,7 @@ namespace Tracefinder.Combat
         private Combatant BlockerFor(Combatant target)
         {
             return CanBlock(target) ? target
-                : _order.FirstOrDefault(a => a != target && a.Side == target.Side && a.Knows("Shield Warden") && CanBlock(a) && BattleGrid.DistanceFeet(a.Position, target.Position) <= 5);
+                : _order.FirstOrDefault(a => a != target && a.Side == target.Side && a.Knows("Shield Warden") && CanBlock(a) && BattleGrid.DistanceFeet(a, target) <= 5);
         }
 
         // ---------- łowca i inicjatywa ----------
@@ -634,8 +634,8 @@ namespace Tracefinder.Combat
             if (!ranger.Knows("Favored Prey") || !ranger.Knows("Hunt Prey"))
                 return;
             // Uproszczenie: dane nie zapisują wybranego rodzaju, więc działa każdy z listy
-            Combatant prey = Watchers(ranger).OfType<MonsterCombatant>().Where(m => m.Statblock.Traits.Any(t => t is "animal" or "beast" or "dragon" or "fungus" or "plant") && Grid.HasLineOfSight(ranger.Position, m.Position))
-                .OrderBy(m => BattleGrid.DistanceFeet(m.Position, ranger.Position)).FirstOrDefault();
+            Combatant prey = Watchers(ranger).OfType<MonsterCombatant>().Where(m => m.Statblock.Traits.Any(t => t is "animal" or "beast" or "dragon" or "fungus" or "plant") && Grid.HasLineOfSight(ranger, m))
+                .OrderBy(m => BattleGrid.DistanceFeet(m, ranger)).FirstOrDefault();
             if (prey == null)
                 return;
             ranger.Memory.Prey = prey;

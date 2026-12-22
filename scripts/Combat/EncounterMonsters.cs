@@ -33,7 +33,7 @@ namespace Tracefinder.Combat
             {
                 foreach (MonsterAura aura in monster.Statblock.Auras)
                 {
-                    if (unit.IsOut || monster.Withstood(aura, unit) || BattleGrid.DistanceFeet(monster.Position, unit.Position) > aura.Feet)
+                    if (unit.IsOut || monster.Withstood(aura, unit) || BattleGrid.DistanceFeet(monster, unit) > aura.Feet)
                         continue;
                     bool fear = aura.Name == "Frightful Presence";
                     if (unit.HasImmunity(fear ? "fear-effects" : "olfactory") || fear && unit.HasImmunity("mental"))
@@ -98,7 +98,7 @@ namespace Tracefinder.Combat
                 result.SneakAttack = true;
                 extras += " Sneak Attack.";
             }
-            if (monster.Statblock.PackAttack != null && _order.Count(c => c != monster && !c.IsOut && c.Side == monster.Side && BattleGrid.DistanceFeet(c.Position, target.Position) <= 5) >= 2)
+            if (monster.Statblock.PackAttack != null && _order.Count(c => c != monster && !c.IsOut && c.Side == monster.Side && BattleGrid.DistanceFeet(c, target) <= 5) >= 2)
             {
                 bonus += DiceFormula.Roll(monster.Statblock.PackAttack);
                 extras += " Pack Attack.";
@@ -262,14 +262,14 @@ namespace Tracefinder.Combat
         {
             (GridPos Point, int Score)? best = null;
             SpellArea area = spell.AreaAt(rank, actions);
-            IEnumerable<GridPos> aims = area.Shape == "emanation" ? [unit.Position] : _order.Where(c => CanAttack(unit, c)).Select(c => c.Position);
+            IEnumerable<GridPos> aims = area.Shape == "emanation" ? [unit.Position] : _order.Where(c => CanAttack(unit, c)).Select(AimCell);
             foreach (GridPos aim in aims.ToList())
             {
                 if (area.Shape != "emanation" && SpellPointRefusal(spell, aim, rank, actions) != null)
                     continue;
                 HashSet<GridPos> cells = SpellCells(spell, aim, rank, actions);
                 int score = 0;
-                foreach (Combatant other in _order.Where(c => !c.IsOut && cells.Contains(c.Position) && Includes(spell, unit, c)))
+                foreach (Combatant other in _order.Where(c => !c.IsOut && c.IsIn(cells) && Includes(spell, unit, c)))
                     score += CanAttack(unit, other) ? 2 : -3;
                 if (score > 0 && (best == null || score > best.Value.Score))
                     best = (aim, score);
@@ -330,7 +330,7 @@ namespace Tracefinder.Combat
                 }
                 if (SpellTargetRefusal(spell, foe, known.Rank, spell.Actions) != null)
                     continue;
-                point = foe.Position;
+                point = AimCell(foe);
                 return known;
             }
             return null;
