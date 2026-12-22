@@ -1,0 +1,717 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.RegularExpressions;
+using Tracefinder.Character;
+using Tracefinder.Gameplay;
+using Tracefinder.Items;
+
+namespace Tracefinder.Combat
+{
+    // Stałe zdolności klas i featów, które wpływają na ataki, obrażenia i rzuty obronne. Źródło: dane Foundry (class-features, feats, actions/class).
+    public partial class Encounter
+    {
+        private const int RageRounds = 10;
+        private const int ChampionAuraFeet = 15;
+
+        private static int Steps(int level, params int[] thresholds) => thresholds.Count(t => level >= t);
+
+        // ---------- efekty ----------
+
+        // turns przy SourceTurnEnd: 1 to koniec najbliższej tury źródła, 2 koniec kolejnej
+        private static ActiveEffect Timed(string name, Combatant source, EffectEnd end, int turns = 1)
+        {
+            return new ActiveEffect { Name = name, Source = source, End = end, Turns = turns };
+        }
+
+        // „Do końca twojej następnej tury”: w swojej turze licznik obejmuje też bieżącą
+        private int UntilNextTurnEnd(Combatant source) => Current == source ? 2 : 1;
+
+        private void Afflict(Combatant target, Combatant source, string name, Condition condition, int value, EffectEnd end, int turns)
+        {
+            if (target.IsOut)
+                return;
+            ActiveEffect effect = Timed(name, source, end, turns);
+            effect.Conditions[condition] = value;
+            target.AddEffect(effect);
+        }
+
+        private static void AddModifier(Combatant target, Combatant source, string name, EffectEnd end, int turns, string stat, int value, string bonusType)
+        {
+            ActiveEffect effect = Timed(name, source, end, turns);
+            effect.Modifiers.Add(new EffectModifier("mod", [stat], value, bonusType));
+            target.AddEffect(effect);
+        }
+
+        private static void Bleed(Combatant target, string formula, string type = "bleed")
+        {
+            if (!target.IsOut && !target.IsImmune(type))
+                target.Persistent[type] = new PersistentDamage(type, formula);
+        }
+
+        // Rzut obronny przeciw zdolności, a nie zaklęciu. Incapacitation chroni cele o wyższym poziomie niż używający.
+        private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
+        {
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against), dc);
+            target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
+            roll = UpgradeSave(target, save, roll, false);
+            if (incapacitation && target.Level > source.Level)
+                roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
+            return roll;
+        }
+
+        private static int DcOf(Combatant unit) => unit is PlayerCombatant player ? player.ClassDc : 14 + unit.Level;
+
+        // ---------- rzuty obronne ----------
+
+        private static readonly Regex BetterSave = new(@"success (?:on|at) an? (Fortitude|Reflex|Will) save, you get a critical success instead", RegexOptions.Compiled);
+        private static readonly Dictionary<string, SaveType[]> SaveFeatures = OptionData.ClassFeatures
+            .Where(f => f.Name != "Warpriest" && f.Text != null)
+            .Select(f => (f.Name, Saves: BetterSave.Matches(f.Text).Select(m => Enum.Parse<SaveType>(m.Groups[1].Value)).ToArray()))
+            .Where(f => f.Saves.Length > 0).GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.First().Saves);
+
+        // Evasion, Juggernaut, Resolve i Bravery: sukces liczy się jak krytyczny
+        private static Check.Result UpgradeSave(Combatant unit, SaveType save, Check.Result roll, bool fear)
+        {
+            if (roll.Degree != DegreeOfSuccess.Success || unit is not PlayerCombatant player)
+                return roll;
+            // Juggernaut Mutagen od stopnia Greater
+            if (unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains(save.ToString().ToLowerInvariant())))
+                return roll with { Degree = DegreeOfSuccess.CriticalSuccess };
+            bool better = player.Build.Options.Any(o => SaveFeatures.TryGetValue(o.Name, out SaveType[] saves) && saves.Contains(save))
+                || player.Knows("Path to Perfection") && player.Build.HasRoll("path-to-perfection:" + save.ToString().ToLowerInvariant())
+                || fear && save == SaveType.Will && player.Knows("Bravery");
+            return better ? roll with { Degree = DegreeOfSuccess.CriticalSuccess } : roll;
+        }
+
+        // Charmed Life i Divine Grace: +2 do rzutu, gdy zamienia to porażkę w coś lepszego
+        private Check.Result TrySaveReaction(Combatant unit, Check.Result roll, bool againstSpell)
+        {
+            string name = unit.Knows("Charmed Life") ? "Charmed Life" : againstSpell && unit.Knows("Divine Grace") ? "Divine Grace" : null;
+            if (name == null || !CanReact(unit, evenRestrained: true))
+                return roll;
+            Check.Result better = Check.Evaluate(roll.Natural, roll.Total + 2, roll.Dc);
+            if (better.Degree <= roll.Degree)
+                return roll;
+            unit.Actions.UseReaction();
+            Write($"{unit.Name}: {name} poprawia rzut obronny.");
+            if (name == "Charmed Life" && better.Degree >= DegreeOfSuccess.Success)
+                GainPanache(unit, true);
+            return better;
+        }
+
+        // ---------- inicjatywa ----------
+
+        private void UseInitiativeFeatures()
+        {
+            ApplyArmorRunes();
+            foreach (Combatant unit in _order.ToList())
+            {
+                if (unit.Knows("Vivacious Speed"))
+                    AddModifier(unit, unit, "Vivacious Speed", EffectEnd.Never, 0, "speed", PanacheSpeed(unit) / 10 * 5, "status");
+                if (unit is PlayerCombatant player && unit.Knows("Quick-Tempered") && player.Core.EquippedArmor?.Category != ArmorCategory.Heavy)
+                    Write(EnterRage(player));
+                if (unit.Knows("Battle Cry") && NearestVisibleFoe(unit, 60) is Combatant shaken)
+                    Write($"Battle Cry! {DemoralizeRoll(unit, shaken, 0)}");
+            }
+        }
+
+        private Combatant NearestVisibleFoe(Combatant unit, int feet)
+        {
+            return _order.Where(c => c.Side != unit.Side && !c.IsOut && !c.IsHiddenFrom(unit)
+                    && BattleGrid.DistanceFeet(unit.Position, c.Position) <= feet && Grid.HasLineOfSight(unit.Position, c.Position))
+                .OrderBy(c => BattleGrid.DistanceFeet(unit.Position, c.Position)).FirstOrDefault();
+        }
+
+        // ---------- barbarzyńca ----------
+
+        private string EnterRage(PlayerCombatant unit)
+        {
+            ActiveEffect rage = Timed(Combatant.RageName, unit, EffectEnd.SourceTurnStart, RageRounds);
+            int temporary = 0;
+            if (unit.Memory.RageCooldown <= 0)
+            {
+                temporary = unit.Level + unit.Core.AbilityModifier(AbilityScore.Constitution);
+                unit.Memory.RageCooldown = RageRounds;
+            }
+            rage.Modifiers.Add(new EffectModifier("temp", [], temporary));
+            if (unit.Knows("Giant Instinct"))
+                rage.Conditions[Condition.Clumsy] = 1;
+            if (unit.Knows("Raging Resistance"))
+            {
+                int resisted = 3 + unit.Core.AbilityModifier(AbilityScore.Constitution);
+                foreach (string type in RagingResistances(unit))
+                    rage.Modifiers.Add(new EffectModifier("res", [type], resisted));
+            }
+            unit.AddEffect(rage);
+            string healed = "";
+            if (unit.Knows("Superstition Instinct") && unit.Memory.UsedThisFight.Add("superstition"))
+                healed = $", leczy {HealUnit(unit, temporary, false)} HP";
+            string scoured = unit.Knows("Scouring Rage") ? ScouringRage(unit) : "";
+            return $"{unit.Name} wpada w szał: {temporary} tymczasowych HP{healed}.{scoured}";
+        }
+
+        // Spirit i Superstition chronią przed źródłem obrażeń, a nie typem, więc tu tylko pustka
+        private static IEnumerable<string> RagingResistances(PlayerCombatant unit)
+        {
+            if (unit.Knows("Animal Instinct"))
+                return ["piercing", "slashing"];
+            if (unit.Knows("Fury Instinct"))
+                return ["bludgeoning", "piercing", "slashing"];
+            if (unit.Knows("Giant Instinct"))
+                return ["bludgeoning", "fire"];
+            if (unit.Knows("Dragon Instinct"))
+                return ["piercing", DragonDamage(unit) ?? "fire"];
+            return ["void"];
+        }
+
+        private static string DragonDamage(PlayerCombatant unit)
+        {
+            BuildChoice choice = unit.Build.Choices.FirstOrDefault(c => c.Definition.Flag == "dragon");
+            return choice?.Definition.Options?.FirstOrDefault(o => o.Value == choice.Value)?.Properties?.GetValueOrDefault("damageType");
+        }
+
+        // Obrażenia z szału według instynktu na poziomach 1, 7 (specjalizacja) i 15 (większa specjalizacja)
+        private (int Amount, string Type) RageDamage(PlayerCombatant unit, StrikeOption strike)
+        {
+            int tier = unit.Level >= 15 ? 2 : unit.Level >= 7 ? 1 : 0;
+            (int[] amounts, string type) =
+                unit.Knows("Dragon Instinct") ? (new[] { 4, 8, 16 }, DragonDamage(unit))
+                : unit.Knows("Fury Instinct") ? (new[] { 3, 7, 13 }, null)
+                : unit.Knows("Spirit Instinct") ? (new[] { 3, 7, 13 }, "spirit")
+                : unit.Knows("Superstition Instinct") ? (new[] { 3, 7, 13 }, null)
+                : unit.Knows("Giant Instinct") && strike.Carried != null ? (new[] { 6, 10, 18 }, null)
+                : unit.Knows("Animal Instinct") && UnarmedAttacks.IsAnimalAttack(strike.Weapon) ? (new[] { 2, 5, 12 }, null)
+                : (new[] { 2, 2, 2 }, (string)null);
+            int amount = strike.Weapon.HasTrait<AgileTrait>() ? amounts[tier] / 2 : amounts[tier];
+            // Mighty Rage: pierwszy cios po Quick-Tempered dostaje te obrażenia dwa razy
+            if (Round == 1 && Current == unit && unit.Knows("Mighty Rage") && unit.Memory.UsedThisFight.Add("mighty-rage"))
+                amount *= 2;
+            return (amount, type);
+        }
+
+        // ---------- zawadiaka ----------
+
+        private static int PanacheSpeed(Combatant unit) => unit.Knows("Vivacious Speed") ? 10 + 5 * Steps(unit.Level, 7, 11, 15, 19) : 5;
+
+        private void GainPanache(Combatant unit, bool brief = false)
+        {
+            if (!unit.Knows("Panache") || unit.Effects.Any(e => e.Name == Combatant.PanacheName && e.End == EffectEnd.Never))
+                return;
+            RemoveWhere(unit, e => e.Name == Combatant.PanacheName);
+            ActiveEffect panache = brief ? Timed(Combatant.PanacheName, unit, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(unit)) : Timed(Combatant.PanacheName, unit, EffectEnd.Never, 0);
+            panache.Modifiers.Add(new EffectModifier("mod", ["speed"], PanacheSpeed(unit), "status"));
+            unit.AddEffect(panache);
+            unit.Memory.GainedPanache = true;
+        }
+
+        // Akcje, które dają panache przy stylu tej postaci
+        private static HashSet<string> BravadoActions(Combatant unit)
+        {
+            HashSet<string> actions = new();
+            if (!unit.Knows("Panache"))
+                return actions;
+            actions.Add("Tumble Through");
+            if (unit.Knows("Battledancer"))
+                actions.Add("Perform");
+            if (unit.Knows("Braggart"))
+                actions.Add("Demoralize");
+            if (unit.Knows("Fencer"))
+                actions.UnionWith(["Feint", "Create a Diversion"]);
+            if (unit.Knows("Gymnast"))
+                actions.UnionWith(["Grapple", "Reposition", "Shove", "Trip"]);
+            if (unit.Knows("Rascal"))
+                actions.Add("Dirty Trick");
+            if (unit.Knows("Wit"))
+                actions.Add("Bon Mot");
+            return actions;
+        }
+
+        private static int StylishBonus(Combatant unit) => unit.Knows("Stylish Combatant") ? 1 : 0;
+
+        // Sukces daje panache, a zwykła porażka panache tylko do końca następnej tury
+        private string Bravado(Combatant unit, string action, DegreeOfSuccess degree)
+        {
+            if (!BravadoActions(unit).Contains(action) || degree == DegreeOfSuccess.CriticalFailure || unit.HasPanache && degree < DegreeOfSuccess.Success)
+                return "";
+            GainPanache(unit, degree == DegreeOfSuccess.Failure);
+            return $" {unit.Name} zyskuje panache.";
+        }
+
+        // Broń, z którą działa Precise Strike
+        private static bool IsPreciseWeapon(Equipment.Weapon weapon, bool thrown)
+        {
+            return weapon.Kind == WeaponKind.Melee && !thrown && (weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>());
+        }
+
+        private static int PreciseStrikeDamage(Combatant unit, bool finisher)
+        {
+            int steps = Steps(unit.Level, 5, 9, 13, 17);
+            return finisher ? Dice.Roll(Dice.DiceSize.D6, 2 + steps) : 2 + steps;
+        }
+
+        // ---------- śledczy ----------
+
+        private static bool UsesStratagem(Combatant attacker, Combatant target, Equipment.Weapon weapon, bool ranged)
+        {
+            return attacker is PlayerCombatant && attacker.Memory.StratagemTarget == target
+                && (ranged && weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>());
+        }
+
+        // Inteligencja zamiast Siły albo Zręczności, jeśli jest wyższa
+        private static int StratagemBonus(PlayerCombatant unit, Equipment.Weapon weapon, bool thrown)
+        {
+            return Math.Max(unit.Core.AbilityModifier(AbilityScore.Intelligence) - unit.Core.AbilityModifier(unit.Core.AttackAbility(weapon, thrown)), 0);
+        }
+
+        // ---------- premie do ataku i obrażeń ----------
+
+        // Premie sytuacyjne nie sumują się ze sobą ani z tymi z efektów, kary dodają się osobno
+        private int SituationalAttack(Combatant attacker, Combatant target, Equipment.Weapon weapon, StrikeSpec spec, ref string extras)
+        {
+            int best = Math.Max(spec.AttackModifier, 0);
+            if (weapon.HasTrait<SweepTrait>() && attacker.Memory.AttackedThisTurn.Any(t => t != target))
+                best = Math.Max(best, 1);
+            if (weapon.HasTrait<BackswingTrait>() && attacker.Memory.MissedWith == weapon)
+                best = Math.Max(best, 1);
+            int aided = AidFor(attacker, ref extras);
+            best = Math.Max(best, aided);
+            (int assisted, int whispered) = UseMarks(attacker, target);
+            best = Math.Max(best, assisted);
+            int own = attacker.CircumstanceBonus("attack");
+            int penalty = Math.Min(spec.AttackModifier, 0) + Math.Min(aided, 0);
+            penalty -= attacker.Effects.Where(e => e.Source == target).Select(e => e.AttackPenaltyToSource).DefaultIfEmpty(0).Max();
+            return Math.Max(best - own, 0) + penalty + whispered;
+        }
+
+        // Outwit daje zdobyczy łowcy gorsze ataki na niego
+        private static int ArmorAgainst(Combatant attacker, Combatant target)
+        {
+            if (target.Memory.Prey != attacker || !target.Knows("Outwit"))
+                return 0;
+            return target.Knows("Masterful Hunter (Outwit)") ? 2 : 1;
+        }
+
+        private int StrikeBonusDamage(
+            Combatant attacker, Combatant target, StrikeOption strike, int attacksBefore, bool stratagem, StrikeSpec spec,
+            int weaponDice, StrikeResult result, List<DamagePart> typed, ref string extras)
+        {
+            Equipment.Weapon weapon = strike.Weapon;
+            bool ranged = result.Thrown || weapon.Kind == WeaponKind.Ranged;
+            int bonus = 0;
+
+            if (result.OffGuard && QualifiesForSneakAttack(attacker, target, weapon))
+            {
+                bonus += Dice.Roll(Dice.DiceSize.D6, attacker.SneakAttackDice);
+                result.SneakAttack = true;
+                extras += " Sneak Attack.";
+            }
+            if (weapon.HasTrait<BackstabberTrait>() && result.OffGuard)
+                bonus += (strike.RuneSource?.PotencyRune ?? 0) >= 3 ? 2 : 1;
+            if (weapon.HasTrait<ForcefulTrait>() && !spec.IsReaction)
+                bonus += Math.Min(attacksBefore, 2) * weaponDice;
+            // Twin: druga taka sama broń w tej samej turze bije mocniej
+            if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
+                bonus += weaponDice;
+            typed.AddRange(RuneDamage(strike, target));
+            if (attacker is MonsterCombatant monster && strike.Monster != null)
+                bonus += MonsterStrikeDamage(monster, target, strike, result, typed, ref extras);
+
+            foreach ((int amount, string type) in target.Effects.Where(e => e.Source == attacker).Select(e => e.SourceDamage).Where(d => d.Amount > 0))
+            {
+                if (type == null)
+                    bonus += amount;
+                else
+                    typed.Add(new DamagePart(amount, type));
+            }
+            if (attacker is not PlayerCombatant player || player.Form != null)
+                return bonus;
+
+            if (player.IsRaging && (!ranged || result.Thrown && player.Knows("Raging Thrower")))
+            {
+                (int amount, string type) = RageDamage(player, strike);
+                if (type != null)
+                    typed.Add(new DamagePart(amount, type));
+                else
+                    bonus += amount;
+            }
+            if (player.Memory.Prey == target && player.Knows("Precision"))
+            {
+                int hits = player.Memory.PreyHits++;
+                int dice = hits == 0 ? 1 + Steps(player.Level, 11, 19)
+                    : !player.Knows("Masterful Hunter (Precision)") ? 0
+                    : hits == 1 ? 1 + Steps(player.Level, 19) : hits == 2 ? Steps(player.Level, 19) : 0;
+                if (dice > 0)
+                {
+                    bonus += Dice.Roll(Dice.DiceSize.D8, dice);
+                    extras += " Precision.";
+                }
+            }
+            if (player.Knows("Precise Strike") && IsPreciseWeapon(weapon, result.Thrown))
+                bonus += PreciseStrikeDamage(player, spec.IsFinisher);
+            if (stratagem && player.Knows("Strategic Strike"))
+            {
+                bonus += Dice.Roll(Dice.DiceSize.D6, 1 + Steps(player.Level, 5, 9, 13, 17));
+                extras += " Strategic Strike.";
+            }
+            if (player.Stance?.Feat == "Point Blank Stance" && weapon.Kind == WeaponKind.Ranged && !weapon.HasTrait<VolleyTrait>()
+                && BattleGrid.DistanceFeet(player.Position, target.Position) <= weapon.RangeIncrement)
+                bonus += 2;
+            return bonus;
+        }
+
+        // ---------- po rozstrzygnięciu ataku ----------
+
+        private void AfterResolved(Combatant attacker, Combatant target, StrikeOption strike, StrikeSpec spec, bool critical, StrikeResult result, ref string extras)
+        {
+            RemoveWhere(target, e => e.EndsWhenStruck && e.OffGuardTo == attacker);
+            RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
+            attacker.Memory.AttackedThisTurn.Add(target);
+            attacker.Memory.LastStrike = result;
+            if (strike.Carried != null)
+                attacker.Memory.StruckWith.Add(strike.Carried);
+            extras += WeaponPoisonAfter(attacker, target, strike, result);
+            if (attacker is MonsterCombatant monster && strike.Monster != null)
+                extras += MonsterStrikeEffects(monster, target, strike, result);
+            if (result.Hit)
+                extras += RunesAfterHit(attacker, target, strike, critical, result);
+            attacker.Memory.MissedWith = result.Hit ? null : strike.Weapon;
+            bool melee = strike.Weapon.Kind == WeaponKind.Melee && !result.Thrown;
+
+            if (!result.Hit)
+            {
+                if (target.Knows("Extravagant Parry") && target.Effects.Any(e => e.Name == "Extravagant Parry"))
+                    GainPanache(target, true);
+                bool fumbled = result.Degree == DegreeOfSuccess.CriticalFailure && melee;
+                if (fumbled && target.Knows("Opportune Riposte"))
+                    _pending.Enqueue(() => { if (ReactionStrike(target, attacker, "Opportune Riposte") is { Hit: true }) GainPanache(target); });
+                else if (fumbled && target.Knows("Twin Riposte") && target.Effects.Any(e => e.Name == "Twin Parry"))
+                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Twin Riposte"));
+                else if (fumbled && target.Knows("Dueling Riposte") && target.Effects.Any(e => e.Name == "Dueling Parry"))
+                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Dueling Riposte"));
+                return;
+            }
+
+            if (melee && target.Stance?.Feat == "Stumbling Stance")
+                attacker.AddEffect(new ActiveEffect { Name = "Stumbling Stance", Source = target, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(target), OffGuardTo = target, OffGuardInMeleeOnly = true, EndsWhenStruck = true });
+            if (target.IsOut)
+            {
+                AfterKill(attacker, target);
+                return;
+            }
+            if (result.Dealt <= 0)
+                return;
+            if (critical && attacker.Knows("Clever Gambit") && attacker == Current && attacker.Memory.Recalled.Contains(target) && CanReact(attacker))
+            {
+                attacker.Actions.UseReaction();
+                attacker.Actions.GrantFreeStep();
+                extras += " Clever Gambit: darmowy krok.";
+            }
+            if (critical && strike.Weapon.Name == "Tiger Claw")
+                Bleed(target, "1d4");
+            if (critical && HasCriticalSpecialization(attacker, target, strike, result))
+                extras += CriticalSpecialization(attacker, target, strike, result);
+            if (result.OffGuard && attacker is PlayerCombatant rogue)
+                extras += Debilitate(rogue, target);
+        }
+
+        // Cleave i You're Next: powalony wróg otwiera drogę do następnego
+        private void AfterKill(Combatant attacker, Combatant fallen)
+        {
+            if (attacker.Side == fallen.Side)
+                return;
+            if (attacker.Knows("Cleave") && attacker.IsRaging)
+            {
+                Combatant next = _order.FirstOrDefault(c => c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c.Position, fallen.Position) <= 5 && ReadyMeleeStrike(attacker, c) != null);
+                if (next != null)
+                {
+                    _pending.Enqueue(() => ReactionStrike(attacker, next, "Cleave"));
+                    return;
+                }
+            }
+            if (attacker.Knows("You're Next") && NearestVisibleFoe(attacker, 60) is Combatant shaken && !attacker.Memory.Demoralized.Contains(shaken))
+            {
+                _pending.Enqueue(() =>
+                {
+                    if (shaken.IsOut || !CanReact(attacker))
+                        return;
+                    attacker.Actions.UseReaction();
+                    Write($"You're Next! {DemoralizeRoll(attacker, shaken, 2)}");
+                });
+            }
+        }
+
+        // Debilitating Strike i Master Strike. Uproszczenie: gra sama wybiera osłabienie dla walczących wręcz, a spowolnienie dla pozostałych.
+        private string Debilitate(PlayerCombatant rogue, Combatant target)
+        {
+            string text = "";
+            if (rogue.Knows("Debilitating Strike"))
+            {
+                bool both = rogue.Knows("Double Debilitation");
+                bool melee = target.Strikes.Any(s => s.Weapon.Kind == WeaponKind.Melee);
+                int turns = UntilNextTurnEnd(rogue);
+                if (both || melee)
+                    Afflict(target, rogue, "Debilitating Strike", Condition.Enfeebled, 1, EffectEnd.SourceTurnEnd, turns);
+                if (both || !melee)
+                    AddModifier(target, rogue, "Debilitating Strike (ruch)", EffectEnd.SourceTurnEnd, turns, "speed", -10, "status");
+                text = both ? " Osłabienie 1 i wolniejszy ruch." : melee ? " Osłabienie 1." : " Szybkość -10.";
+            }
+            if (!rogue.Knows("Master Strike") || !rogue.Memory.MasterStruck.Add(target))
+                return text;
+            Check.Result save = AbilitySave(rogue, target, SaveType.Fortitude, rogue.ClassDc, incapacitation: true);
+            text += $" Master Strike: {DegreeName(save.Degree)}.";
+            if (save.Degree == DegreeOfSuccess.Success)
+                Afflict(target, rogue, "Master Strike", Condition.Enfeebled, 2, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(rogue));
+            else if (save.Degree == DegreeOfSuccess.Failure)
+                Afflict(target, rogue, "Master Strike", Condition.Paralyzed, 1, EffectEnd.SourceTurnStart, 4);
+            else if (save.Degree == DegreeOfSuccess.CriticalFailure)
+                DealDamage(null, target, target.Health.CurrentHp + target.TemporaryHp + 1000, "untyped");
+            return text;
+        }
+
+        // ---------- specjalizacje krytyczne ----------
+
+        // Uproszczenie: pominięte źródła zależne od broni bóstwa, broni rodowej i kompozycji barda
+        private static bool HasCriticalSpecialization(Combatant attacker, Combatant target, StrikeOption strike, StrikeResult result)
+        {
+            if (attacker is not PlayerCombatant unit || unit.Form != null)
+                return false;
+            Equipment.Weapon weapon = strike.Weapon;
+            ProficiencyRank rank = unit.Core.GetWeaponRank(weapon, unit.ClassStats);
+            bool light = weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>();
+            return unit.Knows("Fighter Weapon Mastery") && rank >= ProficiencyRank.Master
+                || unit.Knows("Brutality") && unit.IsRaging && weapon.Kind == WeaponKind.Melee
+                || unit.Knows("Expert Strikes") && weapon.HasTrait<UnarmedTrait>()
+                || unit.Knows("Ranger Weapon Expertise") && unit.Memory.Prey == target
+                || unit.Knows("Weapon Expertise (Swashbuckler)") && rank >= ProficiencyRank.Expert
+                || unit.Knows("Weapon Tricks") && result.OffGuard && light
+                || unit.Knows("Blessed Armament")
+                || result.OffGuard && IsRuffianWeapon(unit, weapon);
+        }
+
+        private string CriticalSpecialization(Combatant attacker, Combatant target, StrikeOption strike, StrikeResult result)
+        {
+            int dc = DcOf(attacker);
+            int dice = strike.Weapon.DiceNumber + (strike.Carried?.StrikingRune ?? 0);
+            bool Fails(SaveType save) => AbilitySave(attacker, target, save, dc).Degree <= DegreeOfSuccess.Failure;
+            switch (strike.Weapon.Group)
+            {
+                case WeaponGroup.Sword:
+                    Afflict(target, attacker, "Specjalizacja: miecz", Condition.OffGuard, 1, EffectEnd.SourceTurnStart, 1);
+                    return $" {target.Name} traci równowagę.";
+                case WeaponGroup.Spear:
+                    Afflict(target, attacker, "Specjalizacja: włócznia", Condition.Clumsy, 1, EffectEnd.SourceTurnStart, 1);
+                    return $" {target.Name}: niezdarność 1.";
+                // Noże, rzutki, kusze i kilofy z pamięci modelu: tych grup nie ma w opisach Foundry
+                case WeaponGroup.Knife:
+                case WeaponGroup.Dart:
+                case WeaponGroup.Crossbow:
+                    int item = strike.Carried?.PotencyRune ?? 0;
+                    string die = strike.Weapon.Group == WeaponGroup.Crossbow ? "1d8" : "1d6";
+                    Bleed(target, item > 0 ? $"{die}+{item}" : die);
+                    return $" {target.Name} krwawi.";
+                case WeaponGroup.Pick:
+                    return $" Ostrze wchodzi głęboko: {DealDamage(attacker, target, 2 * dice, strike.DamageTypeOr(strike.Weapon.DamageType))} dodatkowych obrażeń.";
+                case WeaponGroup.Club:
+                    return PushText(attacker, target, 10);
+                case WeaponGroup.Shield:
+                case WeaponGroup.Polearm:
+                    return PushText(attacker, target, 5);
+                case WeaponGroup.Hammer when Fails(SaveType.Fortitude):
+                case WeaponGroup.Flail when Fails(SaveType.Reflex):
+                    target.IsProne = true;
+                    return $" {target.Name} pada na ziemię.";
+                case WeaponGroup.Brawling when Fails(SaveType.Fortitude):
+                    Afflict(target, attacker, "Specjalizacja: pięści", Condition.Slowed, 1, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(attacker));
+                    return $" {target.Name}: spowolnienie 1.";
+                case WeaponGroup.Sling when Fails(SaveType.Fortitude):
+                    Inflict(target, Condition.Stunned, 1);
+                    return $" {target.Name}: ogłuszenie 1.";
+                case WeaponGroup.Axe:
+                    Combatant second = _order.FirstOrDefault(c => c != target && c.Side == target.Side && !c.IsOut && BattleGrid.DistanceFeet(c.Position, target.Position) <= 5
+                        && BattleGrid.DistanceFeet(c.Position, attacker.Position) <= AttackRules.MeleeReachFeet(strike.Weapon) && c.ArmorClass < result.Roll.Total);
+                    if (second == null)
+                        return "";
+                    int dealt = DealDamage(attacker, second, Dice.Roll(strike.Weapon.DamageDice, dice), strike.DamageTypeOr(strike.Weapon.DamageType));
+                    return $" Ostrze sięga też {second.Name}: {dealt} obrażeń.";
+                case WeaponGroup.Bow when IsNextToSurface(target.Position):
+                    ActiveEffect pinned = new() { Name = "Przygwożdżenie strzałą", Source = attacker, End = EffectEnd.Never, Escapable = true, Dc = 10 };
+                    pinned.Conditions[Condition.Immobilized] = 1;
+                    target.AddEffect(pinned);
+                    return $" Strzała przygważdża {target.Name}.";
+                default:
+                    return "";
+            }
+        }
+
+        private string PushText(Combatant attacker, Combatant target, int feet)
+        {
+            int moved = PushAway(attacker, target, feet);
+            return moved > 0 ? $" {target.Name} leci {moved} stóp do tyłu." : "";
+        }
+
+        private bool IsNextToSurface(GridPos pos)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    GridPos next = new(pos.X + dx, pos.Y + dy);
+                    if (Grid.InBounds(next) && Grid.IsSolid(next))
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        // ---------- champion ----------
+
+        // Reakcja championa zmniejsza obrażenia i karze atakującego. Wybory przeciwnika (Repent, Kneel) podejmuje gra.
+        private int TryChampionReaction(Combatant source, Combatant target, int total)
+        {
+            if (source == null || source.Side == target.Side || source.IsOut)
+                return total;
+            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true)))
+            {
+                if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
+                    || BattleGrid.DistanceFeet(player.Position, source.Position) > ChampionAura(player) || BattleGrid.DistanceFeet(player.Position, target.Position) > ChampionAura(player))
+                    continue;
+                int? changed = target == champion ? DefendSelf(player, source, total) : DefendAlly(player, source, target, total);
+                if (changed.HasValue)
+                    return changed.Value;
+            }
+            return total;
+        }
+
+        private static int ChampionAura(Combatant champion) => Math.Max(champion.ModifierValue("championaura"), ChampionAuraFeet);
+
+        private static int ReactionDice(int level) => 1 + Steps(level, 5, 9, 12, 16, 19);
+
+        private int? DefendAlly(PlayerCombatant champion, Combatant source, Combatant ally, int total)
+        {
+            int resistance = 2 + champion.Level;
+            string name = champion.Knows("Justice") ? "Retributive Strike" : champion.Knows("Redemption") ? "Glimpse of Redemption"
+                : champion.Knows("Liberation") ? "Liberating Step" : champion.Knows("Grandeur") ? "Flash of Grandeur" : null;
+            if (name == null)
+                return null;
+            champion.Actions.UseReaction();
+            int left = Math.Max(total - resistance, 0);
+            string relentless = champion.Knows("Relentless Reaction") && champion.Core.AbilityModifier(AbilityScore.Charisma) is int charisma && charisma > 0 ? charisma.ToString() : null;
+            string text = $"{champion.Name}: {name} chroni {ally.Name}";
+            switch (name)
+            {
+                case "Retributive Strike":
+                    _pending.Enqueue(() =>
+                    {
+                        if (ReactionStrike(champion, source, name, free: true) is { Hit: true } && relentless != null)
+                            Bleed(source, relentless, "spirit");
+                    });
+                    break;
+                case "Glimpse of Redemption":
+                    // Wróg żałuje tylko wtedy, gdy i tak nic by nie zyskał
+                    if (left == 0)
+                    {
+                        Write($"{text}. {source.Name} odstępuje od ciosu.");
+                        return 0;
+                    }
+                    Afflict(source, champion, name, Condition.Enfeebled, 2, EffectEnd.TargetTurnEnd, Current == source ? 2 : 1);
+                    if (relentless != null)
+                        Bleed(source, relentless, "spirit");
+                    break;
+                case "Liberating Step":
+                    if (ally.IsHeld)
+                    {
+                        Check.Result escape = Check.Roll(EscapeBonus(ally), GrappleDc(ally.HeldBy));
+                        if (escape.Degree >= DegreeOfSuccess.Success)
+                            ally.BreakHold();
+                        if (relentless != null)
+                            Bleed(source, relentless, "spirit");
+                    }
+                    break;
+                default:
+                    // Revealing Light: olśnienie i koniec ukrycia
+                    source.ClearCondition(Condition.Invisible);
+                    source.HiddenFrom.Clear();
+                    Afflict(source, champion, name, Condition.Dazzled, 1, EffectEnd.SourceTurnEnd, UntilNextTurnEnd(champion));
+                    if (relentless != null)
+                        Bleed(source, relentless, "spirit");
+                    break;
+            }
+            Write($"{text}, odporność {resistance}.");
+            return left;
+        }
+
+        private int? DefendSelf(PlayerCombatant champion, Combatant source, int total)
+        {
+            int tier = Steps(champion.Level, 9, 16);
+            void Grudge(int amount) => source.AddEffect(new ActiveEffect
+            {
+                Name = "Gniew championa", Source = champion, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(champion), SourceDamage = (amount, "spirit")
+            });
+
+            int dice = ReactionDice(champion.Level);
+            if (champion.Knows("Desecration"))
+            {
+                champion.Actions.UseReaction();
+                int charisma = champion.Core.AbilityModifier(AbilityScore.Charisma);
+                int resistance = champion.Level / 2 + (champion.Knows("Relentless Reaction") && charisma >= 3 ? charisma : 2);
+                Grudge(1 + tier);
+                Write($"{champion.Name}: Selfish Shield, odporność {resistance}.");
+                return Math.Max(total - resistance, 0);
+            }
+            if (champion.Knows("Obedience"))
+            {
+                champion.Actions.UseReaction();
+                Grudge(1 + tier);
+                if (source.IsProne || source.Health.CurrentHp > dice * 6 * 3)
+                {
+                    int dealt = DealDamage(champion, source, Dice.Roll(Dice.DiceSize.D6, dice), "mental");
+                    Write($"{champion.Name}: Iron Command, {source.Name} nie klęka i traci {dealt} HP.");
+                }
+                else
+                {
+                    source.IsProne = true;
+                    Write($"{champion.Name}: Iron Command, {source.Name} klęka.");
+                }
+                return total;
+            }
+            // Destructive Vengeance zwiększa własne obrażenia, więc tylko gdy champion to przeżyje
+            if (!champion.Knows("Iniquity") || champion.Health.CurrentHp <= total + dice * 6)
+                return null;
+            champion.Actions.UseReaction();
+            Grudge(2 + 2 * tier);
+            int extra = Dice.Roll(Dice.DiceSize.D6, dice);
+            int burned = DealDamage(champion, source, Dice.Roll(Dice.DiceSize.D6, dice), "spirit");
+            if (burned > 0 && champion.Knows("Relentless Reaction"))
+                Bleed(source, Math.Max(champion.Core.AbilityModifier(AbilityScore.Charisma), 1).ToString(), "spirit");
+            Write($"{champion.Name}: Destructive Vengeance, {source.Name} traci {burned} HP.");
+            return total + extra;
+        }
+
+        // ---------- ukrywanie ----------
+
+        // Czy ta jednostka ma się przed kim schować: zasłona standardowa, brak linii widzenia albo ukrycie
+        private bool CanHideFrom(Combatant unit, Combatant observer)
+        {
+            return !Grid.HasLineOfSight(observer.Position, unit.Position) || unit.Has(Condition.Concealed) || unit.Has(Condition.Invisible)
+                || EffectiveCover(observer.Position, unit, observer, true) >= CoverLevel.Standard;
+        }
+
+        private void RefreshHiding()
+        {
+            foreach (Combatant unit in _order.Where(u => u.HiddenFrom.Count > 0))
+            {
+                foreach (Combatant observer in unit.HiddenFrom.Where(h => !h.Value && !CanHideFrom(unit, h.Key) || h.Key.IsOut).Select(h => h.Key).ToList())
+                    unit.HiddenFrom.Remove(observer);
+            }
+        }
+
+        // Odwrócenie uwagi działa do końca tury; potem trzeba mieć za czym się schować
+        private void EndDiversion(Combatant unit)
+        {
+            foreach (Combatant observer in unit.HiddenFrom.Keys.ToList())
+                unit.HiddenFrom[observer] = false;
+            RefreshHiding();
+        }
+    }
+}

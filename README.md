@@ -2,7 +2,13 @@ Tracefinder
 
 Gra 2D top-down tworzona w Godot Engine 4.7 (.NET / C#).
 
-Turowe RPG na zasadach Pathfinder 2e. Tworzysz bohatera jednej z czterech klas, wędrujesz po świecie generowanym z ziarna, walczysz na siatce, kupujesz sprzęt w osadach, niszczysz trzy leża i pokonujesz Władcę Popiołów w Popielnej Twierdzy.
+Turowe RPG na zasadach Pathfinder 2e. Tworzysz bohatera jednej z szesnastu klas, wędrujesz po świecie generowanym z ziarna, walczysz na siatce, kupujesz sprzęt w osadach, niszczysz trzy leża i pokonujesz Władcę Popiołów w Popielnej Twierdzy.
+
+Zaklęcia, sztuczki i zaklęcia skupienia pochodzą z Player Core i Player Core 2. Wybierasz je w kreatorze i na ekranie rozwoju, a okno wyboru mówi, które działają w walce.
+
+W walce, oprócz ruchu, ataków i zaklęć, działa ponad 70 akcji z listy: podstawowe (np. Ready, Aid, Delay), umiejętności (np. Hide, Feint, Demoralize), klasowe (np. Rage, Hunt Prey, Flurry of Blows, finiszery) i postawy. Lista pokazuje, dlaczego danej akcji nie da się teraz użyć.
+
+Sklep w osadzie sprzedaje broń, pancerze, tarcze, runy, mikstury, eliksiry, bomby, trucizny, zwoje, różdżki i przedmioty noszone. Zużywalne przedmioty działają w walce, a alchemik codziennie przygotowuje własne.
 
 Chodzenie: strzałki lub WASD. Gra zapisuje się sama, a Kontynuuj w menu wczytuje ostatni stan.
 

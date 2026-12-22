@@ -37,3 +37,4 @@ theme/custom="res://resources/ui/theme.tres"
 
 rendering_device/driver.windows="d3d12"
 renderer/rendering_method="mobile"
+environment/defaults/default_clear_color=Color(0.07, 0.07, 0.08, 1)

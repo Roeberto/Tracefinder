@@ -16,15 +16,15 @@ namespace Tracefinder.UI
             switch (biome)
             {
                 case Biome.Water:
-                    return new Color(0.13f, 0.27f, 0.44f);
+                    return new Color(0.12f, 0.28f, 0.33f);
                 case Biome.Plains:
-                    return new Color(0.46f, 0.55f, 0.28f);
+                    return new Color(0.34f, 0.4f, 0.2f);
                 case Biome.Forest:
-                    return new Color(0.16f, 0.36f, 0.2f);
+                    return new Color(0.14f, 0.26f, 0.15f);
                 case Biome.Mountains:
-                    return new Color(0.45f, 0.43f, 0.42f);
+                    return new Color(0.4f, 0.38f, 0.36f);
                 default:
-                    return new Color(0.82f, 0.62f, 0.25f);
+                    return new Color(0.5f, 0.41f, 0.28f);
             }
         }
 

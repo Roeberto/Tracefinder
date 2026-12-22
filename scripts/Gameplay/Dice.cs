@@ -48,9 +48,16 @@ public class Dice
         }
     }
 
+    public static DiceSize SizeOf(int sides) => Enum.Parse<DiceSize>("D" + sides);
+
     public static int Roll(DiceSize diceSize, int diceNumber)
         {
-            int sides = NumerOfSides(diceSize);
+            return Roll(NumerOfSides(diceSize), diceNumber);
+        }
+
+    // Dowolna liczba ścian, bo wzory zaklęć podają ją jako liczbę
+    public static int Roll(int sides, int diceNumber)
+        {
             int total = 0;
             for (int i = 0; i < diceNumber; i++)
             {

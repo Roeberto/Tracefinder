@@ -9,6 +9,12 @@ namespace Tracefinder.Gameplay
         // Treat Wounds z Player Core, DC i premia zależą od rangi Medycyny
         public static HealingResult TreatWounds(CharacterCore core, ClassStats classStats, bool removeWounded = true)
         {
+            return TreatWounds(core, classStats, core.Health, removeWounded);
+        }
+
+        // Leczący i pacjent mogą być różnymi postaciami
+        public static HealingResult TreatWounds(CharacterCore core, ClassStats classStats, HealthTracker patient, bool removeWounded = true)
+        {
             ProficiencyRank rank = core.GetSkillRank(SkillName.Medicine, classStats);
             if (rank == ProficiencyRank.Untrained)
                 return new HealingResult(false, 0, 0, DegreeOfSuccess.Failure);
@@ -39,12 +45,12 @@ namespace Tracefinder.Gameplay
 
             if (healed > 0)
             {
-                core.Health.HealDamage(healed);
+                patient.HealDamage(healed);
                 if (removeWounded)
-                    core.Health.ClearWounded();
+                    patient.ClearWounded();
             }
             if (damage > 0)
-                core.Health.TakeDamage(damage);
+                patient.TakeDamage(damage);
             return new HealingResult(true, healed, damage, check.Degree);
         }
 

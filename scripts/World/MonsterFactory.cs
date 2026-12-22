@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
 
 namespace Tracefinder.World
 {
-    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet);
+    // ThrownAmmo = 0 dla rodzin, które nie rzucają bronią.
+    public record MonsterFamily(string Name, string WeaponName, WeaponDamageType DamageType, WeaponGroup Group, bool Ranged, bool Undead, int SpeedFeet, string Token, int ThrownAmmo = 0);
 
     // Własne potwory kampanii, zbudowane według tabel Building Creatures z GM Core (poziomy od -1 do 12).
     // Na niskim poziomie pojawiają się też trzy potwory z Monster Core.
@@ -36,15 +38,15 @@ namespace Tracefinder.World
             new(32, 33, 215, 269, 22, 25, 22, 19, 24, 26, 3, Dice.DiceSize.D8, 12, 3, Dice.DiceSize.D10, 14)
         };
 
-        public static readonly MonsterFamily Bandit = new("Bandyta", "Szabla", WeaponDamageType.Slashing, WeaponGroup.Sword, false, false, 25);
-        public static readonly MonsterFamily Poacher = new("Kłusownik", "Łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, false, 25);
-        public static readonly MonsterFamily Wolf = new("Wilk", "Kły", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 35);
-        public static readonly MonsterFamily Spider = new("Olbrzymi pająk", "Żuwaczki", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 30);
-        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25);
-        public static readonly MonsterFamily Ogre = new("Ogr", "Maczuga", WeaponDamageType.Bludgeoning, WeaponGroup.Club, false, false, 25);
-        public static readonly MonsterFamily Ghoul = new("Ghul", "Pazury", WeaponDamageType.Slashing, WeaponGroup.Brawling, false, true, 30);
-        public static readonly MonsterFamily Wraith = new("Popielny strażnik", "Czarny miecz", WeaponDamageType.Slashing, WeaponGroup.Sword, false, true, 25);
-        public static readonly MonsterFamily AshArcher = new("Popielny łucznik", "Kościany łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, true, 25);
+        public static readonly MonsterFamily Bandit = new("Bandyta", "Szabla", WeaponDamageType.Slashing, WeaponGroup.Sword, false, false, 25, "bandit");
+        public static readonly MonsterFamily Poacher = new("Kłusownik", "Łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, false, 25, "poacher");
+        public static readonly MonsterFamily Wolf = new("Wilk", "Kły", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 35, "wolf");
+        public static readonly MonsterFamily Spider = new("Olbrzymi pająk", "Żuwaczki", WeaponDamageType.Piercing, WeaponGroup.Brawling, false, false, 30, "spider");
+        public static readonly MonsterFamily Orc = new("Ork", "Topór", WeaponDamageType.Slashing, WeaponGroup.Axe, false, false, 25, "orc", 2);
+        public static readonly MonsterFamily Ogre = new("Ogr", "Maczuga", WeaponDamageType.Bludgeoning, WeaponGroup.Club, false, false, 25, "ogre");
+        public static readonly MonsterFamily Ghoul = new("Ghul", "Pazury", WeaponDamageType.Slashing, WeaponGroup.Brawling, false, true, 30, "ghoul");
+        public static readonly MonsterFamily Wraith = new("Popielny strażnik", "Czarny miecz", WeaponDamageType.Slashing, WeaponGroup.Sword, false, true, 25, "ash_guard");
+        public static readonly MonsterFamily AshArcher = new("Popielny łucznik", "Kościany łuk", WeaponDamageType.Piercing, WeaponGroup.Bow, true, true, 25, "ash_archer");
 
         public static IReadOnlyList<MonsterFamily> FamiliesFor(Biome biome)
         {
@@ -59,10 +61,72 @@ namespace Tracefinder.World
             }
         }
 
-        public static Statblock Create(MonsterFamily family, int level, bool elite = false, string name = null)
+        // ---------- Monster Core ----------
+
+        private const int SoloLevelGap = 2;
+
+        // Jakie istoty żyją w terenie. Jedno starcie bierze stwory z jednej grupy, żeby skład miał sens.
+        private static readonly Dictionary<Biome, string[]> Habitats = new()
+        {
+            [Biome.Plains] = ["animal", "humanoid", "undead", "dinosaur", "beast", "fiend", "construct", "swarm"],
+            [Biome.Forest] = ["animal", "beast", "fey", "plant", "undead", "goblin", "swarm", "ooze", "dragon"],
+            [Biome.Mountains] = ["giant", "orc", "dwarf", "beast", "elemental", "dragon", "aberration", "construct", "troll", "undead"],
+            [Biome.Settlement] = ["humanoid", "undead", "construct", "swarm"]
+        };
+
+        private static readonly string[] Outlandish = ["celestial", "monitor", "holy"];
+
+        // Istoty z Monster Core pasujące do terenu; sojusznicze sfery i stwory wodne odpadają
+        public static List<MonsterData> Dwellers(Biome biome, string habitat, int level)
+        {
+            return MonsterList.All.Where(m => m.Level == level && m.Rarity is ("common" or "uncommon") && m.FightsOnLand
+                && m.Traits.Contains(habitat) && !m.Traits.Any(Outlandish.Contains) && m.Strikes.Count > 0).ToList();
+        }
+
+        // Skład starcia według budżetu XP z prawdziwych potworów. Gdy grupa nie ma nikogo na danym poziomie, dołącza ktoś inny z tego terenu.
+        public static List<Statblock> ForBiome(Random random, int partyLevel, Threat threat, Biome biome, int partySize = 1)
+        {
+            string[] habitats = Habitats.GetValueOrDefault(biome, Habitats[Biome.Plains]);
+            string theme = habitats[random.Next(habitats.Length)];
+            // Balans gry: stwory z Monster Core są pisane na czwórkę bohaterów, więc samotny spotyka co najwyżej o dwa poziomy słabsze
+            int highest = partySize == 1 ? Math.Max(partyLevel - SoloLevelGap, MinLevel) : int.MaxValue;
+            return Compose(random, partyLevel, threat, partySize, highest, level =>
+            {
+                List<MonsterData> found = Dwellers(biome, theme, level);
+                if (found.Count == 0)
+                    found = habitats.SelectMany(h => Dwellers(biome, h, level)).Distinct().ToList();
+                return found.Count > 0 ? MonsterList.StatblockOf(found[random.Next(found.Count)]) : Pick(random, level, FamiliesFor(biome));
+            });
+        }
+
+        // Przywołane istoty: wartości z tabel GM Core dla poziomu, a wygląd i broń według rodzaju. To nie są statblocki z Monster Core.
+        public static Statblock Summoned(string kind, int level)
+        {
+            (MonsterFamily family, string name) = kind switch
+            {
+                "animal" => (Wolf, "Przywołany wilk"),
+                "undead" => (Ghoul, "Przywołany ghul"),
+                "plant" => (Spider, "Przywołane pnącze"),
+                "fey" => (Poacher, "Przywołana wróżka"),
+                "giant" => (Ogre, "Przywołany olbrzym"),
+                "fiend" => (Orc, "Przywołany czart"),
+                "construct" => (Ogre, "Przywołany konstrukt"),
+                "elemental" => (Spider, "Przywołany żywiołak"),
+                "dragon" => (Wolf, "Przywołany smok"),
+                "aberration" => (Spider, "Przywołana aberracja"),
+                _ => (Bandit, "Przywołany sługa")
+            };
+            return Create(family with { ThrownAmmo = 0, Undead = kind == "undead" }, level, name: name);
+        }
+
+        public static Statblock Create(
+            MonsterFamily family, int level, bool elite = false, string name = null, string token = null,
+            Statblock.AreaAbility area = null, bool ashWard = false, int enragedAttackBonus = 0)
         {
             int clamped = Math.Clamp(level, MinLevel, MaxLevel);
             Row row = Rows[clamped - MinLevel];
+            // Uproszczenie: rodzina z amunicją rzuca swoją bronią wręcz na 10 stóp (tylko Ork).
+            bool throwsWeapon = !family.Ranged && family.ThrownAmmo > 0;
             Equipment.Weapon weapon = new()
             {
                 Name = family.WeaponName,
@@ -73,7 +137,8 @@ namespace Tracefinder.World
                 Group = family.Group,
                 Kind = family.Ranged ? WeaponKind.Ranged : WeaponKind.Melee,
                 Handedness = WeaponHandedness.OneHanded,
-                RangeIncrement = family.Ranged ? 60 : null
+                RangeIncrement = family.Ranged ? 60 : throwsWeapon ? 10 : null,
+                TraitList = throwsWeapon ? [Trait.Thrown(10)] : new()
             };
 
             return new Statblock
@@ -88,27 +153,49 @@ namespace Tracefinder.World
                 Will = row.LowSave,
                 SpeedFeet = family.SpeedFeet,
                 IsUndead = family.Undead,
+                Token = token ?? family.Token,
                 HasReactiveStrike = elite,
+                UsesManeuvers = elite,
+                ThrownAmmo = family.ThrownAmmo,
                 Strikes =
                 [
                     new(family.WeaponName, elite ? row.HighAttack : row.ModerateAttack, weapon, elite ? row.HighFlat : row.ModerateFlat)
-                ]
+                ],
+                Area = area,
+                AshWard = ashWard,
+                EnragedAttackBonus = enragedAttackBonus
             };
         }
 
-        // Skład starcia według budżetu XP dla jednej postaci. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.
-        public static List<Statblock> ForBudget(Random random, int partyLevel, Threat threat, IReadOnlyList<MonsterFamily> families)
+        // Władca Popiołów: własny balans kampanii, nie dane PF2e. Korzysta z wiersza tabeli przez Create,
+        // więc HP, AC i ataki pozostają takie same jak u elitarnego Popielnego strażnika.
+        public static Statblock CreateAshLord(int level, string name = null, string token = "boss_ash")
+        {
+            int clamped = Math.Clamp(level, MinLevel, MaxLevel);
+            Row row = Rows[clamped - MinLevel];
+            Statblock.AreaAbility nova = new(
+                "Popielna Nova", 2, 15, 2, row.HighDie, row.HighFlat, row.HighAttack + 6, SaveType.Reflex);
+            return Create(Wraith, clamped, true, name, token, nova, ashWard: true, enragedAttackBonus: 2);
+        }
+
+        // Skład starcia według budżetu XP dla drużyny danej wielkości. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.
+        public static List<Statblock> ForBudget(Random random, int partyLevel, Threat threat, IReadOnlyList<MonsterFamily> families, int partySize = 1)
+        {
+            return Compose(random, partyLevel, threat, partySize, int.MaxValue, level => Pick(random, level, families));
+        }
+
+        private static List<Statblock> Compose(Random random, int partyLevel, Threat threat, int partySize, int highest, Func<int, Statblock> pick)
         {
             const int maxEnemies = 4;
             const int widestGap = 4;
-            int budget = Rewards.Budget(threat, 1);
+            int budget = Rewards.Budget(threat, partySize);
             int lowest = Math.Max(partyLevel - widestGap, MinLevel);
             List<Statblock> enemies = new();
 
             while (enemies.Count < maxEnemies)
             {
                 List<int> levels = new();
-                for (int level = lowest; level <= partyLevel + 2; level++)
+                for (int level = lowest; level <= Math.Min(partyLevel + 2, highest); level++)
                 {
                     if (Rewards.ExperienceFor(partyLevel, level) <= budget)
                         levels.Add(level);
@@ -118,11 +205,11 @@ namespace Tracefinder.World
 
                 int chosen = levels[random.Next(levels.Count)];
                 budget -= Rewards.ExperienceFor(partyLevel, chosen);
-                enemies.Add(Pick(random, chosen, families));
+                enemies.Add(pick(chosen));
             }
 
             if (enemies.Count == 0)
-                enemies.Add(Pick(random, lowest, families));
+                enemies.Add(pick(lowest));
             return enemies;
         }
 

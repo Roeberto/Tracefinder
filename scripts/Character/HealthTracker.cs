@@ -14,6 +14,8 @@ public class HealthTracker
     public int HeroPoints { get; private set; }
     public int Dying { get; private set; }
     public int Wounded { get; private set; }
+    // Zwykle śmierć przychodzi przy Dying 4, a z Diehard przy 5
+    public int DyingLimit { get; set; } = MaxDying;
 
     // Potwory zwykle giną od razu przy 0 HP, bez stanu Dying
     public bool DiesAtZeroHp { get; set; }
@@ -35,7 +37,7 @@ public class HealthTracker
         int gain = criticalHit ? 2 : 1;
         // Wounded dolicza się tylko przy nowym powaleniu, nie przy kolejnych obrażeniach
         int total = wasDown ? Dying + gain : Dying + gain + Wounded;
-        Dying = Math.Min(total, MaxDying);
+        Dying = Math.Min(total, DyingLimit);
     }
 
     public void HealDamage(int amount)
@@ -100,7 +102,7 @@ public class HealthTracker
             Dying = 0;
             IncreaseWounded();
         }
-        Dying = Math.Min(Dying, MaxDying);
+        Dying = Math.Min(Dying, DyingLimit);
     }
 
     public void GainHeroPoint()
@@ -115,7 +117,7 @@ public class HealthTracker
 
     public void IncreaseDying()
     {
-        Dying = Math.Min(Dying + 1, MaxDying);
+        Dying = Math.Min(Dying + 1, DyingLimit);
     }
 
     public void DecreaseDying()
@@ -142,7 +144,7 @@ public class HealthTracker
     public void Restore(int currentHp, int dying, int wounded, int heroPoints)
     {
         CurrentHp = Math.Clamp(currentHp, 0, MaxHp);
-        Dying = Math.Clamp(dying, 0, MaxDying);
+        Dying = Math.Clamp(dying, 0, DyingLimit);
         Wounded = Math.Max(wounded, 0);
         HeroPoints = Math.Clamp(heroPoints, 0, MaxHeroPoints);
     }
@@ -160,7 +162,7 @@ public class HealthTracker
 
     public bool IsUnconscious => CurrentHp <= 0;
 
-    public bool IsDead => DiesAtZeroHp ? CurrentHp <= 0 : Dying >= MaxDying;
+    public bool IsDead => DiesAtZeroHp ? CurrentHp <= 0 : Dying >= DyingLimit;
 
 }
 

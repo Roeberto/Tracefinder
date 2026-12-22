@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Tracefinder.Items
 {
@@ -10,9 +11,20 @@ namespace Tracefinder.Items
         Heavy
     }
 
-    public record Armor(string Name, ArmorCategory Category, int AcBonus, int DexCap, int PriceSp, int ItemLevel);
-
-    public record Potion(string Name, int Dice, Gameplay.Dice.DiceSize Die, int Flat, int PriceSp, int ItemLevel);
+    // StrengthRequired to modyfikator Siły, nie wartość cechy. Kary pancerza są ujemne lub równe 0.
+    public record Armor(
+        string Name,
+        ArmorCategory Category,
+        int AcBonus,
+        int DexCap,
+        int PriceSp,
+        int ItemLevel,
+        int CheckPenalty = 0,
+        int SpeedPenalty = 0,
+        int StrengthRequired = 0,
+        bool Flexible = false,
+        bool Noisy = false,
+        bool Bulwark = false);
 
     // Wartości i ceny odczytane z danych systemu PF2e dla Foundry VTT (pakiet equipment). Ceny w srebrnikach, 1 gp = 10 sp.
     public static class ShopCatalog
@@ -29,37 +41,30 @@ namespace Tracefinder.Items
         public const int StrikingRunePriceSp = 650;
         public const int StrikingRuneLevel = 4;
 
-        public static readonly IReadOnlyList<Armor> Armors =
-        [
-            new("Padded Armor", ArmorCategory.Light, 1, 3, 2, 0),
-            new("Leather Armor", ArmorCategory.Light, 1, 4, 20, 0),
-            new("Studded Leather", ArmorCategory.Light, 2, 3, 30, 0),
-            new("Chain Shirt", ArmorCategory.Light, 2, 3, 50, 0),
-            new("Scale Mail", ArmorCategory.Medium, 3, 2, 40, 0),
-            new("Breastplate", ArmorCategory.Medium, 4, 1, 80, 0),
-            new("Half Plate", ArmorCategory.Heavy, 5, 1, 180, 1),
-            new("Full Plate", ArmorCategory.Heavy, 6, 0, 300, 2)
-        ];
+        public static readonly IReadOnlyList<Armor> Armors = ItemCatalog.File.Armors.Select(a => new Armor(
+            a.Name, System.Enum.Parse<ArmorCategory>(a.Category, true), a.AcBonus, a.DexCap, a.PriceSp, a.ItemLevel, a.CheckPenalty, a.SpeedPenalty, a.Strength,
+            a.Traits.Contains("flexible"), a.Traits.Contains("noisy"), a.Traits.Contains("bulwark"))).ToList();
 
-        public static readonly IReadOnlyList<Potion> Potions =
-        [
-            new("Minor Healing Potion", 1, Gameplay.Dice.DiceSize.D8, 0, 40, 1),
-            new("Lesser Healing Potion", 2, Gameplay.Dice.DiceSize.D8, 5, 120, 3),
-            new("Moderate Healing Potion", 3, Gameplay.Dice.DiceSize.D8, 10, 500, 6)
-        ];
+        public static IReadOnlyList<ShieldItem> Shields => ItemCatalog.File.Shields;
+        public static readonly ShieldItem SteelShield = Shields.First(s => s.Name == "Steel Shield");
 
-        public static int WeaponPriceSp(Equipment.Weapon weapon)
-        {
-            return weapon.Name switch
-            {
-                "Dagger" => 2,
-                "Longsword" => 10,
-                "Rapier" => 20,
-                "Warhammer" => 10,
-                "Shortbow" => 30,
-                "Longbow" => 60,
-                _ => 10
-            };
-        }
+        // Mikstury leczenia od najsłabszej
+        public static readonly IReadOnlyList<Consumable> Potions = ItemCatalog.Consumables.Where(c => c.Name.EndsWith("Healing Potion")).OrderBy(c => c.ItemLevel).ToList();
+
+        public static int WeaponPriceSp(Equipment.Weapon weapon) => WeaponList.PriceSp(weapon);
+
+        // Zwój rangi r jest przedmiotem poziomu 2r-1, a różdżka poziomu 2r+1
+        public static int ScrollPriceSp(int rank) => ItemCatalog.File.ScrollPrices[rank - 1];
+        public static int WandPriceSp(int rank) => ItemCatalog.File.WandPrices[rank - 1];
+        public static int ScrollLevel(int rank) => rank == 10 ? 19 : 2 * rank - 1;
+        public static int WandLevel(int rank) => 2 * rank + 1;
+    }
+
+    // Runy na pancerzu danej postaci
+    public class ArmorRunes
+    {
+        public int Potency { get; set; }
+        public int Resilient { get; set; }
+        public List<Rune> Properties { get; } = new();
     }
 }

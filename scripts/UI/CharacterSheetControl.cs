@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.Items;
@@ -14,8 +15,11 @@ namespace Tracefinder.UI
         private ClassStats _class;
         private readonly Dictionary<SkillName, SkillRow> _skillRows = new();
 
+        private OptionPicker _picker;
+
         public override void _Ready()
         {
+            _picker = OptionPicker.AddTo(this);
             _character = GameSession.CurrentCharacter();
             _class = GameSession.CharacterClass;
             if (_character.Health.MaxHp == 0)
@@ -44,6 +48,7 @@ namespace Tracefinder.UI
                 _skillRows[skill] = row;
             }
 
+            PartyTabs.AddTo(GetNode<Control>("Margin/Window"), () => GetTree().ReloadCurrentScene());
             Refresh();
         }
 
@@ -64,7 +69,8 @@ namespace Tracefinder.UI
             GetNode<Label>("%NameLabel").Text = _character.Name.Length > 0 ? _character.Name : "Bezimienny";
             GetNode<Label>("%PortraitLetter").Text = _character.Name.Length > 0 ? _character.Name.Substring(0, 1).ToUpperInvariant() : "?";
             GetNode<Label>("%SubtitleLabel").Text = _character.Background != null ? $"{ancestry} {_class.Name}, {_character.Background.Name}" : $"{ancestry} {_class.Name}";
-            GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}, {_character.Experience} z {Progression.ExperiencePerLevel} XP";
+            GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}\n{_character.Experience} z {Progression.ExperiencePerLevel} XP";
+            GetNode<TextureRect>("%PortraitImage").Texture = MapArt.Token(_class.Token);
 
             int pending = LevelUp.PendingChoices(_character, _class);
             GetNode<Button>("%LevelUpButton").Text = pending > 0 ? $"Rozwój ({pending})" : "Rozwój";
@@ -82,10 +88,10 @@ namespace Tracefinder.UI
             bar.Value = health.CurrentHp;
 
             int level = _character.Level;
-            GetNode<SaveRow>("%FortitudeRow").SetValues(_class.RankAt(ProficiencyStat.Fortitude, level), "Fortitude", _character.ComputeFortitude(_class));
-            GetNode<SaveRow>("%ReflexRow").SetValues(_class.RankAt(ProficiencyStat.Reflex, level), "Reflex", _character.ComputeReflex(_class));
-            GetNode<SaveRow>("%WillRow").SetValues(_class.RankAt(ProficiencyStat.Will, level), "Will", _character.ComputeWill(_class));
-            GetNode<SaveRow>("%PerceptionRow").SetValues(_class.RankAt(ProficiencyStat.Perception, level), "Percepcja", _character.ComputePerception(_class));
+            GetNode<SaveRow>("%FortitudeRow").SetValues(_character.StatRank(_class, ProficiencyStat.Fortitude), "Fortitude", _character.ComputeFortitude(_class));
+            GetNode<SaveRow>("%ReflexRow").SetValues(_character.StatRank(_class, ProficiencyStat.Reflex), "Reflex", _character.ComputeReflex(_class));
+            GetNode<SaveRow>("%WillRow").SetValues(_character.StatRank(_class, ProficiencyStat.Will), "Will", _character.ComputeWill(_class));
+            GetNode<SaveRow>("%PerceptionRow").SetValues(_character.StatRank(_class, ProficiencyStat.Perception), "Percepcja", _character.ComputePerception(_class));
             GetNode<Label>("%VisionLabel").Text = VisionText();
 
             FillProficiencies(level);
@@ -139,17 +145,17 @@ namespace Tracefinder.UI
         {
             VBoxContainer list = GetNode<VBoxContainer>("%ProficienciesList");
             Clear(list);
-            AddRow(list, "Proste bronie", _class.RankAt(ProficiencyStat.SimpleWeapons, level));
-            AddRow(list, "Wojskowe bronie", _class.RankAt(ProficiencyStat.MartialWeapons, level));
-            AddRow(list, "Zaawansowane bronie", _class.RankAt(ProficiencyStat.AdvancedWeapons, level));
-            AddRow(list, "Ataki bez broni", _class.RankAt(ProficiencyStat.UnarmedAttacks, level));
-            AddRow(list, "Bez pancerza", _class.RankAt(ProficiencyStat.Unarmored, level));
-            AddRow(list, "Lekkie pancerze", _class.RankAt(ProficiencyStat.LightArmor, level));
-            AddRow(list, "Średnie pancerze", _class.RankAt(ProficiencyStat.MediumArmor, level));
-            AddRow(list, "Ciężkie pancerze", _class.RankAt(ProficiencyStat.HeavyArmor, level));
+            AddRow(list, "Proste bronie", _character.StatRank(_class, ProficiencyStat.SimpleWeapons));
+            AddRow(list, "Wojskowe bronie", _character.StatRank(_class, ProficiencyStat.MartialWeapons));
+            AddRow(list, "Zaawansowane bronie", _character.StatRank(_class, ProficiencyStat.AdvancedWeapons));
+            AddRow(list, "Ataki bez broni", _character.StatRank(_class, ProficiencyStat.UnarmedAttacks));
+            AddRow(list, "Bez pancerza", _character.StatRank(_class, ProficiencyStat.Unarmored));
+            AddRow(list, "Lekkie pancerze", _character.StatRank(_class, ProficiencyStat.LightArmor));
+            AddRow(list, "Średnie pancerze", _character.StatRank(_class, ProficiencyStat.MediumArmor));
+            AddRow(list, "Ciężkie pancerze", _character.StatRank(_class, ProficiencyStat.HeavyArmor));
             if (_class.SpellcastingProficiency != ProficiencyRank.Untrained)
-                AddRow(list, "Zaklęcia", _class.RankAt(ProficiencyStat.Spellcasting, level));
-            AddRow(list, "Class DC", _class.RankAt(ProficiencyStat.ClassDc, level));
+                AddRow(list, "Zaklęcia", _character.StatRank(_class, ProficiencyStat.Spellcasting));
+            AddRow(list, "Class DC", _character.StatRank(_class, ProficiencyStat.ClassDc));
         }
 
         private static void AddRow(VBoxContainer list, string title, ProficiencyRank rank)
@@ -186,7 +192,7 @@ namespace Tracefinder.UI
 
         private void FillSpells(VBoxContainer list)
         {
-            IReadOnlyList<Spell> spells = SpellList.For(_class);
+            List<Spell> spells = Spellcasting.FocusSpells(_character, _class).Concat(Spellcasting.Known(_character, _class)).Distinct().ToList();
             if (spells.Count == 0)
                 return;
 
@@ -195,13 +201,17 @@ namespace Tracefinder.UI
             List<string> slots = new();
             for (int rank = 1; rank <= SpellSlots.HighestRank(_character.Level); rank++)
                 slots.Add($"ranga {rank}: {_character.FreeSlots(rank)}");
+            int focus = Spellcasting.FocusPoints(_character, _class);
+            if (focus > 0)
+                slots.Add($"skupienie: {_character.FreeFocusPoints(_class)} z {focus}");
             if (_class.Name == ClassList.Cleric.Name)
                 slots.Add($"Divine Font: {_character.FreeFontSlots(_class)}");
             list.AddChild(new Label { Text = "Wolne sloty: " + string.Join(", ", slots) });
             foreach (Spell spell in spells)
             {
-                string rank = spell.IsCantrip ? "sztuczka" : $"ranga {spell.BaseRank}";
-                list.AddChild(new Label { Text = $"{spell.Name} ({rank}, {spell.Actions} akcje, {spell.RangeFeet} stóp): {spell.Summary}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                Button button = new() { Text = $"{spell.Name} ({SpellText.Rank(spell)}, {SpellText.Actions(spell)}){(spell.WorksInCombat ? "" : ", bez działania")}", Alignment = HorizontalAlignment.Left, ClipText = true };
+                button.Pressed += () => _picker.Open(spell.Name, new[] { SpellText.EntryFor(spell) }, _ => { });
+                list.AddChild(button);
             }
         }
 
@@ -213,13 +223,24 @@ namespace Tracefinder.UI
             foreach (CarriedWeapon weapon in _character.Inventory)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = weapon.Name, SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                row.AddChild(new Label { Text = weapon.FullName, SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
                 bool equipped = weapon == _character.EquippedWeapon;
                 Button button = new() { Text = equipped ? "Założona" : "Załóż", Disabled = equipped };
                 CarriedWeapon captured = weapon;
+                bool off = weapon == _character.OffHandWeapon;
+                if (off || _character.EquippedWeapon != null && _character.OffHandRefusal(weapon) == null)
+                {
+                    Button second = new() { Text = off ? "Odłóż" : "Druga ręka" };
+                    second.Pressed += () => Change(() =>
+                    {
+                        _character.OffHandWeapon = off ? null : captured;
+                        CharacterStorage.SaveIfAlreadyStored(_character);
+                    });
+                    row.AddChild(second);
+                }
                 button.Pressed += () => Change(() =>
                 {
-                    _character.EquippedWeapon = captured;
+                    _character.Wield(captured);
                     CharacterStorage.SaveIfAlreadyStored(_character);
                 });
                 row.AddChild(button);
@@ -229,7 +250,7 @@ namespace Tracefinder.UI
             foreach (Armor armor in _character.OwnedArmors)
             {
                 HBoxContainer row = new();
-                row.AddChild(new Label { Text = $"{armor.Name} (AC +{armor.AcBonus}, limit ZRĘ {armor.DexCap})", SizeFlagsHorizontal = SizeFlags.ExpandFill });
+                row.AddChild(new Label { Text = $"{armor.Name} (AC +{armor.AcBonus + (_character.ArmorRuneSets.GetValueOrDefault(armor.Name)?.Potency ?? 0)}, limit ZRĘ {armor.DexCap})", SizeFlagsHorizontal = SizeFlags.ExpandFill });
                 bool worn = armor == _character.EquippedArmor;
                 Button button = new() { Text = worn ? "Założony" : "Załóż", Disabled = worn };
                 Armor captured = armor;
@@ -242,27 +263,41 @@ namespace Tracefinder.UI
                 list.AddChild(row);
             }
 
+            if (_character.Handwraps != null)
+                list.AddChild(new Label { Text = _character.Handwraps.FullName, AutowrapMode = TextServer.AutowrapMode.WordSmart });
             if (_character.HasShield)
-                list.AddChild(new Label { Text = $"Stalowa tarcza: {_character.ShieldHp} z {ShopCatalog.ShieldMaxHp} HP" });
-            foreach (KeyValuePair<string, int> potion in _character.Potions)
             {
-                if (potion.Value > 0)
-                    list.AddChild(new Label { Text = $"{potion.Key} x{potion.Value}" });
+                HBoxContainer row = new();
+                row.AddChild(new Label { Text = $"{_character.Shield.Name}: {_character.ShieldHp} z {_character.Shield.MaxHp} HP{(_character.ShieldInHand ? "" : ", schowana")}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart });
+                Button stow = new() { Text = _character.ShieldStowed ? "Noś w ręku" : "Schowaj" };
+                stow.Pressed += () => Change(() =>
+                {
+                    _character.ShieldStowed = !_character.ShieldStowed;
+                    CharacterStorage.SaveIfAlreadyStored(_character);
+                });
+                row.AddChild(stow);
+                list.AddChild(row);
             }
+            foreach (WornItem item in _character.Worn)
+                list.AddChild(new Label { Text = $"{item.Name}: {ItemText.Bonuses(item)}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            foreach (string item in ShopControl.OwnedItems(_character))
+                list.AddChild(new Label { Text = item, AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }
 
         private void FillFeatures()
         {
             VBoxContainer list = GetNode<VBoxContainer>("%FeaturesList");
             Clear(list);
-            foreach (string feature in _class.Level1Features)
-                list.AddChild(new Label { Text = feature });
-
-            int level = _character.Level;
+            CharacterBuild build = _character.Build(_class);
+            BuildPanel panel = new(_picker, Refresh, false);
+            foreach (CharacterOption option in build.Options.Where(o => o is not Feat and not Ancestry and not Background and not ClassData))
+                panel.AddOption(list, option, "", build);
             list.AddChild(new HSeparator());
-            list.AddChild(new Label { Text = $"Miejsca na featy: rodowód {Progression.FeatSlots(FeatCategory.Ancestry, level, _class)}, klasa {Progression.FeatSlots(FeatCategory.Class, level, _class)}, umiejętności {Progression.FeatSlots(FeatCategory.Skill, level, _class)}, ogólne {Progression.FeatSlots(FeatCategory.General, level, _class)}" });
-            foreach (Feat feat in _character.Feats)
-                list.AddChild(new Label { Text = $"{feat.Name}: {feat.Summary}", AutowrapMode = TextServer.AutowrapMode.WordSmart });
+            list.AddChild(new Label { Text = "Featy", ThemeTypeVariation = "SideTitle" });
+            foreach (Feat feat in build.Options.OfType<Feat>())
+                panel.AddOption(list, feat, _character.Feats.Contains(feat) ? "" : " (nadany)", build);
+            if (build.Lores.Count > 0)
+                list.AddChild(new Label { Text = "Wiedza: " + string.Join(", ", build.Lores), AutowrapMode = TextServer.AutowrapMode.WordSmart });
         }
 
         private static void Clear(Node node)

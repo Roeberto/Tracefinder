@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
@@ -7,368 +8,385 @@ using Tracefinder.World;
 
 namespace Tracefinder.UI
 {
+    // Tworzenie postaci poziomu 1. Formularz pracuje od razu na szkicu postaci, więc wszystkie liczby są prawdziwe.
     public partial class CharacterCreatorControl : Control
     {
-        private const int MinScore = 8;
-        private const int MaxScore = 18;
-        // Tyle punktów modyfikatorów daje postać poziomu 1 z PF2e: rodowód 2, tło 2, klasa 1 i 4 dowolne.
-        // Kreator nie modeluje samych przyrostów, ale pilnuje tej sumy.
-        private const int MaxModifierSum = 9;
+        private static readonly string[] CommonLanguages =
+            ["common", "draconic", "dwarven", "elven", "fey", "gnomish", "goblin", "halfling", "jotun", "orcish", "sakvroth"];
 
-        private readonly Dictionary<AbilityScore, LineEdit> _inputs = new();
-        private readonly Dictionary<AbilityScore, Label> _modifiers = new();
-        private readonly Dictionary<SkillName, CheckBox> _skills = new();
         private CharacterRepository _repository;
+        private CharacterCore _core;
+        private OptionPicker _picker;
+        private BuildPanel _build;
         private LineEdit _name;
-        private OptionButton _classOption;
-        private OptionButton _keyAbility;
-        private OptionButton _ancestry;
         private OptionButton _weapon;
-        private OptionButton _background;
-        private OptionButton _ancestryFeat;
-        private OptionButton _classFeat;
-        private readonly List<Feat> _ancestryFeats = new();
-        private readonly List<Feat> _classFeats = new();
         private Label _message;
+        private ClassStats Class => ClassList.ByName(_core.ClassID);
 
         public override void _Ready()
         {
             _repository = new CharacterRepository(ProjectSettings.GlobalizePath("user://characters"));
             _name = GetNode<LineEdit>("%NameInput");
-            _classOption = GetNode<OptionButton>("%ClassOption");
-            _keyAbility = GetNode<OptionButton>("%KeyAbilityOption");
-            _ancestry = GetNode<OptionButton>("%AncestryOption");
             _weapon = GetNode<OptionButton>("%WeaponOption");
-            _background = GetNode<OptionButton>("%BackgroundOption");
-            _ancestryFeat = GetNode<OptionButton>("%AncestryFeatOption");
-            _classFeat = GetNode<OptionButton>("%ClassFeatOption");
             _message = GetNode<Label>("%ErrorLabel");
+            _picker = OptionPicker.AddTo(this);
+            _build = new BuildPanel(_picker, Refresh, true);
 
-            foreach (AbilityScore ability in System.Enum.GetValues<AbilityScore>())
-            {
-                LineEdit input = GetNode<LineEdit>($"%{ability}Input");
-                input.TextChanged += _ => Recalculate();
-                _inputs[ability] = input;
-                _modifiers[ability] = GetNode<Label>($"%{ability}ModValue");
-            }
-
-            foreach (ClassStats classStats in ClassList.All)
-                _classOption.AddItem(classStats.Name);
-            foreach (Ancestry ancestry in AncestryList.All)
-                _ancestry.AddItem(ancestry.Name);
-            foreach (Equipment.Weapon weapon in WeaponList.All)
+            foreach (Equipment.Weapon weapon in StartingWeapons)
                 _weapon.AddItem(weapon.Name);
-            foreach (Background background in BackgroundList.All)
-                _background.AddItem($"{background.Name} ({UiText.SkillName(background.TrainedSkill)})");
-
-            VBoxContainer skillList = GetNode<VBoxContainer>("%SkillsList");
-            foreach (SkillName skill in SkillCatalog.All)
+            _weapon.ItemSelected += index =>
             {
-                CheckBox box = new();
-                box.Toggled += _ => Recalculate();
-                skillList.AddChild(box);
-                _skills[skill] = box;
-            }
-
-            _classOption.ItemSelected += _ => OnClassChanged();
-            _keyAbility.ItemSelected += _ => Recalculate();
-            _background.ItemSelected += _ => Recalculate();
-            _ancestry.ItemSelected += _ =>
-            {
-                RebuildFeats(FeatCategory.Ancestry, _ancestryFeat, _ancestryFeats, AncestryList.All[_ancestry.Selected].Name, null);
-                Recalculate();
+                SetWeapon((int)index);
+                Refresh();
             };
-            _name.TextChanged += _ => ShowMessage("");
+            _name.TextChanged += text =>
+            {
+                _core.Name = text.Trim();
+                ShowMessage("");
+            };
+
+            GetNode<Button>("%AncestryButton").Pressed += PickAncestry;
+            GetNode<Button>("%HeritageButton").Pressed += PickHeritage;
+            GetNode<Button>("%BackgroundButton").Pressed += PickBackground;
+            GetNode<Button>("%ClassButton").Pressed += PickClass;
+            GetNode<Button>("%LanguageButton").Pressed += PickLanguage;
+            GetNode<OptionButton>("%KeyAbilityOption").ItemSelected += index =>
+            {
+                _core.SelectedKeyAbility = KeyAbilities()[(int)index];
+                OnBasicsChanged();
+            };
+            GetNode<CheckBox>("%AlternateBoosts").Toggled += pressed =>
+            {
+                Plan.AlternateAncestry = pressed;
+                Plan.Ancestry.Clear();
+                OnBasicsChanged();
+            };
             GetNode<Button>("%SaveButton").Pressed += Save;
             GetNode<Button>("%SheetButton").Pressed += OpenSheet;
             GetNode<Button>("%StartButton").Pressed += OnStart;
             GetNode<Button>("%BackButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
-            GetNode<Button>("%NewCharacterButton").Pressed += () =>
-            {
-                Fill(GameSession.ExampleCharacter());
-                _name.Text = "";
-            };
+            GetNode<Button>("%NewCharacterButton").Pressed += () => Edit(GameSession.StarterCharacter());
 
             RefreshSavedList();
             // Formularz opisuje postać poziomu 1, więc rozwiniętej postaci nie wolno przez niego przepuścić
-            CharacterCore current = GameSession.PendingHero ?? GameSession.CurrentCharacter();
-            Fill(current.Level == 1 ? current : GameSession.ExampleCharacter());
+            CharacterCore current = GameSession.PendingHero ?? GameSession.Character;
+            Edit(current is { Level: 1 } ? current : GameSession.StarterCharacter());
+        }
+
+        private AttributePlan Plan => _core.AttributePlan;
+
+        // Edycja pracuje na kopii, żeby porzucone zmiany nie trafiły do postaci
+        private void Edit(CharacterCore source)
+        {
+            _core = CharacterRepository.FromSave(CharacterRepository.ToSave(source));
+            // Postać sprzed przyrostów cech zaczyna rozdawanie od nowa
+            _core.AttributePlan ??= new AttributePlan();
+            _name.Text = _core.Name;
+            int weapon = StartingWeapons.FindIndex(w => w.Name == _core.EquippedWeapon?.Name);
+            _weapon.Select(Math.Max(weapon, 0));
+            if (weapon < 0)
+                SetWeapon(0);
+            OnBasicsChanged();
+        }
+
+        // Rzadsza broń jest tylko w danych, nie w kreatorze
+        private static readonly List<Equipment.Weapon> StartingWeapons = WeaponList.All.Where(w => w.IsCommon).ToList();
+
+        private void SetWeapon(int index)
+        {
+            _core.Inventory.Clear();
+            _core.EquippedWeapon = new CarriedWeapon(StartingWeapons[index]);
+            _core.Inventory.Add(_core.EquippedWeapon);
+        }
+
+        // Rodowód, tło, klasa albo cechy się zmieniły: usuwa wybory, które przestały pasować
+        private void OnBasicsChanged()
+        {
+            if (_core.Heritage?.AncestryName != null && _core.Heritage.AncestryName != _core.Ancestry?.Name)
+                _core.Heritage = null;
+            List<AbilityScore> keys = KeyAbilities();
+            if (!keys.Contains(_core.SelectedKeyAbility))
+                _core.SelectedKeyAbility = keys[0];
+            Plan.DropInvalid(_core);
+            Plan.Apply(_core);
+            LevelUp.DropInvalidFeats(_core, Class);
+            DropInvalidSkills();
+            Refresh();
+        }
+
+        private void DropInvalidSkills()
+        {
+            CharacterBuild build = _core.Build(Class);
+            _core.ExtraTrainedSkills.RemoveAll(build.IsTrainedByBuild);
+            int limit = LevelUp.TrainedSkillLimit(_core, Class);
+            if (_core.ExtraTrainedSkills.Count > limit)
+                _core.ExtraTrainedSkills.RemoveRange(limit, _core.ExtraTrainedSkills.Count - limit);
+            if (_core.ExtraLanguages.Count > LanguageLimit())
+                _core.ExtraLanguages.RemoveRange(LanguageLimit(), _core.ExtraLanguages.Count - LanguageLimit());
+        }
+
+        private List<AbilityScore> KeyAbilities()
+        {
+            IEnumerable<AbilityScore> extra = _core.Build(Class).Options.OfType<ClassFeature>().SelectMany(f => f.KeyAbilities).Select(Abilities.Parse);
+            return Class.KeyAbilityOptions.Concat(extra).Distinct().ToList();
+        }
+
+        // ---------- okna wyboru ----------
+
+        private void PickAncestry()
+        {
+            _picker.Open("Rodowód", AncestryList.All.Select(a => new PickEntry(a.Name, a.Name, AncestryText(a))), name =>
+            {
+                _core.Ancestry = AncestryList.ByName(name);
+                _core.ExtraLanguages.Clear();
+                OnBasicsChanged();
+            });
+        }
+
+        private static string AncestryText(Ancestry a)
+        {
+            string boosts = string.Join(", ", a.Boosts.Select(UiText.AbilityName).Concat(Enumerable.Repeat("dowolna", a.FreeBoosts)));
+            string flaw = a.Flaw == null ? "" : $"\nSkaza: {UiText.AbilityName(a.Flaw.Value)}";
+            return $"[b]{a.Name}[/b]\nHP {a.HitPoints}, szybkość {a.SpeedFeet} stóp\nPrzyrosty: {boosts}{flaw}\nJęzyki: {string.Join(", ", a.Languages)}\n\n{a.Text.Replace("[", "[lb]")}";
+        }
+
+        private void PickHeritage()
+        {
+            CharacterBuild build = _core.Build(Class);
+            _picker.Open("Dziedzictwo", BuildPanel.HeritagesFor(_core.Ancestry).Select(h => OptionPicker.EntryFor(h, build)), id =>
+            {
+                _core.Heritage = (Heritage)OptionData.Find(id);
+                OnBasicsChanged();
+            });
+        }
+
+        private void PickBackground()
+        {
+            _picker.Open("Tło", BackgroundList.All.Select(b => new PickEntry(b.Name, b.Name, OptionPicker.Describe(b, null))), name =>
+            {
+                _core.Background = BackgroundList.All.First(b => b.Name == name);
+                OnBasicsChanged();
+            });
+        }
+
+        private void PickClass()
+        {
+            _picker.Open("Klasa", ClassList.All.Select(c => new PickEntry(c.Name, c.Name, ClassText(c))), name =>
+            {
+                _core.ClassID = name;
+                _core.SelectedKeyAbility = Class.KeyAbilityOptions[0];
+                OnBasicsChanged();
+            });
+        }
+
+        private static string ClassText(ClassStats c)
+        {
+            string features = string.Join("\n", c.Features.GroupBy(f => f.Level).Select(g => $"{g.Key}: {string.Join(", ", g.Select(f => f.Feature.Name))}"));
+            return $"[b]{c.Name}[/b]\nHP na poziom: {c.HitPointsPerLevel} + KON\nCecha kluczowa: {string.Join(" albo ", c.KeyAbilityOptions.Select(UiText.AbilityName))}\n\n{c.Data.Text.Replace("[", "[lb]")}\n\n[b]Zdolności według poziomu[/b]\n{features}";
+        }
+
+        private int LanguageLimit()
+        {
+            return Math.Max(_core.AbilityModifier(AbilityScore.Intelligence), 0) + (_core.Ancestry?.ExtraLanguages ?? 0) + _core.Build(Class).Flat("languages");
+        }
+
+        private void PickLanguage()
+        {
+            IEnumerable<string> known = (_core.Ancestry?.Languages ?? new List<string>()).Concat(_core.ExtraLanguages);
+            IEnumerable<string> offered = (_core.Ancestry?.AdditionalLanguages ?? new List<string>()).Concat(CommonLanguages).Distinct().Except(known).OrderBy(l => l);
+            if (_core.ExtraLanguages.Count >= LanguageLimit())
+            {
+                // Lista jest pełna: kliknięcie czyści ją do ponownego wyboru
+                _core.ExtraLanguages.Clear();
+                Refresh();
+                return;
+            }
+            _picker.Open("Dodatkowy język", offered.Select(l => new PickEntry(l, l, "Języki nie mają jeszcze zastosowania w grze.")), language =>
+            {
+                _core.ExtraLanguages.Add(language);
+                Refresh();
+            });
+        }
+
+        // ---------- odświeżanie ----------
+
+        private void Refresh()
+        {
+            ClassStats cls = Class;
+            Plan.Apply(_core);
+            _core.InitializeHealth(cls);
+
+            GetNode<Button>("%AncestryButton").Text = _core.Ancestry?.Name ?? "wybierz";
+            GetNode<Button>("%HeritageButton").Text = _core.Heritage?.Name ?? "wybierz";
+            GetNode<Button>("%BackgroundButton").Text = _core.Background?.Name ?? "wybierz";
+            GetNode<Button>("%ClassButton").Text = cls.Name;
+            GetNode<Button>("%LanguageButton").Text = _core.ExtraLanguages.Count >= LanguageLimit() && LanguageLimit() > 0 ? "Wybierz języki od nowa" : $"Dodaj język ({_core.ExtraLanguages.Count} z {LanguageLimit()})";
+            GetNode<Button>("%LanguageButton").Disabled = LanguageLimit() == 0;
+            GetNode<Label>("%LanguageLabel").Text = "Języki: " + string.Join(", ", (_core.Ancestry?.Languages ?? new List<string>()).Concat(_core.ExtraLanguages));
+
+            OptionButton key = GetNode<OptionButton>("%KeyAbilityOption");
+            List<AbilityScore> keys = KeyAbilities();
+            key.Clear();
+            foreach (AbilityScore ability in keys)
+                key.AddItem(UiText.AbilityName(ability));
+            key.Select(keys.IndexOf(_core.SelectedKeyAbility));
+            GetNode<CheckBox>("%AlternateBoosts").SetPressedNoSignal(Plan.AlternateAncestry);
+
+            FillBoosts();
+            FillSkills();
+            _build.Fill(GetNode<VBoxContainer>("%ChoicesList"), _core, cls);
+
+            GetNode<Label>("%HpValue").Text = _core.Health.MaxHp.ToString();
+            GetNode<Label>("%AcValue").Text = _core.ComputeMaxAc(cls).ToString();
+            GetNode<Label>("%SpeedValue").Text = $"{_core.SpeedFeet}";
+            GetNode<Label>("%ClassDcValue").Text = _core.ComputeClassDc(cls).ToString();
+            GetNode<Label>("%FortitudeValue").Text = UiText.Signed(_core.ComputeFortitude(cls));
+            GetNode<Label>("%ReflexValue").Text = UiText.Signed(_core.ComputeReflex(cls));
+            GetNode<Label>("%WillValue").Text = UiText.Signed(_core.ComputeWill(cls));
+            GetNode<Label>("%PerceptionValue").Text = UiText.Signed(_core.ComputePerception(cls));
+            GetNode<Label>("%AttackValue").Text = UiText.Signed(_core.ComputeAttackBonus(_core.EquippedWeapon, cls));
+            ShowMessage(Missing() ?? "");
+        }
+
+        // Wiersz na cechę, kolumna na źródło przyrostu
+        private void FillBoosts()
+        {
+            GridContainer grid = GetNode<GridContainer>("%BoostGrid");
+            Clear(grid);
+            foreach (string title in new[] { "", $"Rodowód {Plan.Ancestry.Count}/{Plan.AncestryChoices(_core.Ancestry)}", $"Tło {Plan.Background.Count}/{AttributePlan.BackgroundChoices(_core.Background)}", "Klasa", $"Dowolne {Plan.Free.Count}/{AttributePlan.FreeCount}", "Wynik" })
+                grid.AddChild(new Label { Text = title, ThemeTypeVariation = "SideTitle", HorizontalAlignment = HorizontalAlignment.Center, SizeFlagsHorizontal = SizeFlags.ExpandFill });
+
+            foreach (AbilityScore ability in Enum.GetValues<AbilityScore>())
+            {
+                AbilityScore captured = ability;
+                grid.AddChild(new Label { Text = UiText.AbilityName(ability) });
+                bool fixedBoost = !Plan.AlternateAncestry && _core.Ancestry?.Boosts.Contains(ability) == true;
+                bool flaw = !Plan.AlternateAncestry && _core.Ancestry?.Flaw == ability;
+                AddBoost(grid, $"Ancestry{ability}", Plan.Ancestry, ability, Plan.CanAddAncestry(_core, captured), fixedBoost ? "+2" : flaw ? "-2" : null);
+                AddBoost(grid, $"Background{ability}", Plan.Background, ability, Plan.CanAddBackground(_core, captured), null);
+                grid.AddChild(new Label { Text = _core.SelectedKeyAbility == ability ? "+2" : "", HorizontalAlignment = HorizontalAlignment.Center });
+                AddBoost(grid, $"Free{ability}", Plan.Free, ability, Plan.CanAddFree(captured), null);
+                grid.AddChild(new Label { Name = $"Score{ability}", Text = $"{_core.GetScore(ability)} ({UiText.Signed(_core.AbilityModifier(ability))})", HorizontalAlignment = HorizontalAlignment.Center });
+            }
+        }
+
+        private void AddBoost(GridContainer grid, string name, List<AbilityScore> chosen, AbilityScore ability, bool canAdd, string fixedText)
+        {
+            bool active = chosen.Contains(ability);
+            // Stały przyrost albo skaza rodowodu; skazę można wyrównać dowolnym przyrostem
+            string text = active ? "+2" : fixedText ?? "";
+            if (active && fixedText != null)
+                text = "0";
+            Button button = new() { Name = name, Text = text, ToggleMode = true, Disabled = !active && !canAdd, SizeFlagsHorizontal = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 32) };
+            button.SetPressedNoSignal(active);
+            button.Pressed += () =>
+            {
+                if (!chosen.Remove(ability))
+                    chosen.Add(ability);
+                OnBasicsChanged();
+            };
+            grid.AddChild(button);
+        }
+
+        private void FillSkills()
+        {
+            ClassStats cls = Class;
+            CharacterBuild build = _core.Build(cls);
+            int limit = LevelUp.TrainedSkillLimit(_core, cls);
+            GetNode<Label>("%SkillsTitle").Text = $"UMIEJĘTNOŚCI (dodatkowe {_core.ExtraTrainedSkills.Count} z {limit})";
+            GridContainer list = GetNode<GridContainer>("%SkillsList");
+            Clear(list);
+            foreach (SkillName skill in SkillCatalog.All)
+            {
+                bool own = _core.ExtraTrainedSkills.Contains(skill);
+                bool trained = _core.GetSkillRank(skill, cls) != ProficiencyRank.Untrained;
+                SkillName captured = skill;
+                CheckBox box = new()
+                {
+                    Name = $"Skill{skill}",
+                    Text = $"{UiText.SkillName(skill)} ({UiText.AbilityShort(SkillCatalog.KeyAbilityFor(skill))}) {UiText.Signed(_core.ComputeSkillBonus(skill, cls))}",
+                    Disabled = !own && (trained || LevelUp.AvailableTrainings(_core, cls) == 0),
+                    SizeFlagsHorizontal = SizeFlags.ExpandFill
+                };
+                box.SetPressedNoSignal(trained);
+                box.Toggled += _ =>
+                {
+                    if (!_core.ExtraTrainedSkills.Remove(captured))
+                        LevelUp.TrainSkill(_core, cls, captured);
+                    LevelUp.DropInvalidFeats(_core, cls);
+                    Refresh();
+                };
+                list.AddChild(box);
+            }
+            GetNode<Label>("%LoreLabel").Text = build.Lores.Count > 0 ? "Wiedza: " + string.Join(", ", build.Lores) : "";
+        }
+
+        // ---------- zapis ----------
+
+        // Czego brakuje, żeby zagrać; pozostałe wybory można dokończyć na ekranie rozwoju
+        private string Blocking()
+        {
+            if (_core.Heritage == null)
+                return "Wybierz dziedzictwo.";
+            if (_core.Background == null)
+                return "Wybierz tło.";
+            return Plan.IsComplete(_core) ? null : "Rozdaj wszystkie przyrosty cech.";
+        }
+
+        private string Missing()
+        {
+            string blocking = Blocking();
+            if (blocking != null)
+                return blocking;
+            int pending = LevelUp.PendingChoices(_core, Class);
+            return pending > 0 ? $"Zostało wyborów: {pending}. Możesz je dokończyć też później, na ekranie rozwoju." : null;
+        }
+
+        private bool Ready(string purpose)
+        {
+            _core.Name = _name.Text.Trim();
+            string error = CharacterRepository.FileNameFor(_core.Name).Length == 0 ? $"Wpisz nazwę postaci, żeby {purpose}." : Blocking();
+            if (error != null)
+                ShowMessage(error);
+            return error == null;
         }
 
         private void OnStart()
         {
-            CharacterCore core = ReadForm(out string error);
-            if (core == null)
-            {
-                ShowMessage(error);
+            if (!Ready("rozpocząć przygodę"))
                 return;
-            }
-            if (CharacterRepository.FileNameFor(core.Name).Length == 0)
-            {
-                ShowMessage("Wpisz nazwę postaci, żeby rozpocząć przygodę.");
-                return;
-            }
-            GameSession.PendingHero = core;
+            GameSession.PendingHero = _core;
             GetTree().ChangeSceneToFile("res://scenes/WorldMap.tscn");
-        }
-
-        private ClassStats SelectedClass => ClassList.All[_classOption.Selected];
-
-        private void OnClassChanged()
-        {
-            RebuildKeyAbilities(null);
-            ResetSkillBoxes(new List<SkillName>());
-            RebuildClassFeats(null);
-            Recalculate();
-        }
-
-        private void RebuildKeyAbilities(AbilityScore? preferred)
-        {
-            _keyAbility.Clear();
-            List<AbilityScore> options = SelectedClass.KeyAbilityOptions;
-            foreach (AbilityScore ability in options)
-                _keyAbility.AddItem(UiText.AbilityName(ability));
-            int index = preferred.HasValue ? options.IndexOf(preferred.Value) : 0;
-            _keyAbility.Select(index >= 0 ? index : 0);
-        }
-
-        private void RebuildClassFeats(List<Feat> preferred)
-        {
-            RebuildFeats(FeatCategory.Class, _classFeat, _classFeats, SelectedClass.Name, preferred);
-            // Czarodziej i Kapłan dostają pierwszy feat klasowy dopiero na poziomie 2
-            _classFeat.Disabled = !Progression.GrantsClassFeat(1, SelectedClass) || _classFeats.Count == 0;
-        }
-
-        private static void RebuildFeats(FeatCategory category, OptionButton option, List<Feat> feats, string source, List<Feat> preferred)
-        {
-            feats.Clear();
-            option.Clear();
-            option.AddItem("nie wybrano");
-            foreach (Feat feat in FeatList.All)
-            {
-                if (feat.Category == category && feat.Source == source && feat.Level <= 1)
-                {
-                    feats.Add(feat);
-                    option.AddItem(feat.Name);
-                    option.SetItemTooltip(option.ItemCount - 1, feat.Summary);
-                }
-            }
-
-            int chosen = preferred == null ? -1 : feats.FindIndex(f => preferred.Any(p => p.Name == f.Name));
-            option.Select(chosen + 1);
-            option.Disabled = feats.Count == 0;
-        }
-
-        private void ResetSkillBoxes(List<SkillName> extra)
-        {
-            foreach (KeyValuePair<SkillName, CheckBox> pair in _skills)
-            {
-                bool fromClass = SelectedClass.TrainedSkills.Contains(pair.Key);
-                pair.Value.Disabled = fromClass;
-                pair.Value.SetPressedNoSignal(fromClass || extra.Contains(pair.Key));
-            }
-            RefreshBackgroundSkill();
-        }
-
-        // Umiejętność z tła jest już wytrenowana, więc nie wymaga osobnego wyboru
-        private void RefreshBackgroundSkill()
-        {
-            if (_background.Selected < 0)
-                return;
-            SkillName fromBackground = BackgroundList.All[_background.Selected].TrainedSkill;
-            foreach (KeyValuePair<SkillName, CheckBox> pair in _skills)
-            {
-                bool fromClass = SelectedClass.TrainedSkills.Contains(pair.Key);
-                bool fixedSkill = fromClass || pair.Key == fromBackground;
-                pair.Value.Disabled = fixedSkill;
-                if (fixedSkill)
-                    pair.Value.SetPressedNoSignal(true);
-                else if (pair.Value.Disabled)
-                    pair.Value.SetPressedNoSignal(false);
-            }
-        }
-
-        private void Fill(CharacterCore source)
-        {
-            int backgroundIndex = BackgroundList.All.ToList().FindIndex(b => b == source.Background);
-            _background.Select(backgroundIndex >= 0 ? backgroundIndex : 0);
-            _name.Text = source.Name;
-            foreach (KeyValuePair<AbilityScore, LineEdit> pair in _inputs)
-                pair.Value.Text = source.GetScore(pair.Key).ToString();
-
-            int classIndex = ClassList.All.ToList().FindIndex(c => c.Name == source.ClassID);
-            _classOption.Select(classIndex >= 0 ? classIndex : 0);
-            RebuildKeyAbilities(source.SelectedKeyAbility);
-
-            int ancestryIndex = AncestryList.All.ToList().FindIndex(a => a == source.Ancestry);
-            _ancestry.Select(ancestryIndex >= 0 ? ancestryIndex : 0);
-            int weaponIndex = WeaponList.All.ToList().FindIndex(w => w.Name == source.EquippedWeapon?.Name);
-            _weapon.Select(weaponIndex >= 0 ? weaponIndex : 0);
-
-            ResetSkillBoxes(source.ExtraTrainedSkills);
-            RebuildFeats(FeatCategory.Ancestry, _ancestryFeat, _ancestryFeats, AncestryList.All[_ancestry.Selected].Name, source.Feats);
-            RebuildClassFeats(source.Feats);
-            Recalculate();
-        }
-
-        // Zwraca postać z formularza. Przy błędnych danych postać jest null, a error mówi co poprawić.
-        private CharacterCore ReadForm(out string error)
-        {
-            error = null;
-            CharacterCore core = new()
-            {
-                Name = _name.Text.Trim(),
-                ClassID = SelectedClass.Name,
-                Ancestry = AncestryList.All[_ancestry.Selected],
-                SelectedKeyAbility = SelectedClass.KeyAbilityOptions[_keyAbility.Selected],
-                Background = _background.Selected >= 0 ? BackgroundList.All[_background.Selected] : null
-            };
-
-            Dictionary<AbilityScore, int> scores = new();
-            foreach (KeyValuePair<AbilityScore, LineEdit> pair in _inputs)
-            {
-                if (!int.TryParse(pair.Value.Text, out int score) || score < MinScore || score > MaxScore)
-                {
-                    error = $"{UiText.AbilityName(pair.Key)}: wpisz liczbę od {MinScore} do {MaxScore}.";
-                    return null;
-                }
-                scores[pair.Key] = score;
-            }
-            core.Strength = scores[AbilityScore.Strength];
-            core.Dexterity = scores[AbilityScore.Dexterity];
-            core.Constitution = scores[AbilityScore.Constitution];
-            core.Intelligence = scores[AbilityScore.Intelligence];
-            core.Wisdom = scores[AbilityScore.Wisdom];
-            core.Charisma = scores[AbilityScore.Charisma];
-
-            int modifierSum = System.Enum.GetValues<AbilityScore>().Sum(core.AbilityModifier);
-            if (modifierSum > MaxModifierSum)
-            {
-                error = $"Za wysokie cechy: suma modyfikatorów to {modifierSum}, a można najwyżej {MaxModifierSum}.";
-                return null;
-            }
-
-            foreach (KeyValuePair<SkillName, CheckBox> pair in _skills)
-            {
-                if (pair.Value.ButtonPressed && !SelectedClass.TrainedSkills.Contains(pair.Key) && core.Background?.TrainedSkill != pair.Key)
-                    core.ExtraTrainedSkills.Add(pair.Key);
-            }
-
-            int allowed = System.Math.Max(SelectedClass.BonusSkillCount + core.AbilityModifier(AbilityScore.Intelligence), 0);
-            if (core.ExtraTrainedSkills.Count > allowed)
-            {
-                error = $"Za dużo umiejętności: wybrano {core.ExtraTrainedSkills.Count}, a można {allowed}.";
-                return null;
-            }
-
-            AddSelectedFeat(core, _ancestryFeat, _ancestryFeats);
-            AddSelectedFeat(core, _classFeat, _classFeats);
-
-            core.EquippedWeapon = new CarriedWeapon(WeaponList.All[_weapon.Selected]);
-            core.Inventory.Add(core.EquippedWeapon);
-            core.InitializeHealth(SelectedClass);
-            return core;
-        }
-
-        private static void AddSelectedFeat(CharacterCore core, OptionButton option, List<Feat> feats)
-        {
-            if (option.Selected > 0)
-                core.Feats.Add(feats[option.Selected - 1]);
-        }
-
-        private void Recalculate()
-        {
-            RefreshBackgroundSkill();
-            CharacterCore core = ReadForm(out string error);
-            ShowMessage(error ?? "");
-            if (core == null)
-                return;
-
-            ClassStats classStats = SelectedClass;
-            foreach (KeyValuePair<AbilityScore, Label> pair in _modifiers)
-                pair.Value.Text = UiText.Signed(core.AbilityModifier(pair.Key));
-
-            GetNode<Label>("%AcValue").Text = core.ComputeMaxAc(classStats).ToString();
-            GetNode<Label>("%ClassDcValue").Text = core.ComputeClassDc(classStats).ToString();
-            int hp = core.ComputeMaxHp(classStats);
-            GetNode<Label>("%HpValue").Text = $"{hp} / {hp}";
-            ProgressBar bar = GetNode<ProgressBar>("%HpBar");
-            bar.MaxValue = System.Math.Max(hp, 1);
-            bar.Value = hp;
-
-            SetSave("Fortitude", ProficiencyStat.Fortitude, core.ComputeFortitude(classStats), classStats, core.Level);
-            SetSave("Reflex", ProficiencyStat.Reflex, core.ComputeReflex(classStats), classStats, core.Level);
-            SetSave("Will", ProficiencyStat.Will, core.ComputeWill(classStats), classStats, core.Level);
-            SetSave("Perception", ProficiencyStat.Perception, core.ComputePerception(classStats), classStats, core.Level);
-
-            foreach (KeyValuePair<SkillName, CheckBox> pair in _skills)
-            {
-                string ability = UiText.AbilityShort(SkillCatalog.KeyAbilityFor(pair.Key));
-                pair.Value.Text = $"{UiText.SkillName(pair.Key)} ({ability}) {UiText.Signed(core.ComputeSkillBonus(pair.Key, classStats))}";
-            }
-
-            int allowed = System.Math.Max(classStats.BonusSkillCount + core.AbilityModifier(AbilityScore.Intelligence), 0);
-            GetNode<Label>("Margin/RootVBox/MainLayout/RightPanel/RightPanelBox/SkillsTitle").Text = $"Umiejętności (dodatkowe {core.ExtraTrainedSkills.Count} z {allowed})";
-
-            VBoxContainer features = GetNode<VBoxContainer>("%ClassFeaturesList");
-            foreach (Node child in features.GetChildren())
-                child.QueueFree();
-            foreach (string feature in classStats.Level1Features)
-                features.AddChild(new Label { Text = feature });
-        }
-
-        private void SetSave(string prefix, ProficiencyStat stat, int value, ClassStats classStats, int level)
-        {
-            GetNode<Label>($"%{prefix}BadgeLabel").Text = UiText.RankLetter(classStats.RankAt(stat, level));
-            GetNode<Label>($"%{prefix}Value").Text = UiText.Signed(value);
         }
 
         private void Save()
         {
-            CharacterCore core = ReadForm(out string error);
-            if (core == null)
-            {
-                ShowMessage(error);
+            if (!Ready("ją zapisać"))
                 return;
-            }
-            if (CharacterRepository.FileNameFor(core.Name).Length == 0)
-            {
-                ShowMessage("Wpisz nazwę postaci, żeby ją zapisać.");
-                return;
-            }
-
             // Formularz tworzy postać poziomu 1, więc nie może nadpisać już rozwiniętej
-            CharacterCore existing = _repository.Load(core.Name);
+            CharacterCore existing = _repository.Load(_core.Name);
             if (existing != null && existing.Level > 1)
             {
-                ShowMessage($"Postać {core.Name} ma już poziom {existing.Level}. Wybierz inną nazwę.");
+                ShowMessage($"Postać {_core.Name} ma już poziom {existing.Level}. Wybierz inną nazwę.");
                 return;
             }
-
-            _repository.Save(core);
-            GameSession.Character = core;
+            _repository.Save(_core);
+            GameSession.Character = _core;
             RefreshSavedList();
-            ShowMessage($"Zapisano postać {core.Name}.");
+            ShowMessage($"Zapisano postać {_core.Name}.");
         }
 
         private void OpenSheet()
         {
-            CharacterCore core = ReadForm(out string error);
-            if (core == null)
-            {
-                ShowMessage(error);
-                return;
-            }
-            GameSession.Character = core;
+            _core.Name = _name.Text.Trim();
+            GameSession.Character = _core;
             GetTree().ChangeSceneToFile("res://scenes/CharacterSheet.tscn");
         }
 
         private void RefreshSavedList()
         {
-            VBoxContainer list = GetNode<VBoxContainer>("%CharacterNames");
-            foreach (Node child in list.GetChildren())
-                child.QueueFree();
-
+            HFlowContainer list = GetNode<HFlowContainer>("%CharacterNames");
+            Clear(list);
             foreach (string name in _repository.ListNames())
             {
                 Button button = new() { Text = name };
@@ -386,14 +404,23 @@ namespace Tracefinder.UI
                 ShowMessage($"Nie udało się wczytać postaci {name}.");
                 return;
             }
-            GameSession.Character = core;
             if (core.Level > 1)
             {
+                GameSession.Character = core;
                 GetTree().ChangeSceneToFile("res://scenes/CharacterSheet.tscn");
                 return;
             }
-            Fill(core);
+            Edit(core);
             ShowMessage($"Wczytano postać {name}.");
+        }
+
+        private static void Clear(Node node)
+        {
+            foreach (Node child in node.GetChildren())
+            {
+                node.RemoveChild(child);
+                child.QueueFree();
+            }
         }
 
         private void ShowMessage(string text)

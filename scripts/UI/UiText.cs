@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
@@ -6,7 +8,34 @@ namespace Tracefinder.UI
 {
     public static class UiText
     {
-        public static string Money(int silver)
+        // Karta potwora do podpowiedzi: poziom, cechy i to, czego można się po nim spodziewać
+        public static string MonsterInfo(Statblock monster)
+        {
+            List<string> lines = [$"Poziom {monster.Level}{(monster.Traits.Count > 0 ? $", {string.Join(", ", monster.Traits)}" : "")}"];
+            lines.Add("Ataki: " + string.Join(", ", monster.Strikes.Select(s => s.Name)));
+            List<string> abilities = monster.Bursts.Select(b => b.Effect.Name).Concat(monster.Auras.Select(a => $"{a.Name} ({a.Feet} stóp)")).Concat(monster.Spells.Select(s => s.Spell.Name).Distinct()).ToList();
+            if (monster.HasReactiveStrike)
+                abilities.Add("Reactive Strike");
+            if (monster.Frenzy.Count > 0)
+                abilities.Add("Draconic Frenzy");
+            if (monster.Ferocity)
+                abilities.Add("Ferocity");
+            if (monster.Constrict.Formula != null)
+                abilities.Add("Constrict");
+            if (monster.Regeneration > 0)
+                abilities.Add($"regeneracja {monster.Regeneration}{(monster.RegenerationStoppedBy.Count > 0 ? $" (przerywa: {string.Join(", ", monster.RegenerationStoppedBy)})" : "")}");
+            if (abilities.Count > 0)
+                lines.Add("Zdolności: " + string.Join(", ", abilities));
+            if (monster.Weaknesses?.Count > 0)
+                lines.Add("Słabości: " + string.Join(", ", monster.Weaknesses.Select(w => $"{w.Key} {w.Value}")));
+            if (monster.Resistances.Count > 0)
+                lines.Add("Odporności: " + string.Join(", ", monster.Resistances.Select(r => $"{r.Type} {r.Value}")));
+            if (monster.Immunities.Count > 0)
+                lines.Add("Niewrażliwość: " + string.Join(", ", monster.Immunities.Distinct()));
+            return string.Join("\n", lines) + "\n";
+        }
+
+                public static string Money(int silver)
         {
             int gold = silver / Items.ShopCatalog.SilverPerGold;
             int rest = silver % Items.ShopCatalog.SilverPerGold;
@@ -100,6 +129,12 @@ namespace Tracefinder.UI
                     return $"Deadly {Die(deadly.Die)}";
                 case FatalTrait fatal:
                     return $"Fatal {Die(fatal.Die)}";
+                case TwoHandTrait twoHand:
+                    return $"Two-Hand {Die(twoHand.Die)}";
+                case JoustingTrait jousting:
+                    return $"Jousting {Die(jousting.Die)}";
+                case AncestralTrait own:
+                    return char.ToUpperInvariant(own.Name[0]) + own.Name[1..];
                 case VersatileTrait versatile:
                     return $"Versatile {versatile.Damage.ToString().Substring(0, 1)}";
                 case VolleyTrait volley:

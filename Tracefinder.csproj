@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**" />
+    <EmbeddedResource Include="data/options/*.json" LogicalName="options.%(Filename).json" />
   </ItemGroup>
 </Project>

@@ -5,7 +5,7 @@ using Tracefinder.Items;
 
 namespace Tracefinder.Character
 {
-    public class CharacterCore
+    public partial class CharacterCore
     {
         public const int DefaultSpeedFeet = 25;
 
@@ -28,25 +28,93 @@ namespace Tracefinder.Character
         public Ancestry Ancestry { get; set; }
         public List<Feat> Feats = new();
         public List<CarriedWeapon> Inventory = new();
-        public CarriedWeapon EquippedWeapon { get; set; }
         public Armor EquippedArmor { get; set; }
         public List<Armor> OwnedArmors = new();
-        public bool HasShield { get; set; }
-        public int ShieldHp { get; set; } = ShopCatalog.ShieldMaxHp;
-        public Dictionary<string, int> Potions = new(); // nazwa mikstury i ile sztuk
-        public int Silver { get; set; }
+        // Drużyna ma wspólną sakiewkę: towarzysze wskazują na ten sam obiekt co bohater
+        public Purse Purse { get; set; } = new();
+        public int Silver
+        {
+            get => Purse.Silver;
+            set => Purse.Silver = value;
+        }
         public Background Background { get; set; }
+        public Heritage Heritage { get; set; }
+        // Wybory wewnątrz opcji (podklasa, bóstwo, umiejętność z feata); klucz to BuildChoice.Key
+        public Dictionary<string, string> Choices = new();
+        public Dictionary<string, int> SkillFeatsInGeneralSlots = new(); // featy umiejętności wzięte na miejsca ogólne
+        public AttributePlan AttributePlan { get; set; } // null dla postaci sprzed przyrostów
+        public List<string> ExtraLanguages = new();
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }
+        public bool BondedItemDrained { get; set; } // Drain Bonded Item działa raz na dzień
+        public Dictionary<int, int> CurriculumSlotsUsed = new(); // dodatkowe sloty maga na zaklęcia z programu szkoły
+        public Dictionary<int, List<string>> KnownSpells = new(); // wybrane zaklęcia według rangi miejsca, 0 to sztuczki
+        public int FocusSpent { get; set; }
+        public int Cursebound { get; set; } // klątwa wyroczni, zmniejsza ją tylko ponowne skupienie
 
-        public int SpeedFeet => (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + (HasFeat(FeatList.Fleet) ? 5 : 0);
-
-        // Tarcza poniżej progu jest uszkodzona i nie daje premii, dopóki kowal w osadzie jej nie naprawi
-        public bool ShieldUsable => HasShield && ShieldHp > ShopCatalog.ShieldBrokenThreshold;
+        public int SpeedFeet
+        {
+            get
+            {
+                int speed = (Ancestry?.SpeedFeet ?? DefaultSpeedFeet) + Build(OwnClass).Flat("speed") + ItemBonus("speed") + (ShieldInHand ? Shield.SpeedPenalty : 0);
+                if (EquippedArmor != null)
+                {
+                    int penalty = EquippedArmor.SpeedPenalty;
+                    // Spełniony wymóg Siły zmniejsza karę o 5 stóp, ale nie zamienia jej w premię.
+                    if (AbilityModifier(AbilityScore.Strength) >= EquippedArmor.StrengthRequired)
+                        penalty = Math.Min(0, penalty + 5);
+                    speed += penalty;
+                }
+                return Math.Max(5, speed);
+            }
+        }
 
         public bool HasFeat(Feat feat)
         {
-            return Feats.Exists(f => f.Name == feat.Name);
+            return HasOption(feat.Name);
+        }
+
+        // Dowolna posiadana opcja: feat, także nadany, cecha klasy albo podklasa
+        public bool HasOption(string name)
+        {
+            return Build(OwnClass).Has(name);
+        }
+
+        private ClassStats OwnClass => ClassList.ByName(ClassID);
+
+        private CharacterBuild _build;
+        private int _buildKey;
+
+        // Pola postaci są publiczne i zmienne, więc o aktualności wyniku decyduje skrót ich zawartości
+        public CharacterBuild Build(ClassStats classStats)
+        {
+            HashCode hash = new();
+            hash.Add(classStats);
+            hash.Add(Level);
+            foreach (AbilityScore ability in Enum.GetValues<AbilityScore>())
+                hash.Add(GetScore(ability));
+            hash.Add(Ancestry);
+            hash.Add(Heritage);
+            hash.Add(Background);
+            hash.Add(EquippedWeapon?.Template);
+            foreach (WornItem item in Worn)
+                hash.Add(item);
+            foreach (Feat feat in Feats)
+                hash.Add(feat);
+            foreach (SkillName skill in ExtraTrainedSkills)
+                hash.Add(skill);
+            foreach (KeyValuePair<SkillName, ProficiencyRank> increase in SkillIncreases)
+                hash.Add(increase);
+            foreach (KeyValuePair<string, string> choice in Choices)
+                hash.Add(choice);
+
+            int key = hash.ToHashCode();
+            if (_build == null || key != _buildKey)
+            {
+                _build = new CharacterBuild(this, classStats);
+                _buildKey = key;
+            }
+            return _build;
         }
 
         // Połączenie zmiennej postaci z clasą AbilityScore
@@ -102,25 +170,36 @@ namespace Tracefinder.Character
         // Wylicz jaki jest dodatek do AbilityScore zależnie od lvl i proficiency
         public int AbilityModifier(AbilityScore ability)
         {
-            return ProficiencyMath.AbilityModifier(GetScore(ability));
+            int modifier = ProficiencyMath.AbilityModifier(GetScore(ability));
+            // Przedmiot apex: +1 do modyfikatora, a słabą cechę podnosi od razu do +4. Działa jeden na postać.
+            WornItem apex = Worn.Find(w => w.Apex != null);
+            return apex?.Apex == ability ? Math.Max(modifier + 1, 4) : modifier;
         }
+
+        // Doomed obniża próg śmierci tylko na czas walki
+        public void RestoreDyingLimit() => Health.DyingLimit = DyingLimit;
+
+        private int DyingLimit => HealthTracker.MaxDying + Build(OwnClass).Flat("dyingMax");
 
         public int ComputeMaxHp(ClassStats classStats)
         {
-            int ancestryHp = Ancestry?.HitPoints ?? 0;
-            int toughness = HasFeat(FeatList.Toughness) ? Level : 0;
-            return ancestryHp + (AbilityModifier(AbilityScore.Constitution) + classStats.HitPointsPerLevel) * Level + toughness;
+            CharacterBuild build = Build(classStats);
+            return build.AncestryHitPoints + (AbilityModifier(AbilityScore.Constitution) + classStats.HitPointsPerLevel) * Level + build.Flat("hp");
         }
 
-        public int ComputeMaxAc(ClassStats classStats)
+        public int ComputeMaxAc(ClassStats classStats, int scales = 0)
         {
             int dexterity = AbilityModifier(AbilityScore.Dexterity);
+            // Łuski z Drakeheart Mutagen zastępują słabszy pancerz i ograniczają ZRĘ do +2
+            int item = Math.Max(ArmorItemBonus, scales);
+            if (scales > 0)
+                dexterity = Math.Min(dexterity, 2);
             if (EquippedArmor == null)
-                return 10 + dexterity + Bonus(classStats, ProficiencyStat.Unarmored);
+                return 10 + dexterity + Bonus(classStats, ProficiencyStat.Unarmored) + item;
 
             int capped = Math.Min(dexterity, EquippedArmor.DexCap);
-            ProficiencyRank rank = classStats.ArmorRankAt(EquippedArmor.Category, Level);
-            return 10 + capped + ProficiencyMath.Bonus(rank, Level) + EquippedArmor.AcBonus;
+            ProficiencyRank rank = Build(classStats).Rank("defense." + EquippedArmor.Category.ToString().ToLowerInvariant());
+            return 10 + capped + ProficiencyMath.Bonus(rank, Level) + item;
         }
 
         public int ComputeClassDc(ClassStats classStats)
@@ -130,32 +209,36 @@ namespace Tracefinder.Character
 
         public int ComputeFortitude(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution);
+            return Bonus(classStats, ProficiencyStat.Fortitude) + AbilityModifier(AbilityScore.Constitution) + Build(classStats).Flat("save.fortitude") + ItemBonus("saves");
         }
 
         public int ComputeReflex(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity);
+            return Bonus(classStats, ProficiencyStat.Reflex) + AbilityModifier(AbilityScore.Dexterity) + Build(classStats).Flat("save.reflex") + ItemBonus("saves");
         }
 
         public int ComputeWill(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom);
+            return Bonus(classStats, ProficiencyStat.Will) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("save.will") + ItemBonus("saves");
         }
 
         public int ComputePerception(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom);
+            return Bonus(classStats, ProficiencyStat.Perception) + AbilityModifier(AbilityScore.Wisdom) + Build(classStats).Flat("perception") + ItemBonus("perception");
         }
 
         public int ComputeInitiative(ClassStats classStats)
         {
-            return ComputePerception(classStats) + (HasFeat(FeatList.IncredibleInitiative) ? 2 : 0);
+            return ComputePerception(classStats) + Build(classStats).Flat("initiative");
         }
 
         public int ComputeSpellAttack(ClassStats classStats)
         {
-            return Bonus(classStats, ProficiencyStat.Spellcasting) + AbilityModifier(SelectedKeyAbility);
+            // Zaklęcia skupienia klas bez slotów rosną z ich własną biegłością, którą dobrze oddaje Class DC
+            ProficiencyRank rank = StatRank(classStats, ProficiencyStat.Spellcasting);
+            if (!Spellcasting.IsCaster(classStats) && StatRank(classStats, ProficiencyStat.ClassDc) is ProficiencyRank own && own > rank)
+                rank = own;
+            return ProficiencyMath.Bonus(rank, Level) + AbilityModifier(Spellcasting.Ability(this, classStats));
         }
 
         public int ComputeSpellDc(ClassStats classStats)
@@ -176,7 +259,20 @@ namespace Tracefinder.Character
 
         public int FreeSlots(int rank)
         {
-            return Math.Max(SpellSlots.SlotsAt(Level, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+        }
+
+        // Jeden dodatkowy slot na rangę na zaklęcia z programu szkoły maga
+        public int FreeCurriculumSlots(ClassStats classStats, int rank)
+        {
+            if (rank < 1 || rank >= SpellSlots.MaxRank || rank > SpellSlots.HighestRank(Level) || !Spellcasting.HasCurriculum(this, classStats))
+                return 0;
+            return Math.Max(1 - CurriculumSlotsUsed.GetValueOrDefault(rank), 0);
+        }
+
+        public int FreeFocusPoints(ClassStats classStats)
+        {
+            return Math.Max(Spellcasting.FocusPoints(this, classStats) - FocusSpent, 0);
         }
 
         public int FreeFontSlots(ClassStats classStats)
@@ -184,6 +280,12 @@ namespace Tracefinder.Character
             if (classStats.Name != ClassList.Cleric.Name)
                 return 0;
             return Math.Max(SpellSlots.FontSlots(Level) - FontSlotsUsed, 0);
+        }
+
+        // Divine Font leczy albo rani, zależnie od wyboru
+        public bool IsFontSpell(Spell spell)
+        {
+            return spell == (Build(OwnClass).HasRoll("divine-font:harm") ? SpellList.Harm : SpellList.Heal);
         }
 
         // Najwyższa wolna ranga dla zaklęcia. Zero oznacza, że nie ma czym rzucić.
@@ -202,11 +304,18 @@ namespace Tracefinder.Character
                 ranks.Add(SpellSlots.CantripRank(Level));
                 return ranks;
             }
+            if (spell.IsFocus)
+            {
+                if (FreeFocusPoints(classStats) > 0)
+                    ranks.Add(SpellSlots.CantripRank(Level));
+                return ranks;
+            }
+            bool curriculum = Spellcasting.IsCurriculum(this, classStats, spell);
             int highest = SpellSlots.HighestRank(Level);
             for (int rank = highest; rank >= spell.BaseRank; rank--)
             {
-                bool font = rank == highest && spell.Name == SpellList.Heal.Name && FreeFontSlots(classStats) > 0;
-                if (font || FreeSlots(rank) > 0)
+                bool font = rank == highest && IsFontSpell(spell) && FreeFontSlots(classStats) > 0;
+                if (font || FreeSlots(rank) > 0 || (curriculum && FreeCurriculumSlots(classStats, rank) > 0))
                     ranks.Add(rank);
             }
             return ranks;
@@ -216,9 +325,19 @@ namespace Tracefinder.Character
         {
             if (spell.IsCantrip)
                 return;
-            if (rank == SpellSlots.HighestRank(Level) && spell.Name == SpellList.Heal.Name && FreeFontSlots(classStats) > 0)
+            if (spell.IsFocus)
+            {
+                FocusSpent++;
+                return;
+            }
+            if (rank == SpellSlots.HighestRank(Level) && IsFontSpell(spell) && FreeFontSlots(classStats) > 0)
             {
                 FontSlotsUsed++;
+                return;
+            }
+            if (Spellcasting.IsCurriculum(this, classStats, spell) && FreeCurriculumSlots(classStats, rank) > 0)
+            {
+                CurriculumSlotsUsed[rank] = CurriculumSlotsUsed.GetValueOrDefault(rank) + 1;
                 return;
             }
             SpellSlotsUsed[rank] = SpellSlotsUsed.GetValueOrDefault(rank) + 1;
@@ -228,35 +347,82 @@ namespace Tracefinder.Character
         public void Rest()
         {
             Health.FullRest();
+            RenewDailyItems();
             SpellSlotsUsed.Clear();
+            CurriculumSlotsUsed.Clear();
             FontSlotsUsed = 0;
+            BondedItemDrained = false;
+            FocusSpent = 0;
+            Cursebound = 0;
         }
 
         private int Bonus(ClassStats classStats, ProficiencyStat stat)
         {
-            return ProficiencyMath.Bonus(classStats.RankAt(stat, Level), Level);
+            return ProficiencyMath.Bonus(StatRank(classStats, stat), Level);
         }
 
-        // sprawdza czy skill w liście classstats.trainedskills lub extratrainedskills zawiera skill wskazany w metodzie i zwraca zmienną typu proficiencyrank
-        public ProficiencyRank GetSkillRank(SkillName skill ,ClassStats classStats)
-		{
-			bool trained = classStats.TrainedSkills.Contains(skill) || ExtraTrainedSkills.Contains(skill) || Background?.TrainedSkill == skill;
-    		ProficiencyRank rank = trained ? ProficiencyRank.Trained : ProficiencyRank.Untrained;
-    		ProficiencyRank increased = SkillIncreases.GetValueOrDefault(skill);
-    		return increased > rank ? increased : rank;
-		}
+        // Ranga z klasy, podklasy i featów razem
+        public ProficiencyRank StatRank(ClassStats classStats, ProficiencyStat stat)
+        {
+            foreach (KeyValuePair<string, ProficiencyStat> path in CharacterBuild.StatPaths)
+            {
+                if (path.Value == stat)
+                    return Build(classStats).Rank(path.Key);
+            }
+            return classStats.RankAt(stat, Level);
+        }
 
-        public int ComputeSkillBonus(SkillName skill, ClassStats classStats)
+        // Wyszkolenie z klasy, tła, podklasy, featów i własnego wyboru oraz zwiększenia z awansów
+        public ProficiencyRank GetSkillRank(SkillName skill, ClassStats classStats)
+        {
+            return Build(classStats).Rank(skill);
+        }
+
+        // Cecha attack (np. manewry) wyłącza karę pancerza do testu umiejętności.
+        public int ComputeSkillBonus(SkillName skill, ClassStats classStats, bool attackTrait = false)
         {
             ProficiencyRank rank = GetSkillRank(skill, classStats);
             int bonus = ProficiencyMath.Bonus(rank, Level);
             int bonusFromAbilityScore = AbilityModifier(SkillCatalog.KeyAbilityFor(skill));
-            return bonus + bonusFromAbilityScore;
+            int armorPenalty = attackTrait ? 0 : ArmorCheckPenalty(skill);
+            return bonus + bonusFromAbilityScore + armorPenalty + ItemBonus("skill." + skill.ToString().ToLowerInvariant());
+        }
+
+        // Escape: atak bez broni (pięść jest finesse), Akrobatyka albo Atletyka, co lepsze. Test ma cechę attack, więc bez kary pancerza.
+        public int ComputeEscapeBonus(ClassStats classStats)
+        {
+            int unarmed = Bonus(classStats, ProficiencyStat.UnarmedAttacks)
+                + Math.Max(AbilityModifier(AbilityScore.Strength), AbilityModifier(AbilityScore.Dexterity));
+            return Math.Max(unarmed, Math.Max(
+                ComputeSkillBonus(SkillName.Acrobatics, classStats, attackTrait: true) + ItemBonus("escape"),
+                ComputeSkillBonus(SkillName.Athletics, classStats, attackTrait: true)));
+        }
+
+        // Kara pancerza dotyczy tylko testów umiejętności opartych na SIŁ i ZRĘ.
+        private int ArmorCheckPenalty(SkillName skill)
+        {
+            if (EquippedArmor == null || EquippedArmor.CheckPenalty == 0)
+                return 0;
+
+            AbilityScore ability = SkillCatalog.KeyAbilityFor(skill);
+            if (ability != AbilityScore.Strength && ability != AbilityScore.Dexterity)
+                return 0;
+
+            // Flexible nie obciąża Akrobatyki i Atletyki nawet bez wymaganej Siły.
+            if (EquippedArmor.Flexible && (skill == SkillName.Acrobatics || skill == SkillName.Athletics))
+                return 0;
+
+            bool meetsStrength = AbilityModifier(AbilityScore.Strength) >= EquippedArmor.StrengthRequired;
+            // Noisy utrzymuje karę do Skradania także przy spełnionym wymogu Siły.
+            if (meetsStrength && !(EquippedArmor.Noisy && skill == SkillName.Stealth))
+                return 0;
+
+            return EquippedArmor.CheckPenalty;
         }
 
         public ProficiencyRank GetWeaponRank(Equipment.Weapon weapon, ClassStats classStats)
         {
-            return classStats.WeaponRankAt(weapon.Category, Level);
+            return Build(classStats).WeaponRank(weapon);
         }
 
         // Rzut bronią jest atakiem dystansowym, więc idzie ze ZRĘ nawet przy broni wręcz
@@ -285,15 +451,34 @@ namespace Tracefinder.Character
         // Wręcz i rzut dodają SIŁ. Propulsive daje połowę dodatniej SIŁ, a ujemną w całości.
         public int ComputeDamageBonus(Equipment.Weapon weapon, bool thrown = false)
         {
-            int strength = AbilityModifier(AbilityScore.Strength);
+            return AbilityDamage(weapon, thrown) + WeaponSpecialization(weapon);
+        }
 
-            if (weapon.Kind == WeaponKind.Melee || thrown)
+        private int AbilityDamage(Equipment.Weapon weapon, bool thrown)
+        {
+            int strength = AbilityModifier(AbilityScore.Strength);
+            // Thief: ZRĘ zamiast SIŁ przy ataku wręcz bronią finesse
+            if (weapon.Kind == WeaponKind.Melee && !thrown && weapon.HasTrait<FinesseTrait>() && ClassID == ClassList.Rogue.Name && HasOption("Thief"))
+                return Math.Max(strength, AbilityModifier(AbilityScore.Dexterity));
+
+            // Oszczep i inna broń miotana jest dystansowa, ale dodaje Siłę jak rzut
+            if (weapon.Kind == WeaponKind.Melee || thrown || weapon.HasTrait<ThrownTrait>())
                 return strength;
 
             if (weapon.HasTrait<PropulsiveTrait>())
                 return strength > 0 ? strength / 2 : strength;
 
             return 0;
+        }
+
+        // Weapon Specialization: 2, 3 albo 4 obrażenia przy randze Expert, Master i Legendary, a wersja Greater podwaja
+        private int WeaponSpecialization(Equipment.Weapon weapon)
+        {
+            if (OwnClass == null || !HasOption("Weapon Specialization"))
+                return 0;
+            int rank = (int)GetWeaponRank(weapon, OwnClass);
+            int bonus = rank >= 2 ? rank : 0;
+            return HasOption("Greater Weapon Specialization") ? bonus * 2 : bonus;
         }
 
         // Dodaje doświadczenie i awansuje za każde pełne 1000 XP. Zwraca liczbę zdobytych poziomów.
@@ -316,6 +501,7 @@ namespace Tracefinder.Character
         // Po zmianie poziomu albo Kondycji: nowe maksimum, a różnica dochodzi do aktualnego HP
         public void RefreshHealth(ClassStats classStats)
         {
+            Health.DyingLimit = DyingLimit;
             int oldMax = Health.MaxHp;
             Health.SetMaxHp(ComputeMaxHp(classStats));
             Health.HealDamage(Health.MaxHp - oldMax);
@@ -324,6 +510,7 @@ namespace Tracefinder.Character
         // Ustawia pełne HP. Bez tego świeża postać ma MaxHp i CurrentHp równe 0.
         public void InitializeHealth(ClassStats classStats)
         {
+            Health.DyingLimit = DyingLimit;
             Health.SetMaxHp(ComputeMaxHp(classStats));
             Health.SetToMaxHp();
         }

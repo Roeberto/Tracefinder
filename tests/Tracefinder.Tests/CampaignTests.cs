@@ -104,6 +104,45 @@ namespace Tracefinder.Tests
             }
         }
 
+        [Theory]
+        [InlineData(MapStyle.Hall)]
+        [InlineData(MapStyle.Keep)]
+        public void InteriorMapsAlwaysConnectBothSides(MapStyle style)
+        {
+            for (int seed = 0; seed < 200; seed++)
+            {
+                Location l = LocationGenerator.GenerateInterior(seed, Biome.Plains, style);
+                Assert.Equal(style, l.Style);
+                Assert.NotEmpty(l.Rooms);
+                Assert.All(l.Hearths, hearth => Assert.False(l.Grid.IsPassable(hearth)));
+                foreach (GridPos spawn in l.PartySpawns.Concat(l.EnemySpawns))
+                {
+                    Assert.True(l.Grid.IsPassable(spawn), $"ziarno {seed}: {spawn}");
+                    Assert.True(LocationGenerator.Reaches(l.Grid, l.PartySpawns[1], spawn), $"ziarno {seed}: brak drogi do {spawn}");
+                }
+            }
+        }
+
+        [Fact]
+        public void SitesFightInsideTheirOwnMaps()
+        {
+            Campaign c = Campaign.New(5, GameSession.ExampleCharacter());
+            Site fortress = c.Sites.Single(s => s.Kind == SiteKind.Fortress);
+            Assert.Equal(MapStyle.Keep, c.LocationFor(c.SitePlan(fortress)).Style);
+            Assert.Contains(c.Sites.Where(s => s.Kind == SiteKind.Lair), s => c.LocationFor(c.SitePlan(s)).Style == MapStyle.Hall);
+            Assert.Equal("boss_ash", c.SitePlan(fortress).Enemies[0].Token);
+            EncounterPlan wild = new(new List<Statblock>(), Threat.Low, null);
+            Assert.Equal(MapStyle.Outdoor, c.LocationFor(wild).Style);
+        }
+
+        [Fact]
+        public void EveryCombatantHasTokenName()
+        {
+            Assert.Equal("fighter", new PlayerCombatant(GameSession.ExampleCharacter(), ClassList.Fighter, new GridPos(0, 0)).Token);
+            Assert.Equal("goblin", new MonsterCombatant(StatblockList.GoblinWarrior, new GridPos(0, 0)).Token);
+            Assert.Equal("wolf", new MonsterCombatant(MonsterFactory.Create(MonsterFactory.Wolf, 2), new GridPos(0, 0)).Token);
+        }
+
         [Fact]
         public void SameSeedGivesSameWorld()
         {

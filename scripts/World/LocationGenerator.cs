@@ -4,7 +4,16 @@ using Tracefinder.Combat;
 
 namespace Tracefinder.World
 {
-    public record Location(BattleGrid Grid, Biome Biome, int Seed, IReadOnlyList<GridPos> PartySpawns, IReadOnlyList<GridPos> EnemySpawns);
+    public enum MapStyle
+    {
+        Outdoor,
+        Hall,
+        Keep
+    }
+
+    public readonly record struct MapRoom(int X, int Y, int Width, int Height);
+
+    public record Location(BattleGrid Grid, Biome Biome, int Seed, IReadOnlyList<GridPos> PartySpawns, IReadOnlyList<GridPos> EnemySpawns, MapStyle Style = MapStyle.Outdoor, IReadOnlyList<MapRoom> Rooms = null, IReadOnlyList<GridPos> Hearths = null);
 
     public static class LocationGenerator
     {
@@ -13,11 +22,16 @@ namespace Tracefinder.World
         private const int SpawnZoneColumns = 3;
         private const int SpawnSlots = 4;
 
+        [ThreadStatic]
+        private static List<MapRoom> _roomsStorage;
+        private static List<MapRoom> _rooms => _roomsStorage ??= new List<MapRoom>();
+
         public static Location Generate(int worldSeed, int worldX, int worldY, Biome biome, int width = DefaultWidth, int height = DefaultHeight)
         {
             int seed = WorldMap.LocationSeed(worldSeed, worldX, worldY);
             Random random = new(seed);
             BattleGrid grid = new(width, height);
+            _rooms.Clear();
 
             switch (biome)
             {
@@ -46,7 +60,100 @@ namespace Tracefinder.World
 
             ClearSpawnZones(grid);
             ConnectSpawnZones(grid, random);
-            return new Location(grid, biome, seed, Spawns(grid, 1), Spawns(grid, width - 2));
+            return new Location(grid, biome, seed, Spawns(grid, 1), Spawns(grid, width - 2), MapStyle.Outdoor, _rooms.ToArray());
+        }
+
+        // Wnętrze: wielka sala z rzędami izb u góry i na dole. Strony startowe to wolne pasy po obu krańcach sali.
+        public static Location GenerateInterior(int seed, Biome biome, MapStyle style, int width = DefaultWidth, int height = DefaultHeight)
+        {
+            const int roomDepth = 4;
+            Random random = new(seed);
+            BattleGrid grid = new(width, height);
+            List<MapRoom> rooms = new();
+
+            for (int x = 0; x < width; x++)
+            {
+                grid[new GridPos(x, 0)] = TerrainType.Wall;
+                grid[new GridPos(x, height - 1)] = TerrainType.Wall;
+            }
+            for (int y = 0; y < height; y++)
+            {
+                grid[new GridPos(0, y)] = TerrainType.Wall;
+                grid[new GridPos(width - 1, y)] = TerrainType.Wall;
+            }
+
+            int left = SpawnZoneColumns + 2;
+            int right = width - SpawnZoneColumns - 3;
+            RoomRow(grid, random, rooms, left, right, 1, roomDepth, roomDepth);
+            RoomRow(grid, random, rooms, left, right, height - 1 - roomDepth, height - 2, height - 1 - roomDepth);
+
+            int hallTop = roomDepth + 1;
+            int hallBottom = height - 2 - roomDepth;
+            if (style == MapStyle.Keep)
+            {
+                for (int x = left + 2; x < right - 1; x += 4)
+                {
+                    grid[new GridPos(x, hallTop + 1)] = TerrainType.Pillar;
+                    grid[new GridPos(x, hallBottom - 1)] = TerrainType.Pillar;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 5; i++)
+                    grid[new GridPos(random.Next(left + 1, right), random.Next(hallTop + 1, hallBottom))] = TerrainType.Pillar;
+            }
+            for (int i = 0; i < 7; i++)
+                grid[new GridPos(random.Next(left, right + 1), random.Next(hallTop, hallBottom + 1))] = TerrainType.Difficult;
+
+            // Paleniska i meble wyglądają na pełne, więc naprawdę blokują przejście
+            int hallMiddle = (hallTop + hallBottom) / 2;
+            List<GridPos> hearths = new() { new GridPos(width / 2 - 5, hallMiddle), new GridPos(width / 2 + 4, hallMiddle) };
+            foreach (GridPos hearth in hearths)
+                grid[hearth] = TerrainType.Pillar;
+            foreach (MapRoom room in rooms)
+            {
+                int far = room.Y <= hallTop ? room.Y : room.Y + room.Height - 1;
+                grid[new GridPos(room.X, far)] = TerrainType.Pillar;
+                if (room.Width >= 3)
+                    grid[new GridPos(room.X + room.Width - 1, far)] = TerrainType.Pillar;
+            }
+
+            List<GridPos> party = Spawns(grid, 1);
+            List<GridPos> enemies = Spawns(grid, width - 2);
+            if (!Reaches(grid, party[1], enemies[0]))
+            {
+                int row = (hallTop + hallBottom) / 2;
+                for (int x = 1; x < width - 1; x++)
+                    grid[new GridPos(x, row)] = TerrainType.Floor;
+            }
+            return new Location(grid, biome, seed, party, enemies, style, rooms, hearths);
+        }
+
+        // Rząd izb między wierszami top i bottom, a wiersz door to ściana z wejściami do sali
+        private static void RoomRow(BattleGrid grid, Random random, List<MapRoom> rooms, int left, int right, int top, int bottom, int door)
+        {
+            for (int y = top; y <= bottom; y++)
+            {
+                grid[new GridPos(left, y)] = TerrainType.Wall;
+                grid[new GridPos(right, y)] = TerrainType.Wall;
+            }
+            for (int x = left; x <= right; x++)
+                grid[new GridPos(x, door)] = TerrainType.Wall;
+
+            int roomTop = door == bottom ? top : top + 1;
+            int roomHeight = bottom - top;
+            int start = left;
+            while (start < right)
+            {
+                int end = Math.Min(start + random.Next(4, 7), right);
+                if (right - end < 3)
+                    end = right;
+                for (int y = top; y <= bottom; y++)
+                    grid[new GridPos(end, y)] = TerrainType.Wall;
+                grid[new GridPos((start + end) / 2, door)] = TerrainType.Floor;
+                rooms.Add(new MapRoom(start + 1, roomTop, end - start - 1, roomHeight));
+                start = end;
+            }
         }
 
         private static void Scatter(BattleGrid grid, Random random, TerrainType terrain, int patches, int radius)
@@ -82,6 +189,7 @@ namespace Tracefinder.World
                 int h = random.Next(3, 6);
                 int left = random.Next(SpawnZoneColumns, Math.Max(SpawnZoneColumns + 1, grid.Width - SpawnZoneColumns - w));
                 int top = random.Next(0, Math.Max(1, grid.Height - h));
+                _rooms.Add(new MapRoom(left + 1, top + 1, w - 2, h - 2));
                 for (int y = top; y < top + h && y < grid.Height; y++)
                 {
                     for (int x = left; x < left + w && x < grid.Width; x++)

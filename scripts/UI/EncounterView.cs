@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Text.RegularExpressions;
 using Godot;
 using Tracefinder.Character;
 using Tracefinder.Combat;
@@ -16,10 +17,19 @@ namespace Tracefinder.UI
             Stride,
             Step,
             Strike,
-            Spell
+            Spell,
+            Trip,
+            Shove,
+            Disarm,
+            Medicine,
+            Technique,
+            Item,
+            Grapple
         }
 
         private Encounter _encounter;
+        private OptionPicker _picker;
+        private List<Spell> _spells = new();
         private BattleGridView _grid;
         private OptionButton _strikeOption;
         private OptionButton _damageOption;
@@ -27,11 +37,22 @@ namespace Tracefinder.UI
         private Label _message;
         private Mode _mode;
         private Combatant _shownUnit;
+        private Equipment.Weapon _shownDisarmed;
         private bool _enemyTurnRunning;
         private EncounterPlan _plan;
         private int _levelBeforeFight;
 
         private const double EnemyActionDelaySeconds = 0.45;
+        private const int SwapOffHand = 1000;
+        private static readonly Regex DegreePattern = new("krytyczny sukces|krytyczna porażka|sukces|porażka");
+        private static readonly Regex DamagePattern = new(@"obrażenia: \d+");
+        private static readonly Color StrikeChip = new(0.11f, 0.17f, 0.42f);
+        private static readonly Color DamageChip = new(0.45f, 0.03f, 0.03f);
+        private static readonly string[] HotbarButtons =
+        {
+            "%StrideButton", "%StepButton", "%StrikeButton", "%InteractButton", "%ShieldButton",
+            "%MedicineButton", "%EndTurnButton", "%TripButton", "%ShoveButton", "%DisarmButton"
+        };
 
         public override void _Ready()
         {
@@ -41,44 +62,70 @@ namespace Tracefinder.UI
             _log = GetNode<RichTextLabel>("%LogText");
             _message = GetNode<Label>("%MessageLabel");
 
+            _picker = OptionPicker.AddTo(this);
             CharacterCore character = GameSession.CurrentCharacter();
             ClassStats classStats = GameSession.CharacterClass;
             if (character.Health.MaxHp == 0)
                 character.InitializeHealth(classStats);
-            if (character.Health.IsUnconscious)
-                character.Health.FullRest();
-
             _plan = GameSession.PendingPlan;
             GameSession.PendingPlan = null;
-            _levelBeforeFight = character.Level;
+            if (_plan == null && character.Health.IsUnconscious)
+                character.Health.FullRest();
+            _levelBeforeFight = GameSession.Campaign?.PartyLevel ?? character.Level;
+            Location location;
             if (_plan != null && GameSession.Campaign != null)
             {
-                _encounter = GameSession.Campaign.BuildEncounter(_plan);
+                location = GameSession.Campaign.LocationFor(_plan);
+                _encounter = GameSession.Campaign.BuildEncounter(_plan, location);
             }
             else
             {
-                Location location = LocationGenerator.Generate(GameSession.WorldSeed, 0, 0, Biome.Plains);
+                location = LocationGenerator.Generate(GameSession.WorldSeed, 0, 0, Biome.Forest);
                 _encounter = GameSession.CreateEncounter(location, character, classStats);
             }
 
-            _encounter.LogAdded += line => _log.AddText(line + "\n");
+            _encounter.LogAdded += AddLog;
             _encounter.Start();
+            _grid.Location = location;
             _grid.Encounter = _encounter;
             _grid.CellClicked += OnCellClicked;
+            _grid.PreviewAt = SpellPreview;
+            _encounter.CombatantsChanged += _grid.TrackUnits;
 
             GetNode<Button>("%StrideButton").Pressed += () => SetMode(Mode.Stride);
             GetNode<Button>("%StepButton").Pressed += () => SetMode(Mode.Step);
             GetNode<Button>("%StrikeButton").Pressed += () => SetMode(Mode.Strike);
             GetNode<Button>("%InteractButton").Pressed += OnInteract;
             GetNode<Button>("%ShieldButton").Pressed += () => Act(() => _encounter.RaiseShield());
-            GetNode<Button>("%MedicineButton").Pressed += () => Act(() => _encounter.UseBattleMedicine());
-            GetNode<Button>("%SpellButton").Pressed += () => SetMode(Mode.Spell);
-            GetNode<Button>("%PotionButton").Pressed += OnDrink;
+            GetNode<Button>("%MedicineButton").Pressed += OnMedicine;
+            GetNode<Button>("%SpellButton").Pressed += OnSpell;
+            GetNode<Button>("%SpellListButton").Pressed += OnSpellList;
+            GetNode<OptionButton>("%RankOption").ItemSelected += _ => { RebuildSpellChoices(); Refresh(); };
+            GetNode<OptionButton>("%ActionsOption").ItemSelected += _ => Refresh();
+            GetNode<OptionButton>("%ChoiceOption").ItemSelected += _ => Refresh();
+            GetNode<Button>("%DismissFormButton").Pressed += () => Act(() => _encounter.DismissForm());
+            GetNode<Button>("%TechniqueButton").Pressed += OnTechnique;
+            GetNode<Button>("%TechniqueListButton").Pressed += OnTechniqueList;
+            GetNode<OptionButton>("%TechniqueOption").ItemSelected += _ => { _mode = Mode.None; Refresh(); };
+            GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
+            GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
+            GetNode<Button>("%DisarmButton").Pressed += () => SetMode(Mode.Disarm);
+            GetNode<Button>("%GrappleButton").Pressed += () => SetMode(Mode.Grapple);
+            GetNode<Button>("%EscapeButton").Pressed += () => Act(() => _encounter.Escape());
+            GetNode<Button>("%CoverButton").Pressed += () => Act(() => _encounter.TakeCover());
+            GetNode<Button>("%StandButton").Pressed += () => Act(() => _encounter.Stand());
+            GetNode<Button>("%PotionButton").Pressed += OnUseItem;
+            GetNode<Button>("%ItemListButton").Pressed += OnItemList;
+            GetNode<OptionButton>("%PotionOption").ItemSelected += _ => { _mode = Mode.None; Refresh(); };
             GetNode<Button>("%SwapButton").Pressed += OnSwap;
             GetNode<OptionButton>("%SpellOption").ItemSelected += _ => { RebuildRanks(); Refresh(); };
             GetNode<Button>("%EndTurnButton").Pressed += OnEndTurn;
             GetNode<Button>("%BackButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
-            GetNode<Button>("%LevelUpButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/LevelUp.tscn");
+            GetNode<Button>("%LevelUpButton").Pressed += () =>
+            {
+                PartyTabs.SelectFirstPending();
+                GetTree().ChangeSceneToFile("res://scenes/LevelUp.tscn");
+            };
             GetNode<Button>("%ContinueButton").Pressed += OnContinue;
             _encounter.Finished += OnFinished;
             _strikeOption.ItemSelected += _ => OnStrikeChanged();
@@ -86,6 +133,23 @@ namespace Tracefinder.UI
 
             Refresh();
             RunEnemyTurns();
+        }
+
+        // Wyniki rzutów w kolorach, a początek tury jako nagłówek wpisu
+        private void AddLog(string line)
+        {
+            string sound = Sound.ForLogLine(line);
+            if (sound != null)
+                Sound.Play(this, sound);
+
+            string text = line.Replace("[", "[lb]");
+            text = DegreePattern.Replace(text, match => match.Value.Contains("sukces")
+                ? $"[color=#1b6e2e][b]{match.Value}[/b][/color]"
+                : $"[color=#8a1010][b]{match.Value}[/b][/color]");
+            text = DamagePattern.Replace(text, "[b]$0[/b]");
+            if (line.StartsWith("Tura:"))
+                text = $"\n[color=#5e0000][b]{text}[/b][/color]";
+            _log.AppendText(text + "\n");
         }
 
         private void OnFinished()
@@ -97,7 +161,9 @@ namespace Tracefinder.UI
             else
                 CharacterStorage.SaveIfAlreadyStored(character);
 
-            GetNode<Button>("%LevelUpButton").Visible = won && LevelUp.PendingChoices(character, GameSession.CharacterClass) > 0;
+            GetNode<Button>("%LevelUpButton").Visible = won && (GameSession.Campaign != null
+                ? PartyTabs.PendingInParty(GameSession.Campaign)
+                : LevelUp.PendingChoices(character, GameSession.CharacterClass)) > 0;
         }
 
         // Porażki nie zapisujemy, żeby autozapis sprzed walki pozostał do wczytania
@@ -109,12 +175,17 @@ namespace Tracefinder.UI
                 return;
 
             VictoryReward reward = GameSession.Campaign.ResolveVictory(_plan, _levelBeforeFight);
+            foreach (CharacterCore member in GameSession.Campaign.Party)
+            {
+                if (member.Health.IsDead)
+                    AddLog($"{member.Name} nie żyje. Kapłan w osadzie może przywrócić życie.");
+            }
             string line = $"Łup: {UiText.Money(reward.Silver)}";
             if (reward.Potion != null)
                 line += $" i {reward.Potion.Name}";
-            _log.AddText(line + ".\n");
+            AddLog(line + ".");
             if (reward.LevelsGained > 0)
-                _log.AddText($"Awans na poziom {GameSession.Campaign.Hero.Level}! Hero Point +{reward.LevelsGained}.\n");
+                AddLog($"Awans na poziom {GameSession.Campaign.PartyLevel}! Hero Point +{reward.LevelsGained}.");
             CampaignStorage.Save();
         }
 
@@ -144,7 +215,8 @@ namespace Tracefinder.UI
             return new Vector2I(_encounter.Grid.Width, _encounter.Grid.Height);
         }
 
-        private bool IsPlayerTurn => _encounter.Current?.Side == Tracefinder.Combat.Side.Party;
+        // Przywołane istoty i postacie pod wpływem stanów (np. dezorientacja) prowadzi gra
+        private bool IsPlayerTurn => _encounter.Current != null && !_encounter.IsAutomatic(_encounter.Current);
 
         // Przeciwnicy działają sami, po jednej akcji, żeby gracz widział co się dzieje
         private async void RunEnemyTurns()
@@ -153,7 +225,7 @@ namespace Tracefinder.UI
                 return;
             _enemyTurnRunning = true;
 
-            while (_encounter.Current?.Side == Tracefinder.Combat.Side.Enemies)
+            while (_encounter.Current != null && !IsPlayerTurn)
             {
                 await ToSignal(GetTree().CreateTimer(EnemyActionDelaySeconds), SceneTreeTimer.SignalName.Timeout);
                 if (!IsInstanceValid(this) || !IsInsideTree())
@@ -167,6 +239,21 @@ namespace Tracefinder.UI
 
             _enemyTurnRunning = false;
             Refresh();
+        }
+
+        // Klawisze 1-9 i 0 odpowiadają miejscom na pasku akcji
+        public override void _UnhandledKeyInput(InputEvent @event)
+        {
+            if (@event is not InputEventKey { Pressed: true, Echo: false } key)
+                return;
+
+            int slot = key.Keycode == Key.Key0 ? 9 : (int)(key.Keycode - Key.Key1);
+            if (slot < 0 || slot >= HotbarButtons.Length)
+                return;
+
+            Button button = GetNode<Button>(HotbarButtons[slot]);
+            if (button.Visible && !button.Disabled)
+                button.EmitSignal(BaseButton.SignalName.Pressed);
         }
 
         private StrikeOption SelectedStrike()
@@ -215,11 +302,25 @@ namespace Tracefinder.UI
             Refresh();
         }
 
-        private void OnDrink()
+        private List<Combatant> MedicineTargets()
         {
-            OptionButton option = GetNode<OptionButton>("%PotionOption");
-            if (option.Selected >= 0)
-                Act(() => _encounter.DrinkPotion(ShopCatalog.Potions[option.GetItemId(option.Selected)]));
+            List<Combatant> targets = new();
+            foreach (Combatant other in _encounter.Combatants)
+            {
+                if (_encounter.BattleMedicineRefusal(other) == null)
+                    targets.Add(other);
+            }
+            return targets;
+        }
+
+        // Gdy opatrzyć można tylko siebie, wybór celu jest zbędny
+        private void OnMedicine()
+        {
+            List<Combatant> targets = MedicineTargets();
+            if (targets.Count == 1 && targets[0] == _encounter.Current)
+                Act(() => _encounter.UseBattleMedicine());
+            else
+                SetMode(Mode.Medicine);
         }
 
         private void OnSwap()
@@ -227,7 +328,10 @@ namespace Tracefinder.UI
             OptionButton option = GetNode<OptionButton>("%SwapOption");
             if (option.Selected < 0 || _encounter.Current is not PlayerCombatant player)
                 return;
-            Act(() => _encounter.EquipWeapon(player.Core.Inventory[option.GetItemId(option.Selected)]));
+            // Numery od SwapOffHand wzwyż oznaczają drugą rękę
+            int id = option.GetItemId(option.Selected);
+            CarriedWeapon weapon = player.Core.Inventory[id % SwapOffHand];
+            Act(() => id < SwapOffHand ? _encounter.EquipWeapon(weapon) : _encounter.EquipOffHand(player.Core.OffHandWeapon == weapon ? null : weapon));
             RebuildStrikeOptions();
             Refresh();
         }
@@ -235,9 +339,9 @@ namespace Tracefinder.UI
         private Spell SelectedSpell()
         {
             OptionButton option = GetNode<OptionButton>("%SpellOption");
-            if (_encounter.Current is not PlayerCombatant player || option.Selected < 0)
+            if (_encounter.Current is not PlayerCombatant || option.Selected < 0 || option.Selected >= _spells.Count)
                 return null;
-            return SpellList.For(player.ClassStats)[option.Selected];
+            return _spells[option.Selected];
         }
 
         private void RebuildRanks()
@@ -249,50 +353,241 @@ namespace Tracefinder.UI
                 return;
             foreach (int rank in player.Core.CastingRanks(spell, player.ClassStats))
                 ranks.AddItem(RankText(player, spell, rank), rank);
+            RebuildSpellChoices();
+        }
+
+        // Liczba akcji i wariant pokazują się tylko przy zaklęciach, które je mają
+        private void RebuildSpellChoices()
+        {
+            OptionButton actions = GetNode<OptionButton>("%ActionsOption");
+            OptionButton choices = GetNode<OptionButton>("%ChoiceOption");
+            Spell spell = SelectedSpell();
+            string chosen = SelectedChoice();
+            actions.Clear();
+            choices.Clear();
+            if (spell != null && _encounter.Current is PlayerCombatant player)
+            {
+                for (int cost = spell.MinActions; cost <= spell.MaxActions && spell.MinActions != spell.MaxActions; cost++)
+                    actions.AddItem($"Akcje: {cost}", cost);
+                if (actions.ItemCount > 0)
+                    actions.Select(actions.GetItemIndex(spell.Actions));
+                foreach (OptionValue option in Spellcasting.ChoicesFor(player.Core, player.ClassStats, spell, SelectedRank()))
+                {
+                    choices.AddItem(option.Label ?? option.Value);
+                    choices.SetItemMetadata(choices.ItemCount - 1, option.Value);
+                    if (option.Value == chosen)
+                        choices.Select(choices.ItemCount - 1);
+                }
+            }
+            actions.Visible = actions.ItemCount > 0;
+            choices.Visible = choices.ItemCount > 0;
+        }
+
+        private int SelectedRank()
+        {
+            OptionButton ranks = GetNode<OptionButton>("%RankOption");
+            return ranks.Selected >= 0 ? ranks.GetItemId(ranks.Selected) : 1;
+        }
+
+        private int SelectedActions()
+        {
+            OptionButton actions = GetNode<OptionButton>("%ActionsOption");
+            return actions.Selected >= 0 ? actions.GetItemId(actions.Selected) : SelectedSpell()?.Actions ?? 2;
+        }
+
+        private string SelectedChoice()
+        {
+            OptionButton choices = GetNode<OptionButton>("%ChoiceOption");
+            return choices.Selected >= 0 ? choices.GetItemMetadata(choices.Selected).AsString() : null;
+        }
+
+        // Zaklęcia na siebie i wokół siebie działają od razu, pozostałe czekają na wskazanie pola
+        private void OnSpell()
+        {
+            Spell spell = SelectedSpell();
+            if (spell == null)
+                return;
+            if (Encounter.NeedsTarget(spell, SelectedRank(), SelectedActions()))
+                SetMode(Mode.Spell);
+            else
+                Act(() => _encounter.CastSpell(spell, _encounter.Current, SelectedRank(), SelectedActions(), SelectedChoice()));
+        }
+
+        private void OnSpellList()
+        {
+            _picker.Open("Zaklęcia", _spells.ConvertAll(SpellText.EntryFor), id =>
+            {
+                GetNode<OptionButton>("%SpellOption").Select(_spells.FindIndex(s => s.Id == id));
+                RebuildRanks();
+                Refresh();
+            });
+        }
+
+        // ---------- akcje z listy ----------
+
+        private List<CombatAction> _techniques = new();
+
+        private CombatAction SelectedTechnique()
+        {
+            OptionButton option = GetNode<OptionButton>("%TechniqueOption");
+            return option.Selected >= 0 && option.Selected < _techniques.Count ? _techniques[option.Selected] : null;
+        }
+
+        private static string GroupName(ActionGroup group) => group switch
+        {
+            ActionGroup.Class => "Klasa i featy",
+            ActionGroup.Stance => "Postawa",
+            ActionGroup.Skill => "Umiejętność",
+            ActionGroup.Item => "Przedmiot",
+            _ => "Podstawowa"
+        };
+
+        // Najpierw akcje klasy, bo są najczęściej używane
+        private void RebuildTechniques(PlayerCombatant player)
+        {
+            string chosen = SelectedTechnique()?.Name;
+            OptionButton option = GetNode<OptionButton>("%TechniqueOption");
+            option.Clear();
+            int Order(ActionGroup group) => group switch { ActionGroup.Class => 0, ActionGroup.Stance => 1, ActionGroup.Skill => 2, _ => 3 };
+            _techniques = System.Linq.Enumerable.ToList(System.Linq.Enumerable.OrderBy(_encounter.KnownActions(player), a => Order(a.Group)));
+            foreach (CombatAction action in _techniques)
+                option.AddItem($"{action.Name} ({action.CostText})");
+            int restored = _techniques.FindIndex(a => a.Name == chosen);
+            if (restored >= 0)
+                option.Select(restored);
+        }
+
+        // Akcje bez celu działają od razu, pozostałe czekają na wskazanie pola
+        private void OnTechnique()
+        {
+            CombatAction action = SelectedTechnique();
+            if (action == null || !IsPlayerTurn)
+                return;
+            if (action.Target != ActionTarget.None)
+                SetMode(Mode.Technique);
+            else
+                UseTechnique(action, null);
+        }
+
+        private bool UseTechnique(CombatAction action, GridPos? point)
+        {
+            Combatant unit = _encounter.Current;
+            bool used = Report(_encounter.UseAction(action, point, SelectedStrike()));
+            if (used)
+            {
+                RebuildStrikeOptions();
+                RebuildActionLists();
+            }
+            _mode = used ? Mode.None : _mode;
+            Refresh();
+            // Ready i Delay oddają turę
+            if (_encounter.Current != unit)
+                RunEnemyTurns();
+            return used;
+        }
+
+        private void OnTechniqueList()
+        {
+            _picker.Open("Akcje", _techniques.ConvertAll(a => new PickEntry(a.Name, $"{a.Name} ({a.CostText})", $"{GroupName(a.Group)}. {a.Summary}")), name =>
+            {
+                GetNode<OptionButton>("%TechniqueOption").Select(_techniques.FindIndex(a => a.Name == name));
+                _mode = Mode.None;
+                Refresh();
+            });
+        }
+
+        private void RefreshTechnique(PlayerCombatant player)
+        {
+            GetNode<VBoxContainer>("%TechniqueBox").Visible = player != null;
+            CombatAction action = SelectedTechnique();
+            if (player == null || action == null)
+                return;
+            string refusal = _encounter.ActionUnavailable(action, SelectedStrike());
+            GetNode<Label>("%TechniqueInfo").Text = refusal ?? action.Summary;
+            SetButton("%TechniqueButton", refusal == null, _mode == Mode.Technique);
+        }
+
+        private IEnumerable<GridPos> SpellPreview(GridPos pos)
+        {
+            if (_mode == Mode.Item)
+                return SelectedItem() is { Preview: not null } item && item.Refusal(pos) == null ? item.Preview(pos) : new List<GridPos>();
+            if (_mode == Mode.Technique && SelectedTechnique()?.Name == "Energy Breath")
+                return _encounter.BreathCells(pos);
+            Spell spell = _mode == Mode.Spell ? SelectedSpell() : null;
+            if (spell == null || _encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) != null)
+                return new List<GridPos>();
+            return _encounter.SpellCells(spell, pos, SelectedRank(), SelectedActions());
+        }
+
+        private void RefreshSustained(PlayerCombatant player, bool canAct)
+        {
+            VBoxContainer list = GetNode<VBoxContainer>("%SustainList");
+            foreach (Node child in list.GetChildren())
+            {
+                list.RemoveChild(child);
+                child.QueueFree();
+            }
+            if (player == null)
+                return;
+            foreach (SustainedSpell sustained in _encounter.SustainableSpells(player))
+            {
+                SustainedSpell captured = sustained;
+                Button button = new() { Text = $"Podtrzymaj: {sustained.Spell.Name}", Disabled = !canAct, ClipText = true };
+                button.Pressed += () => Act(() => _encounter.Sustain(captured));
+                list.AddChild(button);
+            }
         }
 
         private static string RankText(PlayerCombatant player, Spell spell, int rank)
         {
             if (spell.IsCantrip)
                 return "Sztuczka";
-            bool font = spell.Name == SpellList.Heal.Name && rank == SpellSlots.HighestRank(player.Level) && player.Core.FreeFontSlots(player.ClassStats) > 0;
+            if (spell.IsFocus)
+                return $"Skupienie ({player.Core.FreeFocusPoints(player.ClassStats)})";
+            bool font = player.Core.IsFontSpell(spell) && rank == SpellSlots.HighestRank(player.Level) && player.Core.FreeFontSlots(player.ClassStats) > 0;
             int free = font ? player.Core.FreeFontSlots(player.ClassStats) : player.Core.FreeSlots(rank);
+            if (!font && Spellcasting.IsCurriculum(player.Core, player.ClassStats, spell))
+                free += player.Core.FreeCurriculumSlots(player.ClassStats, rank);
             return $"Ranga {rank} ({free})";
         }
 
         // Listy mikstur, broni i zaklęć zależą od postaci w turze i zmieniają się po ich użyciu
         private void RebuildActionLists()
         {
-            OptionButton potions = GetNode<OptionButton>("%PotionOption");
+            // W turze przeciwnika listy zostają, żeby wybór zaklęcia i mikstury przetrwał do następnej tury
+            if (_encounter.Current is not PlayerCombatant)
+                return;
+
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
-            int chosenPotion = potions.Selected;
-            int chosenSpell = spells.Selected;
-            potions.Clear();
+            string chosenSpell = SelectedSpell()?.Id;
             swap.Clear();
             spells.Clear();
 
             if (_encounter.Current is PlayerCombatant player)
             {
-                for (int i = 0; i < ShopCatalog.Potions.Count; i++)
-                {
-                    int count = player.Core.Potions.GetValueOrDefault(ShopCatalog.Potions[i].Name);
-                    if (count > 0)
-                        potions.AddItem($"{ShopCatalog.Potions[i].Name} x{count}", i);
-                }
+                RebuildItems(player);
                 for (int i = 0; i < player.Core.Inventory.Count; i++)
                 {
-                    if (player.Core.Inventory[i] != player.Core.EquippedWeapon)
-                        swap.AddItem(player.Core.Inventory[i].Name, i);
+                    CarriedWeapon weapon = player.Core.Inventory[i];
+                    if (weapon != player.Core.EquippedWeapon)
+                        swap.AddItem(weapon.Name, i);
+                    else if (player.DisarmedWeapon == weapon.Template)
+                        swap.AddItem($"{weapon.Name} (zmiana chwytu)", i);
+                    if (weapon == player.Core.OffHandWeapon)
+                        swap.AddItem($"Odłóż z drugiej ręki: {weapon.Name}", i + SwapOffHand);
+                    else if (player.Core.EquippedWeapon != null && player.Core.OffHandRefusal(weapon) == null)
+                        swap.AddItem($"Druga ręka: {weapon.Name}", i + SwapOffHand);
                 }
-                foreach (Spell spell in SpellList.For(player.ClassStats))
-                    spells.AddItem(spell.Name);
+                RebuildTechniques(player);
+                _spells = Spellcasting.Castable(player.Core, player.ClassStats);
+                foreach (Spell spell in _spells)
+                    spells.AddItem($"{spell.Name} ({SpellText.Rank(spell)})");
             }
 
-            if (chosenPotion >= 0 && chosenPotion < potions.ItemCount)
-                potions.Select(chosenPotion);
-            if (chosenSpell >= 0 && chosenSpell < spells.ItemCount)
-                spells.Select(chosenSpell);
+            int restored = _spells.FindIndex(s => s.Id == chosenSpell);
+            if (restored >= 0)
+                spells.Select(restored);
             RebuildRanks();
         }
 
@@ -331,16 +626,39 @@ namespace Tracefinder.UI
                             GetNode<CheckBox>("%HeroPointCheck").ButtonPressed));
                     break;
                 case Mode.Spell:
-                    Combatant spellTarget = _encounter.UnitAt(pos);
-                    OptionButton ranks = GetNode<OptionButton>("%RankOption");
-                    if (spellTarget == null)
+                    if (SelectedSpell() is Spell chosen && GetNode<OptionButton>("%RankOption").ItemCount > 0
+                        && Report(_encounter.CastSpellAt(chosen, pos, SelectedRank(), SelectedActions(), SelectedChoice())))
+                    {
+                        _mode = Mode.None;
+                        RebuildActionLists();
+                    }
+                    break;
+                case Mode.Technique:
+                    if (SelectedTechnique() is CombatAction technique)
+                        UseTechnique(technique, pos);
+                    return;
+                case Mode.Item:
+                    UseSelectedItem(pos);
+                    return;
+                case Mode.Medicine:
+                    Combatant patient = _encounter.PatientAt(pos);
+                    if (patient == null)
+                        _message.Text = "Na tym polu nie ma celu.";
+                    else if (Report(_encounter.UseBattleMedicine(patient)))
+                        _mode = Mode.None;
+                    break;
+                case Mode.Trip:
+                case Mode.Shove:
+                case Mode.Disarm:
+                case Mode.Grapple:
+                    Combatant maneuverTarget = _encounter.UnitAt(pos);
+                    if (maneuverTarget == null)
                     {
                         _message.Text = "Na tym polu nie ma celu.";
                     }
-                    else if (SelectedSpell() != null && ranks.Selected >= 0 && Report(_encounter.CastSpell(SelectedSpell(), spellTarget, ranks.GetItemId(ranks.Selected))))
+                    else if (Report(UseManeuver(maneuverTarget)))
                     {
                         _mode = Mode.None;
-                        RebuildRanks();
                     }
                     break;
                 default:
@@ -348,6 +666,28 @@ namespace Tracefinder.UI
                     break;
             }
             Refresh();
+        }
+
+        private ManeuverType SelectedManeuver()
+        {
+            return _mode switch
+            {
+                Mode.Trip => ManeuverType.Trip,
+                Mode.Shove => ManeuverType.Shove,
+                Mode.Grapple => ManeuverType.Grapple,
+                _ => ManeuverType.Disarm
+            };
+        }
+
+        private ActionResult UseManeuver(Combatant target)
+        {
+            return SelectedManeuver() switch
+            {
+                ManeuverType.Trip => _encounter.Trip(target),
+                ManeuverType.Shove => _encounter.Shove(target),
+                ManeuverType.Grapple => _encounter.Grapple(target),
+                _ => _encounter.Disarm(target)
+            };
         }
 
         private bool Report(ActionResult result)
@@ -386,9 +726,12 @@ namespace Tracefinder.UI
         private void Refresh()
         {
             Combatant unit = _encounter.Current;
-            if (unit != _shownUnit)
+            // Zmiana liczby ataków oznacza wytrącenie broni, więc listy trzeba odświeżyć także w tej samej turze.
+            bool disarmChanged = unit != null && _shownDisarmed != unit.DisarmedWeapon;
+            if (unit != _shownUnit || (unit != null && _strikeOption.ItemCount != unit.Strikes.Count) || disarmChanged)
             {
                 _shownUnit = unit;
+                _shownDisarmed = unit?.DisarmedWeapon;
                 RebuildStrikeOptions();
                 RebuildActionLists();
             }
@@ -399,20 +742,60 @@ namespace Tracefinder.UI
             bool active = unit != null;
             GetNode<Label>("%ActiveName").Text = active ? unit.Name : FinishedText();
             GetNode<Label>("%ActiveStats").Text = active
-                ? $"HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}, AC {unit.ArmorClass}, szybkość {unit.SpeedFeet} stóp"
+                ? $"HP {unit.Health.CurrentHp}/{unit.Health.MaxHp}, AC {unit.ArmorClass}, szybkość {unit.SpeedFeet} stóp{StateText(unit)}"
                 : _encounter.ExperienceAwarded > 0 ? $"Zdobyte doświadczenie: {_encounter.ExperienceAwarded} XP" : "";
             GetNode<Label>("%ActionsLabel").Text = active ? UiText.Pips(unit.Actions.MainActions, ActionTracker.MaxMainAction) : "";
 
             StrikeOption strike = SelectedStrike();
             GetNode<Label>("%StrikeInfo").Text = strike == null ? "" : StrikeInfo(unit, strike);
+            FillStrikeChips(unit, strike);
 
             bool playerTurn = IsPlayerTurn;
             bool canAct = playerTurn && unit.Actions.CanUseMainAction(1);
+            bool prone = active && unit.IsProne;
             if (!playerTurn)
                 _mode = Mode.None;
-            SetButton("%StrideButton", canAct, _mode == Mode.Stride);
-            SetButton("%StepButton", canAct, _mode == Mode.Step);
-            SetButton("%StrikeButton", canAct && strike != null, _mode == Mode.Strike);
+            // Tryb, którego przycisku nie da się teraz użyć, nie może zostać podświetlony.
+            // Powalenie blokuje tylko ruch; atak i manewry wciąż kosztują akcję i są dozwolone.
+            bool held = active && unit.IsHeld;
+            bool restrained = active && unit.IsRestrained;
+            bool stuck = active && (prone || unit.CannotMove);
+            bool canMove = playerTurn && unit.Actions.CanMove;
+            bool canStrike = playerTurn && unit.Actions.CanStrike;
+            bool canStep = playerTurn && unit.Actions.CanStep;
+            if ((!canAct && !(canMove && _mode is Mode.Stride) && !(canStep && _mode is Mode.Step) && _mode != Mode.Technique && !(canStrike && _mode is Mode.Strike)) || (stuck && _mode is Mode.Stride or Mode.Step) || restrained)
+                _mode = Mode.None;
+            if (_mode == Mode.Strike)
+            {
+                bool swing = GetNode<CheckBox>("%ViciousSwingCheck").ButtonPressed;
+                if (strike == null || (swing ? !unit.Actions.CanUseMainAction(2) : !canStrike))
+                    _mode = Mode.None;
+            }
+            if (_mode == Mode.Technique && (SelectedTechnique() is not CombatAction chosen || _encounter.ActionUnavailable(chosen, strike) != null))
+                _mode = Mode.None;
+            if (_mode == Mode.Spell)
+            {
+                Spell spell = SelectedSpell();
+                if (spell == null || !unit.Actions.CanUseMainAction(SelectedActions()) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
+                    _mode = Mode.None;
+            }
+            // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
+            SetButton("%StrideButton", canMove && !stuck, _mode == Mode.Stride);
+            SetButton("%StepButton", canStep && !stuck, _mode == Mode.Step);
+            SetButton("%StrikeButton", canStrike && !restrained && strike != null, _mode == Mode.Strike);
+            SetButton("%GrappleButton", canAct && !restrained, _mode == Mode.Grapple);
+            Button escape = GetNode<Button>("%EscapeButton");
+            bool snared = active && unit.CannotMove && System.Linq.Enumerable.Any(unit.Effects, e => e.Escapable);
+            escape.Visible = playerTurn && (held || snared);
+            escape.Disabled = !canAct || (active && unit.EscapeBlocked);
+            GetNode<Button>("%CoverButton").Disabled = !playerTurn || _encounter.TakeCoverRefusal() != null;
+            SetButton("%TripButton", canAct && !restrained, _mode == Mode.Trip);
+            SetButton("%ShoveButton", canAct && !restrained, _mode == Mode.Shove);
+            SetButton("%DisarmButton", canAct && !restrained, _mode == Mode.Disarm);
+            Button stand = GetNode<Button>("%StandButton");
+            stand.Visible = playerTurn && prone;
+            stand.Disabled = !canAct || held;
+            stand.Modulate = new Color(1, 1, 1);
             GetNode<Button>("%EndTurnButton").Disabled = !playerTurn;
 
             Button interact = GetNode<Button>("%InteractButton");
@@ -426,6 +809,40 @@ namespace Tracefinder.UI
 
             UpdateHighlights(unit, strike);
             _grid.QueueRedraw();
+        }
+
+        // Paski z premiami ataku jak na arkuszu: kolejne ataki z karą MAP i obrażenia
+        private void FillStrikeChips(Combatant unit, StrikeOption strike)
+        {
+            HFlowContainer chips = GetNode<HFlowContainer>("%StrikeChips");
+            foreach (Node child in chips.GetChildren())
+            {
+                chips.RemoveChild(child);
+                child.QueueFree();
+            }
+            if (strike == null || unit == null)
+                return;
+
+            int attack = unit.AttackBonus(strike, false);
+            int second = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), 1);
+            int third = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), 2);
+            AddChip(chips, $"Strike {UiText.Signed(attack)}", StrikeChip);
+            AddChip(chips, $"{UiText.Signed(attack + second)} (MAP {second})", StrikeChip);
+            AddChip(chips, $"{UiText.Signed(attack + third)} (MAP {third})", StrikeChip);
+            AddChip(chips, UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0) + (strike.EnergyType != null ? $" ({DamageTypes.DisplayName(strike.EnergyType)})" : ""), DamageChip);
+        }
+
+        private static void AddChip(HFlowContainer chips, string text, Color color)
+        {
+            StyleBoxFlat style = new() { BgColor = color, ContentMarginLeft = 6, ContentMarginRight = 6, ContentMarginTop = 1, ContentMarginBottom = 1 };
+            style.SetCornerRadiusAll(2);
+            PanelContainer chip = new();
+            chip.AddThemeStyleboxOverride("panel", style);
+            Label label = new() { Text = text };
+            label.AddThemeColorOverride("font_color", new Color(0.96f, 0.95f, 0.9f));
+            label.AddThemeFontSizeOverride("font_size", 13);
+            chip.AddChild(label);
+            chips.AddChild(chip);
         }
 
         private void RefreshClassActions(Combatant unit, bool playerTurn, bool canAct)
@@ -449,31 +866,34 @@ namespace Tracefinder.UI
 
             Button medicine = GetNode<Button>("%MedicineButton");
             medicine.Visible = player != null && player.Core.HasFeat(FeatList.BattleMedicine);
-            medicine.Disabled = !canAct || (player?.UsedBattleMedicine ?? true);
+            SetButton("%MedicineButton", canAct && medicine.Visible && MedicineTargets().Count > 0, _mode == Mode.Medicine);
 
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             GetNode<HBoxContainer>("%SwapRow").Visible = player != null && swap.ItemCount > 0;
             GetNode<Button>("%SwapButton").Disabled = !canAct;
 
-            OptionButton potions = GetNode<OptionButton>("%PotionOption");
-            GetNode<HBoxContainer>("%PotionRow").Visible = player != null && potions.ItemCount > 0;
-            GetNode<Button>("%PotionButton").Disabled = !canAct;
+            RefreshItems(player);
 
             OptionButton spells = GetNode<OptionButton>("%SpellOption");
             GetNode<VBoxContainer>("%SpellBox").Visible = player != null && spells.ItemCount > 0;
             Spell spell = SelectedSpell();
             OptionButton ranks = GetNode<OptionButton>("%RankOption");
+            RefreshSustained(player, canAct);
+            RefreshTechnique(player);
+            bool transformed = player?.Form != null;
+            GetNode<Button>("%DismissFormButton").Visible = transformed;
+            GetNode<Button>("%DismissFormButton").Disabled = !canAct;
             GetNode<Label>("%SpellInfo").Text = spell == null || player == null
                 ? ""
-                : $"{spell.Actions} akcje, {_encounter.SpellRange(spell)} stóp, DC {player.Core.ComputeSpellDc(player.ClassStats)}, atak {UiText.Signed(player.Core.ComputeSpellAttack(player.ClassStats))}. {spell.Summary}";
-            SetButton("%SpellButton", spell != null && playerTurn && unit.Actions.CanUseMainAction(spell.Actions) && ranks.ItemCount > 0, _mode == Mode.Spell);
+                : $"DC {player.SpellDc}, atak {UiText.Signed(player.SpellAttack)}, {SpellText.Summary(spell, SelectedRank(), SelectedActions(), SelectedChoice())}";
+            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(SelectedActions()) && ranks.ItemCount > 0, _mode == Mode.Spell);
         }
 
         private void SetButton(string path, bool enabled, bool pressedLook)
         {
             Button button = GetNode<Button>(path);
             button.Disabled = !enabled;
-            button.Modulate = pressedLook ? new Color(1.3f, 1.3f, 0.8f) : new Color(1, 1, 1);
+            button.Modulate = pressedLook && enabled ? new Color(1.5f, 1.25f, 0.7f) : new Color(1, 1, 1);
         }
 
         private string FinishedText()
@@ -481,11 +901,56 @@ namespace Tracefinder.UI
             return _encounter.Winner == Tracefinder.Combat.Side.Party ? "Zwycięstwo" : "Porażka";
         }
 
+        // Stany jednostki dopisane do etykiety informacji; "furia" tylko dla potworów z tą zdolnością.
+        private static string StateText(Combatant unit)
+        {
+            List<string> states = new();
+            if (unit.IsProne)
+                states.Add("leży");
+            if (unit.IsHeld)
+                states.Add($"{(unit.IsRestrained ? "restrained" : "grabbed")} ({unit.HeldBy.Name})");
+            if (unit.Held != null)
+                states.Add($"trzyma: {unit.Held.Name}");
+            if (unit.TakingCover)
+                states.Add("kryje się");
+            if (unit.DisarmedWeaponDropped)
+                states.Add("broń wytrącona");
+            else if (unit.DisarmedWeapon != null)
+                states.Add("broń nadwyrężona (-2)");
+            if (unit is MonsterCombatant monster && monster.IsEnraged)
+                states.Add("furia");
+            if (unit.HiddenFrom.Count > 0)
+                states.Add($"ukrycie przed: {string.Join(", ", System.Linq.Enumerable.Select(unit.HiddenFrom.Keys, c => c.Name))}");
+            if (unit.Memory.Prey is { IsOut: false } prey)
+                states.Add($"zdobycz: {prey.Name}");
+            if (unit.Memory.StratagemTarget != null)
+                states.Add($"plan ataku: {unit.Memory.StratagemTarget.Name} ({unit.Memory.StratagemRoll})");
+            if (unit.Memory.AidTarget != null)
+                states.Add($"pomoc dla: {unit.Memory.AidTarget.Name}");
+            if (unit.Memory.ReadiedStrike != null)
+                states.Add("czeka z ciosem");
+            if (unit.TemporaryHp > 0)
+                states.Add($"tymczasowe HP {unit.TemporaryHp}");
+            foreach (Condition condition in System.Enum.GetValues<Condition>())
+            {
+                int value = unit.ConditionValue(condition);
+                if (value > 0)
+                    states.Add(Conditions.DisplayName(condition) + (Conditions.HasValue(condition) ? $" {value}" : ""));
+            }
+            foreach (PersistentDamage persistent in unit.Persistent.Values)
+                states.Add($"obrażenia ciągłe ({DamageTypes.DisplayName(persistent.Type)})");
+            foreach (Affliction affliction in unit.Afflictions)
+                states.Add($"{affliction.Name}, etap {affliction.Stage}");
+            foreach (ActiveEffect effect in unit.Effects)
+                states.Add($"{effect.Name} ({effect.DurationText})");
+            return states.Count == 0 ? "" : $"\nStany: {string.Join(", ", states)}";
+        }
+
         private string StrikeInfo(Combatant unit, StrikeOption strike)
         {
-            int map = AttackRules.MultipleAttackPenalty(unit.Actions.AttacksThisTurn, strike.Weapon);
+            int map = Encounter.PenaltyFor(unit, null, strike.Weapon.HasTrait<AgileTrait>(), unit.Actions.AttacksThisTurn);
             int attack = unit.AttackBonus(strike, false);
-            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.Carried?.StrikingRune ?? 0);
+            string damage = UiText.DamageText(strike.Weapon, unit.DamageBonus(strike, false), strike.FixedDice ? 0 : strike.RuneSource?.StrikingRune ?? 0);
             if (strike.Carried != null && !strike.Carried.IsLoaded)
                 return "Broń trzeba przygotować.";
             string traits = UiText.TraitList(strike.Weapon);
@@ -515,7 +980,7 @@ namespace Tracefinder.UI
                         break;
                     foreach (Combatant other in _encounter.Combatants)
                     {
-                        if (other.Side != unit.Side && !other.IsOut && _encounter.StrikeReach(unit, other, strike).Refusal == null)
+                        if (_encounter.CanAttack(unit, other) && _encounter.StrikeReach(unit, other, strike).Refusal == null)
                             cells.Add(other.Position);
                     }
                     break;
@@ -523,9 +988,41 @@ namespace Tracefinder.UI
                     Spell spell = SelectedSpell();
                     if (spell == null)
                         break;
+                    if (Encounter.TargetsPoint(spell, SelectedRank(), SelectedActions()))
+                    {
+                        foreach (GridPos pos in _encounter.Grid.AllCells())
+                        {
+                            if (_encounter.SpellPointRefusal(spell, pos, SelectedRank(), SelectedActions()) == null)
+                                cells.Add(pos);
+                        }
+                        break;
+                    }
                     foreach (Combatant other in _encounter.Combatants)
                     {
-                        if (_encounter.SpellTargetRefusal(spell, other) == null)
+                        if (_encounter.SpellTargetRefusal(spell, other, SelectedRank(), SelectedActions()) == null)
+                            cells.Add(other.Position);
+                    }
+                    break;
+                case Mode.Technique:
+                    if (SelectedTechnique() is CombatAction technique)
+                        cells.UnionWith(_encounter.ActionCells(technique, strike));
+                    break;
+                case Mode.Item:
+                    if (SelectedItem() is { Refusal: not null } item)
+                        cells.UnionWith(System.Linq.Enumerable.Where(_encounter.Grid.AllCells(), p => item.Refusal(p) == null));
+                    break;
+                case Mode.Medicine:
+                    foreach (Combatant other in MedicineTargets())
+                        cells.Add(other.Position);
+                    break;
+                case Mode.Trip:
+                case Mode.Shove:
+                case Mode.Disarm:
+                case Mode.Grapple:
+                    ManeuverType type = SelectedManeuver();
+                    foreach (Combatant other in _encounter.Combatants)
+                    {
+                        if (other.Side != unit.Side && !other.IsOut && _encounter.ManeuverRefusal(type, other) == null)
                             cells.Add(other.Position);
                     }
                     break;
@@ -536,16 +1033,38 @@ namespace Tracefinder.UI
         {
             VBoxContainer list = GetNode<VBoxContainer>("%InitiativeList");
             foreach (Node child in list.GetChildren())
+            {
+                list.RemoveChild(child);
                 child.QueueFree();
+            }
 
+            // Drużyna z grupą wrogów to do ośmiu wierszy, więc wtedy każdy zajmuje jedną linię
+            bool compact = _encounter.Combatants.Count > 5;
+            list.AddThemeConstantOverride("separation", compact ? 0 : 4);
             foreach (Combatant combatant in _encounter.Combatants)
             {
-                string marker = combatant == _encounter.Current ? "> " : "";
-                string state = combatant.Health.IsDead ? " (martwy)" : combatant.IsOut ? " (nieprzytomny)" : $" {combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
-                Label label = new() { Text = $"{marker}{combatant.Initiative}  {combatant.Name}{state}", AutowrapMode = TextServer.AutowrapMode.WordSmart };
-                if (combatant.IsOut)
-                    label.AddThemeColorOverride("font_color", new Color(0.5f, 0.5f, 0.52f));
-                list.AddChild(label);
+                bool current = combatant == _encounter.Current;
+                string state = combatant.Health.IsDead ? "martwy" : combatant.IsOut ? "nieprzytomny" : $"{combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
+                Color color = combatant.IsOut ? new Color(0.5f, 0.5f, 0.52f) : current ? new Color(0.96f, 0.72f, 0.3f) : new Color(0.95f, 0.93f, 0.87f);
+
+                HBoxContainer row = new() { TooltipText = (combatant is MonsterCombatant creature ? UiText.MonsterInfo(creature.Statblock) : "") + StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
+                row.AddChild(new TextureRect
+                {
+                    Texture = MapArt.Token(combatant.Token),
+                    CustomMinimumSize = compact ? new Vector2(24, 24) : new Vector2(38, 38),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                    Modulate = combatant.IsOut ? new Color(0.5f, 0.5f, 0.5f) : new Color(1, 1, 1)
+                });
+                Label name = new() { Text = compact ? $"{combatant.Name}  {state}" : $"{combatant.Name}\n{state}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+                name.AddThemeColorOverride("font_color", color);
+                name.AddThemeFontSizeOverride("font_size", 14);
+                row.AddChild(name);
+                Label initiative = new() { Text = combatant.Initiative.ToString(), SizeFlagsVertical = SizeFlags.ShrinkCenter };
+                initiative.AddThemeColorOverride("font_color", color);
+                initiative.AddThemeFontSizeOverride("font_size", compact ? 15 : 20);
+                row.AddChild(initiative);
+                list.AddChild(row);
             }
         }
     }

@@ -1,3 +1,4 @@
+using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Items;
 using Xunit;
@@ -160,6 +161,125 @@ namespace Tracefinder.Tests
         {
             Assert.Contains(WeaponList.Longbow.TraitList, t => t is DeadlyTrait d && d.Die == Gameplay.Dice.DiceSize.D10);
             Assert.Contains(WeaponList.Shortbow.TraitList, t => t is DeadlyTrait d && d.Die == Gameplay.Dice.DiceSize.D10);
+        }
+
+        private static CharacterCore WithArmor(string armorName, int strength, int dexterity = 14, int wisdom = 12)
+        {
+            return new CharacterCore
+            {
+                Strength = strength,
+                Dexterity = dexterity,
+                Wisdom = wisdom,
+                Level = 1,
+                EquippedArmor = ShopCatalog.Armors.First(a => a.Name == armorName)
+            };
+        }
+
+        [Theory]
+        [InlineData("Padded Armor", 0, 0, 0, false, false)]
+        [InlineData("Leather Armor", -1, 0, 0, false, false)]
+        [InlineData("Studded Leather", -1, 0, 1, false, false)]
+        [InlineData("Chain Shirt", -1, 0, 1, true, true)]
+        [InlineData("Scale Mail", -2, -5, 2, false, false)]
+        [InlineData("Breastplate", -2, -5, 3, false, false)]
+        [InlineData("Half Plate", -3, -10, 3, false, false)]
+        [InlineData("Full Plate", -3, -10, 4, false, false)]
+        public void ArmorCatalogCarriesFoundryPenalties(string name, int check, int speed, int strength, bool flexible, bool noisy)
+        {
+            Armor armor = ShopCatalog.Armors.First(a => a.Name == name);
+
+            Assert.Equal(check, armor.CheckPenalty);
+            Assert.Equal(speed, armor.SpeedPenalty);
+            Assert.Equal(strength, armor.StrengthRequired);
+            Assert.Equal(flexible, armor.Flexible);
+            Assert.Equal(noisy, armor.Noisy);
+        }
+
+        [Fact]
+        public void FullPlatePenalizesAgilitySkillsAndSpeedWithoutStrength()
+        {
+            CharacterCore armored = WithArmor("Full Plate", strength: 10);
+            CharacterCore bare = new() { Strength = 10, Dexterity = 14, Level = 1 };
+
+            // Akrobatyka: 2 bez pancerza, -3 kary = -1.
+            Assert.Equal(2, bare.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter));
+            Assert.Equal(-1, armored.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter));
+            Assert.Equal(15, armored.SpeedFeet); // 25 - 10
+        }
+
+        [Fact]
+        public void FullPlateAtRequiredStrengthRemovesCheckPenaltyAndHalvesSpeedPenalty()
+        {
+            CharacterCore armored = WithArmor("Full Plate", strength: 18);
+
+            Assert.Equal(2, armored.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter));
+            Assert.Equal(7, armored.ComputeSkillBonus(SkillName.Athletics, ClassList.Fighter));
+            Assert.Equal(20, armored.SpeedFeet); // 25 - 5
+        }
+
+        [Fact]
+        public void BreastplateAtRequiredStrengthHasNoSpeedPenalty()
+        {
+            CharacterCore armored = WithArmor("Breastplate", strength: 16);
+
+            Assert.Equal(25, armored.SpeedFeet);
+        }
+
+        [Fact]
+        public void ChainShirtIsFlexibleButNoisy()
+        {
+            CharacterCore armored = WithArmor("Chain Shirt", strength: 10);
+
+            // Skradanie: 2 - 1 kary, Akrobatyka i Atletyka bez kary dzięki Flexible.
+            Assert.Equal(1, armored.ComputeSkillBonus(SkillName.Stealth, ClassList.Fighter));
+            Assert.Equal(2, armored.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter));
+            Assert.Equal(3, armored.ComputeSkillBonus(SkillName.Athletics, ClassList.Fighter));
+        }
+
+        [Fact]
+        public void ChainShirtNoisyKeepsStealthPenaltyAtRequiredStrength()
+        {
+            CharacterCore armored = WithArmor("Chain Shirt", strength: 12);
+
+            Assert.Equal(1, armored.ComputeSkillBonus(SkillName.Stealth, ClassList.Fighter));
+            Assert.Equal(2, armored.ComputeSkillBonus(SkillName.Thievery, ClassList.Fighter));
+        }
+
+        [Fact]
+        public void ArmorCheckPenaltyIgnoresSkillsKeyedOffOtherAbilities()
+        {
+            CharacterCore armored = WithArmor("Full Plate", strength: 10);
+
+            Assert.Equal(1, armored.ComputeSkillBonus(SkillName.Medicine, ClassList.Fighter));
+        }
+
+        [Fact]
+        public void AttackTraitSkillCheckIgnoresArmorCheckPenalty()
+        {
+            CharacterCore armored = WithArmor("Full Plate", strength: 10);
+
+            Assert.Equal(-1, armored.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter));
+            Assert.Equal(2, armored.ComputeSkillBonus(SkillName.Acrobatics, ClassList.Fighter, attackTrait: true));
+        }
+
+        [Fact]
+        public void SpeedNeverDropsBelowFiveFeet()
+        {
+            CharacterCore armored = WithArmor("Full Plate", strength: 10);
+            armored.Ancestry = new Ancestry { Id = "ancestry:test", Name = "Test", SizeCode = "med", SpeedFeet = 10, VisionCode = "normal" };
+
+            Assert.Equal(5, armored.SpeedFeet);
+        }
+
+        [Fact]
+        public void UnarmoredCharacterHasNoArmorPenalties()
+        {
+            CharacterCore bare = new() { Strength = 18, Dexterity = 14, Wisdom = 12, Level = 1 };
+
+            Assert.Equal(25, bare.SpeedFeet);
+            Assert.Equal(7, bare.ComputeSkillBonus(SkillName.Athletics, ClassList.Fighter));
+            Assert.Equal(2, bare.ComputeSkillBonus(SkillName.Stealth, ClassList.Fighter));
+            Assert.Equal(1, bare.ComputeSkillBonus(SkillName.Medicine, ClassList.Fighter));
         }
     }
 }
