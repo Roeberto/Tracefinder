@@ -45,7 +45,7 @@ namespace Tracefinder.Tests
         public string Summary()
         {
             CharacterCore h = Campaign.Hero;
-            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}, porażki [{string.Join("; ", _defeats)}]";
+            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, zlecenia {Campaign.QuestsDone}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}, porażki [{string.Join("; ", _defeats)}]";
         }
 
         public static CharacterCore MakeHero(string className)
@@ -95,6 +95,8 @@ namespace Tracefinder.Tests
             Spend();
             if (Campaign.CanTreatWounds)
                 Campaign.TreatWounds();
+            if (!Hurt() && DoQuests())
+                return;
             Site goal = NextGoal();
             if (Campaign.CurrentSite == goal)
             {
@@ -109,7 +111,27 @@ namespace Tracefinder.Tests
                 }
                 return;
             }
-            WalkOneStepTo(goal);
+            WalkOneStepTo(goal.X, goal.Y);
+        }
+
+        // Zlecenie na miejscu załatwia od razu, a do kolejnego idzie po jednym polu
+        private bool DoQuests()
+        {
+            if (Campaign.QuestHere is Quest here)
+            {
+                if (here.Kind == QuestKind.Hunt)
+                    Fight(Campaign.QuestPlan(here));
+                else
+                    Campaign.AttemptChallenge(here, here.Approaches.OrderByDescending(a => Campaign.SkillBonusOf(Campaign.BestAt(a.Skill), a.Skill)).First().Skill);
+                _steps++;
+                return true;
+            }
+            if (Campaign.Quests.Count == 0)
+                return false;
+            Dictionary<(int X, int Y), int> distance = Campaign.Distances((Campaign.X, Campaign.Y));
+            Quest next = Campaign.Quests.OrderBy(q => distance[(q.X, q.Y)]).First();
+            WalkOneStepTo(next.X, next.Y);
+            return true;
         }
 
         // Przed walką z bossem rozbija obóz, aż odzyska siły. Zwraca false, gdy obóz przerwała walka.
@@ -175,9 +197,9 @@ namespace Tracefinder.Tests
             }
         }
 
-        private void WalkOneStepTo(Site goal)
+        private void WalkOneStepTo(int x, int y)
         {
-            Dictionary<(int X, int Y), int> distance = Campaign.Distances((goal.X, goal.Y));
+            Dictionary<(int X, int Y), int> distance = Campaign.Distances((x, y));
             var neighbors = new[] { (Campaign.X + 1, Campaign.Y), (Campaign.X - 1, Campaign.Y), (Campaign.X, Campaign.Y + 1), (Campaign.X, Campaign.Y - 1) };
             (int X, int Y) next = neighbors
                 .Where(c => distance.ContainsKey(c))
@@ -250,6 +272,16 @@ namespace Tracefinder.Tests
             }
             if (Campaign.CurrentSite?.Kind == SiteKind.Town)
             {
+                Campaign.Work();
+                foreach (Talk talk in Campaign.AvailableTalks())
+                    Campaign.AnswerTalk(talk.Id, _steps % talk.Replies.Length);
+                // Zlecenia bierze tylko wtedy, gdy i tak musi zdobyć poziom
+                Site target = Campaign.Sites.Where(s => s.Kind != SiteKind.Town && !Campaign.IsCleared(s)).OrderBy(s => s.Level).First();
+                if (Campaign.Hero.Level < RequiredLevel(target))
+                {
+                    foreach (Quest quest in Campaign.QuestBoard())
+                        Campaign.AcceptQuest(quest.Id);
+                }
                 foreach (CharacterCore member in Campaign.Party)
                     Shopping(member);
             }

@@ -185,6 +185,8 @@ namespace Tracefinder.UI
             if (reward.Potion != null)
                 line += $" i {reward.Potion.Name}";
             AddLog(line + ".");
+            if (reward.QuestText != null)
+                AddLog(reward.QuestText);
             if (reward.LevelsGained > 0)
                 AddLog($"Awans na poziom {GameSession.Campaign.PartyLevel}! Hero Point +{reward.LevelsGained}.");
             CampaignStorage.Save();
@@ -193,7 +195,7 @@ namespace Tracefinder.UI
         private void OnContinue()
         {
             bool won = _encounter.Winner == Tracefinder.Combat.Side.Party;
-            if (!won || GameSession.Campaign.Completed)
+            if (!won || GameSession.Campaign.Completed && !GameSession.Campaign.Epilogue)
             {
                 GameSession.EndingVictory = won;
                 GetTree().ChangeSceneToFile("res://scenes/Ending.tscn");

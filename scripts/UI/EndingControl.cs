@@ -32,6 +32,19 @@ namespace Tracefinder.UI
             load.Visible = !victory && CampaignStorage.HasSave;
             load.Pressed += OnLoad;
 
+            if (victory && campaign != null)
+            {
+                Button onward = new() { Name = "OnwardButton", Text = "Graj dalej", CustomMinimumSize = GetNode<Button>("%MenuButton").CustomMinimumSize };
+                onward.Pressed += () =>
+                {
+                    campaign.ContinueAfterEnd();
+                    CampaignStorage.Save();
+                    GetTree().ChangeSceneToFile("res://scenes/Exploration.tscn");
+                };
+                recover.GetParent().AddChild(onward);
+                recover.GetParent().MoveChild(onward, GetNode<Button>("%MenuButton").GetIndex());
+            }
+
             GetNode<Button>("%MenuButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
         }
 

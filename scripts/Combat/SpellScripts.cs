@@ -375,11 +375,7 @@ namespace Tracefinder.Combat
             return $"Performance {roll.Total} przeciw DC {roll.Dc}, następna kompozycja {(lingering ? $"potrwa {cast.Hero.CompositionRounds} rundy" : $"da premię +{cast.Hero.CompositionBonus}")}";
         }
 
-        private static int LevelDc(int level)
-        {
-            int[] dcs = [14, 15, 16, 18, 19, 20, 22, 23, 24, 26, 27, 28, 30, 31, 32, 34, 35, 36, 38, 39, 40];
-            return dcs[Math.Clamp(level, 0, dcs.Length - 1)];
-        }
+        private static int LevelDc(int level) => Check.LevelDc(level);
 
         private string CreativeSplash(Cast cast)
         {

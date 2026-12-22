@@ -20,19 +20,21 @@ namespace Tracefinder.World
         None,
         Blocked,
         Ambush,
-        EnteredSite
+        EnteredSite,
+        EnteredQuest,
+        Evaded
     }
 
     public record Site(SiteKind Kind, int X, int Y, string Name, int Level, string Description);
 
-    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site);
+    public record EncounterPlan(IReadOnlyList<Statblock> Enemies, Threat Threat, Site Site, Quest Quest = null);
 
-    public record VictoryReward(int Silver, int LevelsGained, Consumable Potion, bool CampaignComplete);
+    public record VictoryReward(int Silver, int LevelsGained, Consumable Potion, bool CampaignComplete, string QuestText = null);
 
     public record TreatmentResult(CharacterCore Patient, HealingResult Result);
 
     // Przebieg gry: bohater, świat, miejsca do odwiedzenia i postęp. Bez zależności od Godota, żeby dało się ją zagrać w testach.
-    public class Campaign
+    public partial class Campaign
     {
         // Wartości balansu kampanii dla jednej postaci, nie pochodzą z PF2e. Zasady liczą XP tak samo dla każdej drużyny,
         // co przy jednym bohaterze dałoby awans co kilkadziesiąt walk. Mnożnik skraca to do kilku walk na poziom. Skarb to wartość z tabeli GM Core za starcie.
@@ -145,7 +147,9 @@ namespace Tracefinder.World
             CharacterCore companion = Companions.Create(name, PartyLevel);
             companion.Experience = Hero.Experience;
             companion.Purse = Hero.Purse;
-            Hero.Silver += ShopCatalog.StartingSilver;
+            // Srebro wnosi tylko przy pierwszym werbunku
+            if (_everRecruited.Add(name))
+                Hero.Silver += ShopCatalog.StartingSilver;
             companion.Health.GainHeroPoint();
             _party.Add(companion);
             return companion;
@@ -169,7 +173,7 @@ namespace Tracefinder.World
         public string Objective()
         {
             if (Completed)
-                return "Władca Popiołów został pokonany.";
+                return Epilogue ? "Władca Popiołów został pokonany. W osadach czekają nowe zlecenia." : "Władca Popiołów został pokonany.";
             if (FortressOpen)
                 return $"Wszystkie klucze zdobyte. Idź do miejsca: {FortressName}.";
             return $"Zniszcz trzy leża i zdobądź klucze do twierdzy ({LairsCleared} z {LairCount}).";
@@ -189,13 +193,25 @@ namespace Tracefinder.World
             StepsTaken++;
             StepsSinceFight++;
             StepsSinceTreatment++;
+            StepsSinceWork++;
 
             if (CurrentSite != null)
+            {
+                DeliverQuests();
                 return TravelEvent.EnteredSite;
+            }
+            if (QuestHere != null)
+                return TravelEvent.EnteredQuest;
 
             if (StepsSinceFight >= StepsBetweenAmbushes && Roller.Next(100) < AmbushPercent(Map[x, y]))
             {
                 ambush = WildPlan();
+                if (Sneaking && SneaksPast(ambush))
+                {
+                    ambush = null;
+                    StepsSinceFight = 0;
+                    return TravelEvent.Evaded;
+                }
                 return TravelEvent.Ambush;
             }
             return TravelEvent.None;
@@ -324,11 +340,14 @@ namespace Tracefinder.World
                 Hero.AddItem(potion);
             }
 
+            QuestOutcome quest = plan.Quest != null && _quests.Contains(plan.Quest) ? FinishQuest(plan.Quest, MinorAccomplishment, "Okolica jest bezpieczna.") : null;
+            // Hero Pointy za awans ze zlecenia są już przyznane
             int levels = Math.Max(PartyLevel - levelBeforeFight, 0);
+            int unpaid = levels - (quest?.LevelsGained ?? 0);
             foreach (CharacterCore member in _party)
             {
                 TendAfterVictory(member);
-                for (int i = 0; i < levels && !member.Health.IsDead; i++)
+                for (int i = 0; i < unpaid && !member.Health.IsDead; i++)
                     member.Health.GainHeroPoint();
             }
 
@@ -338,7 +357,7 @@ namespace Tracefinder.World
                 if (plan.Site.Kind == SiteKind.Fortress)
                     Completed = true;
             }
-            return new VictoryReward(silver, levels, potion, Completed);
+            return new VictoryReward(silver, levels, potion, Completed && !Epilogue, quest?.Text);
         }
 
         // Połowa znalezisk to mikstury leczenia, a reszta dowolny zwykły przedmiot zużywalny z poziomu drużyny (własna zasada, nie PF2e)
@@ -383,6 +402,7 @@ namespace Tracefinder.World
             Site town = NearestTown();
             X = town.X;
             Y = town.Y;
+            DeliverQuests();
             return true;
         }
 
@@ -565,7 +585,8 @@ namespace Tracefinder.World
                 Seed, CharacterRepository.ToSave(Hero), X, Y,
                 _cleared.Select(c => new[] { c.X, c.Y }).ToList(),
                 FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed,
-                _party.Skip(1).Select(CharacterRepository.ToSave).ToList());
+                _party.Skip(1).Select(CharacterRepository.ToSave).ToList(),
+                _quests.ToList(), new Dictionary<string, int>(_boardRounds), _talks.ToList(), _everRecruited.ToList(), QuestsDone, StepsSinceWork, Sneaking, Epilogue);
         }
 
         public static Campaign FromSave(CampaignSave save)
@@ -579,7 +600,11 @@ namespace Tracefinder.World
                 StepsTaken = save.StepsTaken,
                 StepsSinceFight = save.StepsSinceFight,
                 StepsSinceTreatment = save.StepsSinceTreatment,
-                Completed = save.Completed
+                Completed = save.Completed,
+                QuestsDone = save.QuestsDone,
+                StepsSinceWork = save.StepsSinceWork,
+                Sneaking = save.Sneaking,
+                Epilogue = save.Epilogue
             };
             foreach (CharacterSave companionSave in (save.Companions ?? new List<CharacterSave>()).Take(MaxPartySize - 1))
             {
@@ -589,6 +614,12 @@ namespace Tracefinder.World
             }
             foreach (int[] cell in save.Cleared ?? new List<int[]>())
                 campaign._cleared.Add((cell[0], cell[1]));
+            // Zlecenie ze scenariuszem, którego już nie ma, przepada
+            campaign._quests.AddRange((save.Quests ?? new List<Quest>()).Where(q => QuestList.ByKey(q.Scenario) != null).Take(MaxActiveQuests));
+            foreach (KeyValuePair<string, int> round in save.BoardRounds ?? new Dictionary<string, int>())
+                campaign._boardRounds[round.Key] = round.Value;
+            campaign._talks.UnionWith(save.Talks ?? new List<string>());
+            campaign._everRecruited.UnionWith(save.EverRecruited ?? campaign._party.Skip(1).Select(m => m.Name).ToList());
             return campaign;
         }
     }
@@ -605,5 +636,13 @@ namespace Tracefinder.World
         int StepsSinceFight,
         int StepsSinceTreatment,
         bool Completed,
-        List<CharacterSave> Companions = null);
+        List<CharacterSave> Companions = null,
+        List<Quest> Quests = null,
+        Dictionary<string, int> BoardRounds = null,
+        List<string> Talks = null,
+        List<string> EverRecruited = null,
+        int QuestsDone = 0,
+        int StepsSinceWork = Campaign.StepsBetweenJobs,
+        bool Sneaking = false,
+        bool Epilogue = false);
 }
