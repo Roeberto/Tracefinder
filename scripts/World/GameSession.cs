@@ -11,7 +11,18 @@ namespace Tracefinder.World
     {
         public static CharacterCore Character { get; set; }
         public static int WorldSeed { get; set; } = 2026;
-        public static Campaign Campaign { get; set; }
+        public static Campaign Campaign
+        {
+            get => _campaign;
+            set
+            {
+                _campaign = value;
+                SelectedMember = 0;
+            }
+        }
+        // Członek drużyny oglądany w arkuszu, rozwoju i sklepie
+        public static int SelectedMember { get; set; }
+        private static Campaign _campaign;
         public static CharacterCore PendingHero { get; set; }
         public static EncounterPlan PendingPlan { get; set; }
         public static bool EndingVictory { get; set; }
@@ -22,7 +33,7 @@ namespace Tracefinder.World
         public static CharacterCore CurrentCharacter()
         {
             if (Campaign != null)
-                return Campaign.Hero;
+                return Campaign.Party[Math.Clamp(SelectedMember, 0, Campaign.Party.Count - 1)];
             Character ??= ExampleCharacter();
             return Character;
         }

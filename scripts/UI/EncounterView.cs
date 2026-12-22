@@ -20,7 +20,8 @@ namespace Tracefinder.UI
             Spell,
             Trip,
             Shove,
-            Disarm
+            Disarm,
+            Medicine
         }
 
         private Encounter _encounter;
@@ -59,12 +60,11 @@ namespace Tracefinder.UI
             ClassStats classStats = GameSession.CharacterClass;
             if (character.Health.MaxHp == 0)
                 character.InitializeHealth(classStats);
-            if (character.Health.IsUnconscious)
-                character.Health.FullRest();
-
             _plan = GameSession.PendingPlan;
             GameSession.PendingPlan = null;
-            _levelBeforeFight = character.Level;
+            if (_plan == null && character.Health.IsUnconscious)
+                character.Health.FullRest();
+            _levelBeforeFight = GameSession.Campaign?.PartyLevel ?? character.Level;
             Location location;
             if (_plan != null && GameSession.Campaign != null)
             {
@@ -88,7 +88,7 @@ namespace Tracefinder.UI
             GetNode<Button>("%StrikeButton").Pressed += () => SetMode(Mode.Strike);
             GetNode<Button>("%InteractButton").Pressed += OnInteract;
             GetNode<Button>("%ShieldButton").Pressed += () => Act(() => _encounter.RaiseShield());
-            GetNode<Button>("%MedicineButton").Pressed += () => Act(() => _encounter.UseBattleMedicine());
+            GetNode<Button>("%MedicineButton").Pressed += OnMedicine;
             GetNode<Button>("%SpellButton").Pressed += () => SetMode(Mode.Spell);
             GetNode<Button>("%TripButton").Pressed += () => SetMode(Mode.Trip);
             GetNode<Button>("%ShoveButton").Pressed += () => SetMode(Mode.Shove);
@@ -99,7 +99,11 @@ namespace Tracefinder.UI
             GetNode<OptionButton>("%SpellOption").ItemSelected += _ => { RebuildRanks(); Refresh(); };
             GetNode<Button>("%EndTurnButton").Pressed += OnEndTurn;
             GetNode<Button>("%BackButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/MainMenu.tscn");
-            GetNode<Button>("%LevelUpButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/LevelUp.tscn");
+            GetNode<Button>("%LevelUpButton").Pressed += () =>
+            {
+                PartyTabs.SelectFirstPending();
+                GetTree().ChangeSceneToFile("res://scenes/LevelUp.tscn");
+            };
             GetNode<Button>("%ContinueButton").Pressed += OnContinue;
             _encounter.Finished += OnFinished;
             _strikeOption.ItemSelected += _ => OnStrikeChanged();
@@ -131,7 +135,9 @@ namespace Tracefinder.UI
             else
                 CharacterStorage.SaveIfAlreadyStored(character);
 
-            GetNode<Button>("%LevelUpButton").Visible = won && LevelUp.PendingChoices(character, GameSession.CharacterClass) > 0;
+            GetNode<Button>("%LevelUpButton").Visible = won && (GameSession.Campaign != null
+                ? PartyTabs.PendingInParty(GameSession.Campaign)
+                : LevelUp.PendingChoices(character, GameSession.CharacterClass)) > 0;
         }
 
         // Porażki nie zapisujemy, żeby autozapis sprzed walki pozostał do wczytania
@@ -143,12 +149,17 @@ namespace Tracefinder.UI
                 return;
 
             VictoryReward reward = GameSession.Campaign.ResolveVictory(_plan, _levelBeforeFight);
+            foreach (CharacterCore member in GameSession.Campaign.Party)
+            {
+                if (member.Health.IsDead)
+                    AddLog($"{member.Name} nie żyje. Kapłan w osadzie może przywrócić życie.");
+            }
             string line = $"Łup: {UiText.Money(reward.Silver)}";
             if (reward.Potion != null)
                 line += $" i {reward.Potion.Name}";
             AddLog(line + ".");
             if (reward.LevelsGained > 0)
-                AddLog($"Awans na poziom {GameSession.Campaign.Hero.Level}! Hero Point +{reward.LevelsGained}.");
+                AddLog($"Awans na poziom {GameSession.Campaign.PartyLevel}! Hero Point +{reward.LevelsGained}.");
             CampaignStorage.Save();
         }
 
@@ -262,6 +273,27 @@ namespace Tracefinder.UI
             Report(action());
             RebuildActionLists();
             Refresh();
+        }
+
+        private List<Combatant> MedicineTargets()
+        {
+            List<Combatant> targets = new();
+            foreach (Combatant other in _encounter.Combatants)
+            {
+                if (_encounter.BattleMedicineRefusal(other) == null)
+                    targets.Add(other);
+            }
+            return targets;
+        }
+
+        // Gdy opatrzyć można tylko siebie, wybór celu jest zbędny
+        private void OnMedicine()
+        {
+            List<Combatant> targets = MedicineTargets();
+            if (targets.Count == 1 && targets[0] == _encounter.Current)
+                Act(() => _encounter.UseBattleMedicine());
+            else
+                SetMode(Mode.Medicine);
         }
 
         private void OnDrink()
@@ -387,7 +419,8 @@ namespace Tracefinder.UI
                             GetNode<CheckBox>("%HeroPointCheck").ButtonPressed));
                     break;
                 case Mode.Spell:
-                    Combatant spellTarget = _encounter.UnitAt(pos);
+                    // Heal może ocucić leżącego sojusznika, inne zaklęcia celują w stojących
+                    Combatant spellTarget = SelectedSpell()?.Effect == SpellEffect.Heal ? _encounter.PatientAt(pos) : _encounter.UnitAt(pos);
                     OptionButton ranks = GetNode<OptionButton>("%RankOption");
                     if (spellTarget == null)
                     {
@@ -398,6 +431,13 @@ namespace Tracefinder.UI
                         _mode = Mode.None;
                         RebuildRanks();
                     }
+                    break;
+                case Mode.Medicine:
+                    Combatant patient = _encounter.PatientAt(pos);
+                    if (patient == null)
+                        _message.Text = "Na tym polu nie ma celu.";
+                    else if (Report(_encounter.UseBattleMedicine(patient)))
+                        _mode = Mode.None;
                     break;
                 case Mode.Trip:
                 case Mode.Shove:
@@ -585,7 +625,7 @@ namespace Tracefinder.UI
 
             Button medicine = GetNode<Button>("%MedicineButton");
             medicine.Visible = player != null && player.Core.HasFeat(FeatList.BattleMedicine);
-            medicine.Disabled = !canAct || (player?.UsedBattleMedicine ?? true);
+            SetButton("%MedicineButton", canAct && medicine.Visible && MedicineTargets().Count > 0, _mode == Mode.Medicine);
 
             OptionButton swap = GetNode<OptionButton>("%SwapOption");
             GetNode<HBoxContainer>("%SwapRow").Visible = player != null && swap.ItemCount > 0;
@@ -680,6 +720,10 @@ namespace Tracefinder.UI
                             cells.Add(other.Position);
                     }
                     break;
+                case Mode.Medicine:
+                    foreach (Combatant other in MedicineTargets())
+                        cells.Add(other.Position);
+                    break;
                 case Mode.Trip:
                 case Mode.Shove:
                 case Mode.Disarm:
@@ -702,6 +746,9 @@ namespace Tracefinder.UI
                 child.QueueFree();
             }
 
+            // Drużyna z grupą wrogów to do ośmiu wierszy, więc wtedy każdy zajmuje jedną linię
+            bool compact = _encounter.Combatants.Count > 5;
+            list.AddThemeConstantOverride("separation", compact ? 0 : 4);
             foreach (Combatant combatant in _encounter.Combatants)
             {
                 bool current = combatant == _encounter.Current;
@@ -712,18 +759,18 @@ namespace Tracefinder.UI
                 row.AddChild(new TextureRect
                 {
                     Texture = MapArt.Token(combatant.Token),
-                    CustomMinimumSize = new Vector2(38, 38),
+                    CustomMinimumSize = compact ? new Vector2(24, 24) : new Vector2(38, 38),
                     ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                     StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
                     Modulate = combatant.IsOut ? new Color(0.5f, 0.5f, 0.5f) : new Color(1, 1, 1)
                 });
-                Label name = new() { Text = $"{combatant.Name}\n{state}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
+                Label name = new() { Text = compact ? $"{combatant.Name}  {state}" : $"{combatant.Name}\n{state}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
                 name.AddThemeColorOverride("font_color", color);
                 name.AddThemeFontSizeOverride("font_size", 14);
                 row.AddChild(name);
                 Label initiative = new() { Text = combatant.Initiative.ToString(), SizeFlagsVertical = SizeFlags.ShrinkCenter };
                 initiative.AddThemeColorOverride("font_color", color);
-                initiative.AddThemeFontSizeOverride("font_size", 20);
+                initiative.AddThemeFontSizeOverride("font_size", compact ? 15 : 20);
                 row.AddChild(initiative);
                 list.AddChild(row);
             }

@@ -191,6 +191,12 @@ namespace Tracefinder.Combat
             return _order.FirstOrDefault(c => c.Position == pos && !c.IsOut);
         }
 
+        // Leżący sojusznik obecnej jednostki, którego można jeszcze uratować. Stojąca jednostka na tym polu ma pierwszeństwo.
+        public Combatant PatientAt(GridPos pos)
+        {
+            return UnitAt(pos) ?? _order.FirstOrDefault(c => c.Position == pos && c.IsOut && !c.Health.IsDead && c.Side == Current?.Side);
+        }
+
         // Zasłona liczona po tej samej linii co widzenie: filar daje standardową, przytomna jednostka mniejszą.
         // Standard ma pierwszeństwo. Attacker jest wyłączony, bo stoi na początku linii.
         public CoverLevel CoverBetween(GridPos from, Combatant target, Combatant attacker = null)
@@ -443,6 +449,8 @@ namespace Tracefinder.Combat
             foreach (Combatant unit in _order.Where(c => c.IsOut && !_reportedFallen.Contains(c)))
             {
                 _reportedFallen.Add(unit);
+                // Nieprzytomny leży, więc po ocuceniu musi najpierw wstać
+                unit.IsProne = true;
                 Write(unit.Health.IsDead ? $"{unit.Name} ginie." : $"{unit.Name} pada nieprzytomny.");
             }
             _reportedFallen.RemoveWhere(c => !c.IsOut);
@@ -1135,16 +1143,32 @@ namespace Tracefinder.Combat
             return Done($"{player.Name} pije {potion.Name} i odzyskuje {healed} HP.");
         }
 
-        public ActionResult UseBattleMedicine()
+        // Null oznacza, że Battle Medicine można teraz użyć na tym celu
+        public string BattleMedicineRefusal(Combatant target)
+        {
+            if (Current is not PlayerCombatant player || !player.Core.HasFeat(FeatList.BattleMedicine))
+                return "Ta postać nie zna Battle Medicine.";
+            if (target.Side != player.Side || target.Health.IsDead)
+                return "Tego celu nie da się opatrzyć.";
+            if (target.UsedBattleMedicine)
+                return "Battle Medicine już zużyte na tym celu w tej walce.";
+            if (BattleGrid.DistanceFeet(player.Position, target.Position) > 5)
+                return "Pacjent musi być na sąsiednim polu.";
+            return null;
+        }
+
+        // Bez celu postać opatruje siebie
+        public ActionResult UseBattleMedicine(Combatant target = null)
         {
             ActionResult refused = CheckCanAct(1);
             if (refused != null)
                 return refused;
 
-            if (Current is not PlayerCombatant player || !player.Core.HasFeat(FeatList.BattleMedicine))
-                return new ActionResult(false, "Ta postać nie zna Battle Medicine.");
-            if (player.UsedBattleMedicine)
-                return new ActionResult(false, "Battle Medicine już zużyte w tej walce.");
+            Combatant patient = target ?? Current;
+            string refusal = BattleMedicineRefusal(patient);
+            if (refusal != null)
+                return new ActionResult(false, refusal);
+            PlayerCombatant player = (PlayerCombatant)Current;
 
             player.Actions.UseMainAction(1);
             ReactiveStrikeOutcome reaction = TriggerReactiveStrikes(player, manipulate: true);
@@ -1153,14 +1177,15 @@ namespace Tracefinder.Combat
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} przerywa opatrywanie ran.");
 
-            HealingResult result = Healing.TreatWounds(player.Core, player.ClassStats, false);
+            HealingResult result = Healing.TreatWounds(player.Core, player.ClassStats, patient.Health, false);
             if (!result.Attempted)
                 return Done($"{player.Name} nie ma wyszkolenia w Medycynie.");
 
-            player.UsedBattleMedicine = true;
+            patient.UsedBattleMedicine = true;
+            string whose = patient == player ? "" : $" ({patient.Name})";
             return Done(result.Healed > 0
-                ? $"{player.Name} opatruje rany: {result.Healed} HP."
-                : result.Damage > 0 ? $"{player.Name} pogarsza rany: {result.Damage} obrażeń." : $"{player.Name} nie udaje się opatrzyć ran.");
+                ? $"{player.Name} opatruje rany{whose}: {result.Healed} HP."
+                : result.Damage > 0 ? $"{player.Name} pogarsza rany{whose}: {result.Damage} obrażeń." : $"{player.Name} nie udaje się opatrzyć ran.");
         }
 
         public int SpellRange(Spell spell)
@@ -1172,7 +1197,7 @@ namespace Tracefinder.Combat
         public string SpellTargetRefusal(Spell spell, Combatant target)
         {
             Combatant caster = Current;
-            if (target.IsOut && !(spell.Effect == SpellEffect.Heal && target.Side == caster.Side))
+            if (target.IsOut && (target.Health.IsDead || spell.Effect != SpellEffect.Heal || target.Side != caster.Side))
                 return "Ten cel już nie walczy.";
 
             if (spell.Effect == SpellEffect.Heal)

@@ -24,6 +24,7 @@ namespace Tracefinder.UI
             GetNode<Button>("%AwardButton").Visible = free;
             GetNode<SpinBox>("%XpAmount").Visible = free;
             GetNode<Label>("%XpTitle").Visible = free;
+            PartyTabs.AddTo(GetNode<Control>("Margin/Window"), () => GetTree().ReloadCurrentScene(), true);
             Refresh();
         }
 
@@ -36,7 +37,10 @@ namespace Tracefinder.UI
 
         private void Persist()
         {
-            CharacterStorage.SaveIfAlreadyStored(_character);
+            if (GameSession.Campaign != null)
+                CampaignStorage.Save();
+            else
+                CharacterStorage.SaveIfAlreadyStored(_character);
             Refresh();
         }
 

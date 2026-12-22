@@ -44,6 +44,7 @@ namespace Tracefinder.UI
                 _skillRows[skill] = row;
             }
 
+            PartyTabs.AddTo(GetNode<Control>("Margin/Window"), () => GetTree().ReloadCurrentScene());
             Refresh();
         }
 

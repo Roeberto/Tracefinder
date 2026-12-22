@@ -23,13 +23,14 @@ namespace Tracefinder.Tests
         private int _steps;
         private int _extraLevels;
         private int _losses;
+        private readonly int _partySize;
 
         public Campaign Campaign { get; private set; }
         public int Fights { get; private set; }
         public int Reloads { get; private set; }
         public int Rescues { get; private set; }
 
-        public CampaignBot(string className, int seed)
+        public CampaignBot(string className, int seed, int partySize = 1)
         {
             _seed = seed;
             _file = Path.Combine(Path.GetTempPath(), "tracefinder-bot-" + Guid.NewGuid() + ".json");
@@ -37,12 +38,13 @@ namespace Tracefinder.Tests
             Dice.SetSeed(seed);
             Campaign = Campaign.New(seed * 101, MakeHero(className));
             Campaign.Roller = new Random(seed);
+            _partySize = partySize;
         }
 
         public string Summary()
         {
             CharacterCore h = Campaign.Hero;
-            return $"{h.ClassID} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}";
+            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}";
         }
 
         private static CharacterCore MakeHero(string className)
@@ -110,8 +112,7 @@ namespace Tracefinder.Tests
         // Przed walką z bossem rozbija obóz, aż odzyska siły. Zwraca false, gdy obóz przerwała walka.
         private bool Prepare()
         {
-            CharacterCore h = Campaign.Hero;
-            if (h.Health.CurrentHp == h.Health.MaxHp && h.SpellSlotsUsed.Count == 0 && h.FontSlotsUsed == 0)
+            if (Campaign.Party.All(m => m.Health.CurrentHp == m.Health.MaxHp && m.SpellSlotsUsed.Count == 0 && m.FontSlotsUsed == 0))
                 return true;
 
             EncounterPlan ambush = Campaign.Camp();
@@ -132,11 +133,16 @@ namespace Tracefinder.Tests
                 .FirstOrDefault()
                 ?? Campaign.Sites.First(s => s.Kind == SiteKind.Fortress);
 
-            bool hurt = h.Health.CurrentHp < h.Health.MaxHp * 0.6;
+            bool hurt = Hurt();
             bool ready = h.Level >= RequiredLevel(target);
             if (hurt || !ready)
                 return Campaign.NearestTown();
             return target;
+        }
+
+        private bool Hurt()
+        {
+            return Campaign.Party.Any(m => m.Health.CurrentHp < m.Health.MaxHp * 0.6);
         }
 
         // Rzucający zaklęcia mają mało HP, więc wchodzą do leża poziom później
@@ -161,7 +167,7 @@ namespace Tracefinder.Tests
                 (int dx, int dy) = neighbors[random.Next(4)];
                 if (Campaign.CanWalk(Campaign.X + dx, Campaign.Y + dy))
                     Move(Campaign.X + dx, Campaign.Y + dy);
-                if (h.Health.CurrentHp < h.Health.MaxHp * 0.6)
+                if (Hurt())
                     return;
             }
         }
@@ -189,7 +195,7 @@ namespace Tracefinder.Tests
         {
             _repository.Save(Campaign);
             Fights++;
-            int levelBefore = Campaign.Hero.Level;
+            int levelBefore = Campaign.PartyLevel;
             Encounter encounter = Campaign.BuildEncounter(plan);
             encounter.Start();
             int turns = 0;
@@ -215,7 +221,7 @@ namespace Tracefinder.Tests
             if (plan.Site != null && ++_losses % 3 == 0)
                 _extraLevels++;
 
-            if (Campaign.Hero.Health.HeroPoints > 0)
+            if (Campaign.CanRecover)
             {
                 Rescues++;
                 Campaign.HeroicRecovery();
@@ -235,6 +241,13 @@ namespace Tracefinder.Tests
             while (e.Current == player && e.State == EncounterState.InProgress && player.Actions.MainActions > 0 && guard++ < 6)
             {
                 CharacterCore h = player.Core;
+                if (player.IsProne && e.Stand().Success)
+                    continue;
+                Combatant fallen = e.Combatants.FirstOrDefault(c => c.Side == player.Side && c != player && c.IsOut && !c.Health.IsDead);
+                if (fallen != null && player.ClassStats.Name == "Cleric" && player.Actions.MainActions >= 2
+                    && h.CastingRank(SpellList.Heal, player.ClassStats) > 0 && e.SpellTargetRefusal(SpellList.Heal, fallen) == null
+                    && e.CastSpell(SpellList.Heal, fallen).Success)
+                    continue;
                 Potion potion = ShopCatalog.Potions.LastOrDefault(p => h.Potions.GetValueOrDefault(p.Name) > 0);
                 if (h.Health.CurrentHp < h.Health.MaxHp * 0.4)
                 {
@@ -292,17 +305,21 @@ namespace Tracefinder.Tests
         private void VisitTown()
         {
             if (Campaign.CurrentSite?.Kind == SiteKind.Town)
+            {
                 Campaign.RestInTown();
-            Shopping();
+                while (Campaign.Party.Count < _partySize && Campaign.Recruits().Count > 0)
+                    Campaign.Recruit(Campaign.Recruits().OrderBy(n => Campaign.Party.Any(m => m.ClassID == Companions.ClassOf(n))).First());
+            }
+            foreach (CharacterCore member in Campaign.Party)
+                Shopping(member);
         }
 
-        private void Shopping()
+        private void Shopping(CharacterCore h)
         {
             if (Campaign.CurrentSite?.Kind != SiteKind.Town)
                 return;
 
-            CharacterCore h = Campaign.Hero;
-            ClassStats cls = Campaign.HeroClass;
+            ClassStats cls = World.Campaign.ClassOf(h);
             Armor best = ShopCatalog.Armors
                 .Where(a => cls.ArmorRankAt(a.Category, h.Level) != ProficiencyRank.Untrained && Shop.IsAvailable(a.ItemLevel, h) && a.PriceSp <= h.Silver)
                 .OrderByDescending(a => a.AcBonus + Math.Min(a.DexCap, h.AbilityModifier(AbilityScore.Dexterity)))
@@ -325,8 +342,13 @@ namespace Tracefinder.Tests
 
         private void Spend()
         {
-            CharacterCore h = Campaign.Hero;
-            ClassStats cls = Campaign.HeroClass;
+            foreach (CharacterCore member in Campaign.Party)
+                Spend(member);
+        }
+
+        private static void Spend(CharacterCore h)
+        {
+            ClassStats cls = World.Campaign.ClassOf(h);
             foreach (FeatCategory category in Enum.GetValues<FeatCategory>())
             {
                 while (LevelUp.AvailableFeatSlots(h, cls, category) > 0 && LevelUp.AvailableFeats(h, cls, category).Count > 0)

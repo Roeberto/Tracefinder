@@ -29,12 +29,17 @@ namespace Tracefinder.World
 
     public record VictoryReward(int Silver, int LevelsGained, Potion Potion, bool CampaignComplete);
 
+    public record TreatmentResult(CharacterCore Patient, HealingResult Result);
+
     // Przebieg gry: bohater, świat, miejsca do odwiedzenia i postęp. Bez zależności od Godota, żeby dało się ją zagrać w testach.
     public class Campaign
     {
         // Wartości balansu kampanii dla jednej postaci, nie pochodzą z PF2e. Zasady liczą XP tak samo dla każdej drużyny,
         // co przy jednym bohaterze dałoby awans co kilkadziesiąt walk. Mnożnik skraca to do kilku walk na poziom. Skarb to wartość z tabeli GM Core za starcie.
         public const int ExperienceMultiplier = 15;
+        // Budżet starcia rośnie z drużyną, a XP dostaje każdy, więc mnożnik maleje, żeby tempo awansu było podobne
+        private static readonly int[] PartyExperienceMultipliers = { ExperienceMultiplier, 7, 5, 4 };
+        public const int MaxPartySize = 4;
         public const int TreasureMultiplier = 1;
         public const int PotionDropPercent = 25;
         public const int CampAmbushPercent = 25;
@@ -58,10 +63,17 @@ namespace Tracefinder.World
 
         private readonly HashSet<(int X, int Y)> _cleared = new();
         private readonly List<Site> _sites = new();
+        private readonly List<CharacterCore> _party = new();
 
         public int Seed { get; }
         public WorldMap Map { get; }
-        public CharacterCore Hero { get; }
+        // Hero to postać stworzona przez gracza, zawsze pierwsza na liście
+        public CharacterCore Hero => _party[0];
+        public IReadOnlyList<CharacterCore> Party => _party;
+        // Polegli czekają na wskrzeszenie w osadzie i nie biorą udziału w walkach
+        public IEnumerable<CharacterCore> Living => _party.Where(m => !m.Health.IsDead);
+        public int PartyLevel => _party.Any(m => !m.Health.IsDead) ? Living.Max(m => m.Level) : Hero.Level;
+        private int FightingSize => Math.Max(Living.Count(), 1);
         public int X { get; private set; }
         public int Y { get; private set; }
         public int FightsWon { get; private set; }
@@ -75,7 +87,13 @@ namespace Tracefinder.World
         public Random Roller { get; set; } = new();
 
         public IReadOnlyList<Site> Sites => _sites;
-        public ClassStats HeroClass => ClassList.ByName(Hero.ClassID) ?? ClassList.Fighter;
+        public ClassStats HeroClass => ClassOf(Hero);
+
+        public static ClassStats ClassOf(CharacterCore member)
+        {
+            return ClassList.ByName(member.ClassID) ?? ClassList.Fighter;
+        }
+
         public Site CurrentSite => SiteAt(X, Y);
         public Site StartTown => _sites.First(s => s.Kind == SiteKind.Town);
         public int LairsCleared => _sites.Count(s => s.Kind == SiteKind.Lair && IsCleared(s));
@@ -84,7 +102,7 @@ namespace Tracefinder.World
         private Campaign(int seed, CharacterCore hero)
         {
             Seed = seed;
-            Hero = hero;
+            _party.Add(hero);
             Map = WorldMap.Generate(seed);
             PlaceSites();
             X = StartTown.X;
@@ -106,6 +124,29 @@ namespace Tracefinder.World
             while (LargestLand(WorldMap.Generate(current)).Count < MinimumLand)
                 current++;
             return current;
+        }
+
+        // Imiona wolnych towarzyszy. Werbować można tylko w osadzie, gdy w drużynie jest miejsce.
+        public IReadOnlyList<string> Recruits()
+        {
+            if (CurrentSite?.Kind != SiteKind.Town || _party.Count >= MaxPartySize)
+                return Array.Empty<string>();
+            return Companions.Names.Where(name => _party.All(m => m.Name != name)).ToList();
+        }
+
+        // Towarzysz dołącza na poziomie drużyny i dorzuca do sakiewki własne startowe srebro
+        public CharacterCore Recruit(string name)
+        {
+            if (!Recruits().Contains(name))
+                return null;
+
+            CharacterCore companion = Companions.Create(name, PartyLevel);
+            companion.Experience = Hero.Experience;
+            companion.Purse = Hero.Purse;
+            Hero.Silver += ShopCatalog.StartingSilver;
+            companion.Health.GainHeroPoint();
+            _party.Add(companion);
+            return companion;
         }
 
         public Site SiteAt(int x, int y)
@@ -190,7 +231,7 @@ namespace Tracefinder.World
         {
             Biome biome = Map[X, Y];
             Threat threat = WildThreat(biome);
-            List<Statblock> enemies = MonsterFactory.ForBudget(Roller, Hero.Level, threat, MonsterFactory.FamiliesFor(biome));
+            List<Statblock> enemies = MonsterFactory.ForBudget(Roller, PartyLevel, threat, MonsterFactory.FamiliesFor(biome), FightingSize);
             return new EncounterPlan(enemies, threat, null);
         }
 
@@ -199,24 +240,28 @@ namespace Tracefinder.World
             if (site.Kind == SiteKind.Lair)
             {
                 var data = LairData.First(l => l.Name == site.Name);
-                return new EncounterPlan(
-                    new List<Statblock>
-                    {
-                        MonsterFactory.Create(data.Family, site.Level, true, data.Boss, data.Token),
-                        MonsterFactory.Create(data.Minion, site.Level - 3)
-                    },
-                    Threat.Severe,
-                    site);
+                List<Statblock> lair = new() { MonsterFactory.Create(data.Family, site.Level + BossLevelBonus, true, data.Boss, data.Token) };
+                foreach (int level in GuardLevels(site.Level, site.Level - 1))
+                    lair.Add(MonsterFactory.Create(data.Minion, level));
+                return new EncounterPlan(lair, Threat.Severe, site);
             }
 
-            return new EncounterPlan(
-                new List<Statblock>
-                {
-                    MonsterFactory.CreateAshLord(FortressLevel, FortressBoss, "boss_ash"),
-                    MonsterFactory.Create(MonsterFactory.AshArcher, FortressLevel - 3)
-                },
-                Threat.Extreme,
-                site);
+            List<Statblock> fortress = new() { MonsterFactory.CreateAshLord(FortressLevel + BossLevelBonus, FortressBoss, "boss_ash") };
+            int guardLevel = FightingSize > 2 ? FortressLevel : FortressLevel - 1;
+            foreach (int level in GuardLevels(FortressLevel, guardLevel))
+                fortress.Add(MonsterFactory.Create(MonsterFactory.AshArcher, level));
+            return new EncounterPlan(fortress, Threat.Extreme, site);
+        }
+
+        // Skład leży pod samotnego bohatera jest stały. Dla drużyny boss i obstawa rosną mniej więcej
+        // o korektę budżetu z GM Core (30 XP za postać przy Severe, 40 przy Extreme).
+        private int BossLevelBonus => FightingSize / 2;
+
+        private IEnumerable<int> GuardLevels(int siteLevel, int guardLevel)
+        {
+            return FightingSize == 1
+                ? new[] { siteLevel - 3 }
+                : Enumerable.Repeat(guardLevel, Math.Min(FightingSize, 3));
         }
 
         // Zwykłe starcia toczą się na terenie z mapy, a leża i twierdza mają własne wnętrza
@@ -243,14 +288,23 @@ namespace Tracefinder.World
 
         public Encounter BuildEncounter(EncounterPlan plan, Location location)
         {
-            List<Combatant> units = new() { new PlayerCombatant(Hero, HeroClass, location.PartySpawns[1]) };
+            int[] spawnOrder = { 1, 2, 0, 3 };
+            List<Combatant> units = new();
+            foreach (CharacterCore member in Living)
+            {
+                // Nieprzytomny, który wyszedł już z Dying, budzi się przed następną walką z 1 HP
+                if (member.Health.IsUnconscious)
+                    member.Health.HealDamage(1);
+                units.Add(new PlayerCombatant(member, ClassOf(member), location.PartySpawns[spawnOrder[units.Count]]));
+            }
+            int partySize = units.Count;
             for (int i = 0; i < plan.Enemies.Count && i < location.EnemySpawns.Count; i++)
             {
                 Statblock enemy = plan.Enemies[i];
                 string name = plan.Enemies.Count(e => e.Name == enemy.Name) > 1 ? $"{enemy.Name} {i + 1}" : enemy.Name;
                 units.Add(new MonsterCombatant(enemy, location.EnemySpawns[i], name));
             }
-            return new Encounter(location.Grid, units) { ExperienceMultiplier = ExperienceMultiplier };
+            return new Encounter(location.Grid, units) { ExperienceMultiplier = PartyExperienceMultipliers[Math.Clamp(partySize, 1, MaxPartySize) - 1] };
         }
 
         public VictoryReward ResolveVictory(EncounterPlan plan, int levelBeforeFight)
@@ -264,13 +318,17 @@ namespace Tracefinder.World
             Potion potion = null;
             if (Roller.Next(100) < PotionDropPercent)
             {
-                potion = ShopCatalog.Potions.Last(p => p.ItemLevel <= Math.Max(Hero.Level, 1));
+                potion = ShopCatalog.Potions.Last(p => p.ItemLevel <= Math.Max(PartyLevel, 1));
                 Hero.Potions[potion.Name] = Hero.Potions.GetValueOrDefault(potion.Name) + 1;
             }
 
-            int levels = Hero.Level - levelBeforeFight;
-            for (int i = 0; i < levels; i++)
-                Hero.Health.GainHeroPoint();
+            int levels = Math.Max(PartyLevel - levelBeforeFight, 0);
+            foreach (CharacterCore member in _party)
+            {
+                TendAfterVictory(member);
+                for (int i = 0; i < levels && !member.Health.IsDead; i++)
+                    member.Health.GainHeroPoint();
+            }
 
             if (plan.Site != null)
             {
@@ -281,14 +339,33 @@ namespace Tracefinder.World
             return new VictoryReward(silver, levels, potion, Completed);
         }
 
-        // Hero Pointy za uniknięcie śmierci: bohater budzi się ranny w najbliższej osadzie
+        // Po wygranej drużyna cuci nieprzytomnych. Umarłego ratują jego Hero Pointy, a bez nich czeka na wskrzeszenie w osadzie.
+        private static void TendAfterVictory(CharacterCore member)
+        {
+            HealthTracker health = member.Health;
+            if (!health.IsUnconscious)
+                return;
+            if (!health.IsDead)
+                health.HealDamage(1);
+            else if (health.SpendAllHeroPointsToSurvive())
+            {
+                health.IncreaseWounded();
+            }
+        }
+
+        // Hero Pointy za uniknięcie śmierci: drużyna budzi się ranna w najbliższej osadzie. Wystarczy, że ma je jedna osoba.
         public bool HeroicRecovery()
         {
-            if (!Hero.Health.SpendAllHeroPointsToSurvive())
+            if (!CanRecover)
                 return false;
 
             Defeats++;
-            Hero.Health.IncreaseWounded();
+            foreach (CharacterCore member in _party)
+            {
+                if (!member.Health.SpendAllHeroPointsToSurvive())
+                    member.Health.Restore(1, 0, member.Health.Wounded, 0);
+                member.Health.IncreaseWounded();
+            }
             StepsSinceFight = 0;
             Site town = NearestTown();
             X = town.X;
@@ -296,17 +373,22 @@ namespace Tracefinder.World
             return true;
         }
 
+        public bool CanRecover => _party.Any(m => m.Health.HeroPoints > 0);
+
         public Site NearestTown()
         {
             return _sites.Where(s => s.Kind == SiteKind.Town).OrderBy(s => Math.Abs(s.X - X) + Math.Abs(s.Y - Y)).First();
         }
 
-        // Odpoczynek w osadzie jest bezpieczny, a kowal naprawia przy tym tarczę
+        // Odpoczynek w osadzie jest bezpieczny, kowal naprawia przy tym tarcze, a kapłan przywraca poległych (własna zasada kampanii, nie PF2e)
         public void RestInTown()
         {
-            Hero.Rest();
-            if (Hero.HasShield)
-                Hero.ShieldHp = ShopCatalog.ShieldMaxHp;
+            foreach (CharacterCore member in _party)
+            {
+                member.Rest();
+                if (member.HasShield)
+                    member.ShieldHp = ShopCatalog.ShieldMaxHp;
+            }
         }
 
         // Obóz w dziczy leczy tak samo, ale może przerwać go zasadzka. Wtedy odpoczynku nie ma, a zwraca się plan walki.
@@ -314,19 +396,35 @@ namespace Tracefinder.World
         {
             if (Roller.Next(100) < CampAmbushPercent)
                 return WildPlan();
-            Hero.Rest();
+            foreach (CharacterCore member in Living)
+                member.Rest();
             return null;
         }
 
         public bool CanTreatWounds =>
-            Hero.Health.CurrentHp < Hero.Health.MaxHp
+            Living.Any(m => m.Health.CurrentHp < m.Health.MaxHp)
             && StepsSinceTreatment >= StepsBetweenTreatments
-            && Hero.GetSkillRank(SkillName.Medicine, HeroClass) != ProficiencyRank.Untrained;
+            && Medic != null;
 
-        public HealingResult TreatWounds()
+        // Rany opatruje najlepszy medyk w drużynie
+        private CharacterCore Medic => Living
+            .Where(m => m.GetSkillRank(SkillName.Medicine, ClassOf(m)) != ProficiencyRank.Untrained)
+            .OrderByDescending(m => m.ComputeSkillBonus(SkillName.Medicine, ClassOf(m)))
+            .FirstOrDefault();
+
+        // Odporność po Treat Wounds dotyczy pacjenta, więc w jednym postoju można opatrzyć każdego rannego po razie
+        public IReadOnlyList<TreatmentResult> TreatWounds()
         {
+            CharacterCore medic = Medic;
+            if (medic == null)
+                return Array.Empty<TreatmentResult>();
+
             StepsSinceTreatment = 0;
-            return Healing.TreatWounds(Hero, HeroClass);
+            return Living
+                .Where(m => m.Health.CurrentHp < m.Health.MaxHp)
+                .ToList()
+                .Select(m => new TreatmentResult(m, Healing.TreatWounds(medic, ClassOf(medic), m.Health)))
+                .ToList();
         }
 
         // ---------- układ świata ----------
@@ -453,7 +551,8 @@ namespace Tracefinder.World
             return new CampaignSave(
                 Seed, CharacterRepository.ToSave(Hero), X, Y,
                 _cleared.Select(c => new[] { c.X, c.Y }).ToList(),
-                FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed);
+                FightsWon, Defeats, StepsTaken, StepsSinceFight, StepsSinceTreatment, Completed,
+                _party.Skip(1).Select(CharacterRepository.ToSave).ToList());
         }
 
         public static Campaign FromSave(CampaignSave save)
@@ -469,6 +568,12 @@ namespace Tracefinder.World
                 StepsSinceTreatment = save.StepsSinceTreatment,
                 Completed = save.Completed
             };
+            foreach (CharacterSave companionSave in (save.Companions ?? new List<CharacterSave>()).Take(MaxPartySize - 1))
+            {
+                CharacterCore companion = CharacterRepository.FromSave(companionSave);
+                companion.Purse = campaign.Hero.Purse;
+                campaign._party.Add(companion);
+            }
             foreach (int[] cell in save.Cleared ?? new List<int[]>())
                 campaign._cleared.Add((cell[0], cell[1]));
             return campaign;
@@ -486,5 +591,6 @@ namespace Tracefinder.World
         int StepsTaken,
         int StepsSinceFight,
         int StepsSinceTreatment,
-        bool Completed);
+        bool Completed,
+        List<CharacterSave> Companions = null);
 }

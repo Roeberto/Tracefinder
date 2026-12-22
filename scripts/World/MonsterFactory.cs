@@ -119,12 +119,12 @@ namespace Tracefinder.World
             return Create(Wraith, clamped, true, name, token, nova, ashWard: true, enragedAttackBonus: 2);
         }
 
-        // Skład starcia według budżetu XP dla jednej postaci. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.
-        public static List<Statblock> ForBudget(Random random, int partyLevel, Threat threat, IReadOnlyList<MonsterFamily> families)
+        // Skład starcia według budżetu XP dla drużyny danej wielkości. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.
+        public static List<Statblock> ForBudget(Random random, int partyLevel, Threat threat, IReadOnlyList<MonsterFamily> families, int partySize = 1)
         {
             const int maxEnemies = 4;
             const int widestGap = 4;
-            int budget = Rewards.Budget(threat, 1);
+            int budget = Rewards.Budget(threat, partySize);
             int lowest = Math.Max(partyLevel - widestGap, MinLevel);
             List<Statblock> enemies = new();
 

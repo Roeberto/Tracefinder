@@ -17,6 +17,13 @@ namespace Tracefinder.UI
             _hero = GameSession.CurrentCharacter();
             _class = GameSession.CharacterClass;
             GetNode<Button>("%BackButton").Pressed += () => GetTree().ChangeSceneToFile("res://scenes/Exploration.tscn");
+            PartyTabs.AddTo(GetNode<Control>("Margin/Window"), () =>
+            {
+                _hero = GameSession.CurrentCharacter();
+                _class = GameSession.CharacterClass;
+                GetNode<Label>("%ShopMessage").Text = "";
+                Refresh();
+            });
             Refresh();
         }
 

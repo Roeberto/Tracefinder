@@ -28,7 +28,7 @@ namespace Tracefinder.UI
         private ShaderMaterial _material;
         private Image _maskImage;
         private ImageTexture _maskTexture;
-        private GridPos _visionFrom = new(-1, -1);
+        private readonly List<GridPos> _visionFrom = new();
         private bool[,] _seen;
         private GridPos? _hover;
         private Encounter _encounter;
@@ -297,15 +297,20 @@ namespace Tracefinder.UI
 
         private void UpdateVision()
         {
-            Combatant viewer = _encounter.Combatants.FirstOrDefault(c => c.Side == Tracefinder.Combat.Side.Party && !c.IsOut);
-            if (viewer == null || viewer.Position == _visionFrom)
+            // Drużyna widzi razem: pole jest odsłonięte, gdy widzi je ktokolwiek przytomny
+            List<GridPos> viewers = _encounter.Combatants
+                .Where(c => c.Side == Tracefinder.Combat.Side.Party && !c.IsOut)
+                .Select(c => c.Position)
+                .ToList();
+            if (viewers.Count == 0 || viewers.SequenceEqual(_visionFrom))
                 return;
 
-            _visionFrom = viewer.Position;
+            _visionFrom.Clear();
+            _visionFrom.AddRange(viewers);
             BattleGrid grid = _encounter.Grid;
             foreach (GridPos pos in grid.AllCells())
             {
-                bool seen = pos == viewer.Position || grid.HasLineOfSight(viewer.Position, pos);
+                bool seen = viewers.Any(from => pos == from || grid.HasLineOfSight(from, pos));
                 _seen[pos.X, pos.Y] = seen;
                 bool wall = grid[pos] == TerrainType.Wall;
                 _maskImage.SetPixel(pos.X, pos.Y, new Color(wall ? 1 : 0, seen || wall ? 1 : 0, 0));
@@ -443,7 +448,7 @@ namespace Tracefinder.UI
             Rect2 rect = new(origin + new Vector2(pos.X, pos.Y) * cell, new Vector2(cell, cell));
             DrawRect(rect, new Color(1, 1, 1, 0.5f), false, 1);
 
-            Combatant unit = _encounter.UnitAt(pos);
+            Combatant unit = _encounter.PatientAt(pos);
             if (unit == null)
                 return;
 

@@ -34,7 +34,13 @@ namespace Tracefinder.Character
         public bool HasShield { get; set; }
         public int ShieldHp { get; set; } = ShopCatalog.ShieldMaxHp;
         public Dictionary<string, int> Potions = new(); // nazwa mikstury i ile sztuk
-        public int Silver { get; set; }
+        // Drużyna ma wspólną sakiewkę: towarzysze wskazują na ten sam obiekt co bohater
+        public Purse Purse { get; set; } = new();
+        public int Silver
+        {
+            get => Purse.Silver;
+            set => Purse.Silver = value;
+        }
         public Background Background { get; set; }
         public Dictionary<int, int> SpellSlotsUsed = new(); // ranga i ile slotów zużyto
         public int FontSlotsUsed { get; set; }

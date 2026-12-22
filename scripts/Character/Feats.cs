@@ -24,7 +24,7 @@ namespace Tracefinder.Character
         public static readonly Feat Toughness = new("Toughness", 1, FeatCategory.General, "General", "Dodatkowe HP równe poziomowi postaci.");
         public static readonly Feat Fleet = new("Fleet", 1, FeatCategory.General, "General", "Szybkość większa o 5 stóp.");
         public static readonly Feat IncredibleInitiative = new("Incredible Initiative", 1, FeatCategory.General, "General", "Premia +2 do inicjatywy.");
-        public static readonly Feat BattleMedicine = new("Battle Medicine", 1, FeatCategory.Skill, "Skill", "Raz na walkę opatrujesz się jedną akcją. Wymaga wyszkolenia w Medycynie.");
+        public static readonly Feat BattleMedicine = new("Battle Medicine", 1, FeatCategory.Skill, "Skill", "Raz na walkę dla każdego pacjenta: opatrujesz siebie albo sąsiada jedną akcją. Wymaga wyszkolenia w Medycynie.");
         public static readonly Feat NaturalAmbition = new("Natural Ambition", 1, FeatCategory.Ancestry, "Human", "Dodatkowy feat klasowy.");
         public static readonly Feat GeneralTraining = new("General Training", 1, FeatCategory.Ancestry, "Human", "Dodatkowy feat ogólny.");
 

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using Godot;
 using Tracefinder.Character;
@@ -16,6 +17,8 @@ namespace Tracefinder.UI
         private Vector2 _lastValid;
         private bool _leaving;
         private Sprite2D _token;
+        private VBoxContainer _companionRows;
+        private HFlowContainer _recruitRow;
         private const float TokenWorldSize = 96f;
 
         public override void _Ready()
@@ -62,7 +65,11 @@ namespace Tracefinder.UI
             mini.Campaign = _campaign;
 
             GetNode<Button>("%SheetButton").Pressed += () => Leave("res://scenes/CharacterSheet.tscn");
-            GetNode<Button>("%LevelUpButton").Pressed += () => Leave("res://scenes/LevelUp.tscn");
+            GetNode<Button>("%LevelUpButton").Pressed += () =>
+            {
+                PartyTabs.SelectFirstPending();
+                Leave("res://scenes/LevelUp.tscn");
+            };
             GetNode<Button>("%MenuButton").Pressed += () =>
             {
                 CampaignStorage.Save();
@@ -72,6 +79,13 @@ namespace Tracefinder.UI
             GetNode<Button>("%TreatButton").Pressed += OnTreat;
             GetNode<Button>("%SiteActionButton").Pressed += OnSiteAction;
             GetNode<Button>("%ShopButton").Pressed += () => Leave("res://scenes/Shop.tscn");
+
+            _companionRows = new VBoxContainer { Name = "CompanionRows" };
+            VBoxContainer info = GetNode<VBoxContainer>("Hud/Root/PlayerBox/Info");
+            info.AddChild(_companionRows);
+            info.MoveChild(_companionRows, GetNode<Label>("%StatsLabel").GetIndex() + 1);
+            _recruitRow = new HFlowContainer { Name = "RecruitRow" };
+            GetNode<VBoxContainer>("Hud/Root/SitePanel/Body/Box").AddChild(_recruitRow);
 
             Refresh();
         }
@@ -162,18 +176,71 @@ namespace Tracefinder.UI
                 StartFight(ambush);
                 return;
             }
-            _message.Text = "Spokojna noc. Bohater odzyskał siły i zaklęcia.";
+            _message.Text = _campaign.Party.Any(m => m.Health.IsDead)
+                ? "Spokojna noc. Drużyna odzyskała siły, ale poległych przywróci tylko kapłan w osadzie."
+                : "Spokojna noc. Siły i zaklęcia wróciły.";
             Refresh();
         }
 
         private void OnTreat()
         {
-            HealingResult result = _campaign.TreatWounds();
+            IReadOnlyList<TreatmentResult> results = _campaign.TreatWounds();
             CampaignStorage.Save();
-            _message.Text = result.Healed > 0
-                ? $"Opatrzenie ran: {result.Healed} HP."
-                : result.Damage > 0 ? $"Opatrzenie pogorszyło rany: {result.Damage} obrażeń." : "Nie udało się opatrzyć ran.";
+            _message.Text = "Opatrywanie: " + string.Join(", ", results.Select(TreatmentText)) + ".";
             Refresh();
+        }
+
+        private static string TreatmentText(TreatmentResult treatment)
+        {
+            HealingResult result = treatment.Result;
+            string effect = result.Healed > 0 ? $"+{result.Healed} HP" : result.Damage > 0 ? $"-{result.Damage} HP" : "bez skutku";
+            return $"{treatment.Patient.Name} {effect}";
+        }
+
+        private void OnRecruit(string name)
+        {
+            CharacterCore companion = _campaign.Recruit(name);
+            if (companion == null)
+                return;
+            CampaignStorage.Save();
+            _message.Text = $"Do drużyny dołącza {companion.Name}. Rozwój i sprzęt wybierasz jak dla bohatera.";
+            Refresh();
+        }
+
+        // Druga i dalsze osoby drużyny pod danymi bohatera
+        private void RefreshCompanions()
+        {
+            Clear(_companionRows);
+            foreach (CharacterCore member in _campaign.Party.Skip(1))
+            {
+                string state = member.Health.IsDead ? "nie żyje, wskrzeszenie w osadzie" : $"HP {member.Health.CurrentHp}/{member.Health.MaxHp}    Hero Points {member.Health.HeroPoints}";
+                _companionRows.AddChild(new Label
+                {
+                    Text = $"{member.Name}, {member.ClassID}, poziom {member.Level}    {state}",
+                    ThemeTypeVariation = "LightLabel"
+                });
+            }
+
+            Clear(_recruitRow);
+            IReadOnlyList<string> recruits = _campaign.Recruits();
+            _recruitRow.Visible = recruits.Count > 0;
+            if (recruits.Count > 0)
+                _recruitRow.AddChild(new Label { Text = "Zwerbuj:" });
+            foreach (string name in recruits)
+            {
+                Button button = new() { Name = "Recruit" + name, Text = $"{name} ({Companions.ClassOf(name)})" };
+                button.Pressed += () => OnRecruit(name);
+                _recruitRow.AddChild(button);
+            }
+        }
+
+        private static void Clear(Node node)
+        {
+            foreach (Node child in node.GetChildren())
+            {
+                node.RemoveChild(child);
+                child.QueueFree();
+            }
         }
 
         private void OnSiteAction()
@@ -186,7 +253,7 @@ namespace Tracefinder.UI
             {
                 _campaign.RestInTown();
                 CampaignStorage.Save();
-                _message.Text = "Bohater wypoczął, a kowal naprawił tarczę.";
+                _message.Text = "Pełny odpoczynek. Kowal naprawił tarcze, a kapłan zajął się rannymi i poległymi.";
                 Refresh();
                 return;
             }
@@ -200,7 +267,7 @@ namespace Tracefinder.UI
             GetNode<Label>("%StatsLabel").Text = $"HP {hero.Health.CurrentHp}/{hero.Health.MaxHp}    {UiText.Money(hero.Silver)}    Hero Points {hero.Health.HeroPoints}    XP {hero.Experience}/{Progression.ExperiencePerLevel}";
             GetNode<Label>("%ObjectiveLabel").Text = _campaign.Objective();
 
-            int pending = LevelUp.PendingChoices(hero, _campaign.HeroClass);
+            int pending = PartyTabs.PendingInParty(_campaign);
             GetNode<Button>("%LevelUpButton").Text = pending > 0 ? $"Rozwój ({pending})" : "Rozwój";
 
             Site site = _campaign.CurrentSite;
@@ -209,6 +276,7 @@ namespace Tracefinder.UI
             GetNode<WorldMapCanvas>("%MiniMap").QueueRedraw();
             GetNode<ExplorationMap>("MapLayer").QueueRedraw();
             RefreshSitePanel(site);
+            RefreshCompanions();
         }
 
         private void RefreshSitePanel(Site site)
