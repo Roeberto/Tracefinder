@@ -179,7 +179,24 @@ namespace Tracefinder.Character
         {
             if (spell.BattleForm > 0)
                 return BattleFormList.For(core, classStats, spell, rank).Select(f => new OptionValue { Value = $"{f.SpellName}:{f.Name}", Label = f.Name }).ToList();
+            if (spell.Summons != null)
+                return SummonChoices(spell.Summons, SummonLevel(rank));
             return spell.Choices;
+        }
+
+        // Poziom przywołanej istoty dla rangi zaklęcia (Player Core, cecha summon)
+        public static int SummonLevel(int rank)
+        {
+            int[] levels = [-1, 1, 2, 3, 5, 7, 9, 11, 13, 15];
+            return levels[Math.Clamp(rank, 1, levels.Length) - 1];
+        }
+
+        // Zwykłe istoty o wybranej cesze, od najsilniejszych. Summon Lesser Servitor bierze każdego posłańca sfer.
+        private static List<OptionValue> SummonChoices(string kind, int level)
+        {
+            string[] traits = kind == "servitor" ? ["celestial", "fiend", "monitor"] : kind == "plant" ? ["plant", "fungus"] : [kind];
+            return MonsterList.All.Where(m => m.Level <= level && m.Rarity == "common" && m.FightsOnLand && m.Traits.Any(traits.Contains))
+                .OrderByDescending(m => m.Level).ThenBy(m => m.Name).Select(m => new OptionValue { Value = m.Name, Label = $"{m.Name} (poziom {m.Level})" }).ToList();
         }
 
         public static double AverageDamage(Spell spell, int rank)

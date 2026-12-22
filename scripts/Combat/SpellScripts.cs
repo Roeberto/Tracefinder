@@ -13,7 +13,7 @@ namespace Tracefinder.Combat
         // Null oznacza, że skrypt tylko coś przygotował i dalej działa zwykła ścieżka z danych
         private string ResolveScript(Cast cast, Combatant target)
         {
-            PlayerCombatant caster = cast.Caster;
+            PlayerCombatant caster = cast.Hero;
             List<string> texts = new();
             switch (cast.Spell.Script)
             {
@@ -197,7 +197,7 @@ namespace Tracefinder.Combat
 
         private string WeaponStorm(Cast cast)
         {
-            Equipment.Weapon weapon = cast.Caster.Core.EquippedWeapon?.Template;
+            Equipment.Weapon weapon = cast.Hero.Core.EquippedWeapon?.Template;
             int sides = weapon == null ? 4 : Dice.NumerOfSides(weapon.DamageDice);
             string type = (weapon?.DamageType ?? WeaponDamageType.Bludgeoning).ToString().ToLowerInvariant();
             int amount = Dice.Roll(sides, 4 + cast.Rank - 4);
@@ -289,7 +289,7 @@ namespace Tracefinder.Combat
 
         private string HandOfTheApprentice(Cast cast, Combatant target)
         {
-            CarriedWeapon weapon = cast.Caster.Core.EquippedWeapon;
+            CarriedWeapon weapon = cast.Hero.Core.EquippedWeapon;
             if (weapon == null || weapon.Template.Kind != WeaponKind.Melee)
                 return "potrzebna jest broń wręcz w ręku";
             int attacks = cast.Caster.Actions.AttacksThisTurn;
@@ -297,7 +297,7 @@ namespace Tracefinder.Combat
             (Check.Result roll, string text) = RollSpellAttack(cast, target, attacks);
             if (roll == null || roll.Degree < DegreeOfSuccess.Success)
                 return text;
-            int ability = cast.Caster.Core.AbilityModifier(Spellcasting.Ability(cast.Caster.Core, cast.Caster.ClassStats));
+            int ability = cast.Hero.Core.AbilityModifier(Spellcasting.Ability(cast.Hero.Core, cast.Hero.ClassStats));
             int amount = Damage.Roll(weapon.Template, ability, roll.Degree, weapon.StrikingRune);
             string type = weapon.CurrentDamageType.ToString().ToLowerInvariant();
             return $"{text}, obrażenia: {DealDamage(cast.Caster, target, amount, type, roll.Degree == DegreeOfSuccess.CriticalSuccess)} ({DamageTypes.DisplayName(type)})";
@@ -320,19 +320,19 @@ namespace Tracefinder.Combat
         // Lingering przedłuża następną kompozycję, a Fortissimo zwiększa jej premię. DC to standardowe DC poziomu (GM Core).
         private string EmpowerComposition(Cast cast, bool lingering)
         {
-            Check.Result roll = Check.Roll(cast.Caster.SkillBonus(SkillName.Performance), LevelDc(cast.Caster.Level));
+            Check.Result roll = Check.Roll(cast.Hero.SkillBonus(SkillName.Performance), LevelDc(cast.Caster.Level));
             if (roll.Degree < DegreeOfSuccess.Success)
             {
                 // Nieudana próba nie kosztuje punktu skupienia
-                cast.Caster.Core.FocusSpent = Math.Max(cast.Caster.Core.FocusSpent - 1, 0);
+                cast.Hero.Core.FocusSpent = Math.Max(cast.Hero.Core.FocusSpent - 1, 0);
                 return $"Performance {roll.Total} przeciw DC {roll.Dc}, {DegreeName(roll.Degree)}; punkt skupienia wraca";
             }
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             if (lingering)
-                cast.Caster.CompositionRounds = critical ? 4 : 3;
+                cast.Hero.CompositionRounds = critical ? 4 : 3;
             else
-                cast.Caster.CompositionBonus = critical ? 3 : 2;
-            return $"Performance {roll.Total} przeciw DC {roll.Dc}, następna kompozycja {(lingering ? $"potrwa {cast.Caster.CompositionRounds} rundy" : $"da premię +{cast.Caster.CompositionBonus}")}";
+                cast.Hero.CompositionBonus = critical ? 3 : 2;
+            return $"Performance {roll.Total} przeciw DC {roll.Dc}, następna kompozycja {(lingering ? $"potrwa {cast.Hero.CompositionRounds} rundy" : $"da premię +{cast.Hero.CompositionBonus}")}";
         }
 
         private static int LevelDc(int level)

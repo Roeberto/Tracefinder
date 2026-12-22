@@ -233,7 +233,7 @@ namespace Tracefinder.World
         {
             Biome biome = Map[X, Y];
             Threat threat = WildThreat(biome);
-            List<Statblock> enemies = MonsterFactory.ForBudget(Roller, PartyLevel, threat, MonsterFactory.FamiliesFor(biome), FightingSize);
+            List<Statblock> enemies = MonsterFactory.ForBiome(Roller, PartyLevel, threat, biome, FightingSize);
             return new EncounterPlan(enemies, threat, null);
         }
 

@@ -26,7 +26,7 @@ namespace Tracefinder.Gameplay
 					}
 					else if (trait is DeadlyTrait deadly)
 					{
-						extraAfterDoubling += Dice.Roll(deadly.Die, Math.Max(strikingDice, 1));
+						extraAfterDoubling += Dice.Roll(deadly.Die, Math.Max(strikingDice, deadly.Count));
 					}
 				}
 			}

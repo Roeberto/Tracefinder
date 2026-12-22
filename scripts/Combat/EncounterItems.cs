@@ -369,8 +369,9 @@ namespace Tracefinder.Combat
         private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc)
         {
             // Toksykolog zatruwa też odpornych, ale kwasem; tu wystarcza, że trucizna w ogóle działa
-            if (target.IsImmune("poison"))
-                return $" {target.Name} nie reaguje na truciznę.";
+            bool toxic = poison.Traits.Contains("poison") || !poison.Traits.Contains("disease") && !poison.Traits.Contains("curse");
+            if (toxic ? target.IsImmune("poison") : poison.Traits.Any(t => target.IsImmune(t) || target.HasImmunity(t)))
+                return $" {target.Name} nie reaguje na {(toxic ? "truciznę" : poison.Name)}.";
             DegreeOfSuccess degree = PoisonSave(source, target, poison, dc);
             if (degree >= DegreeOfSuccess.Success)
                 return $" {poison.Name}: {DegreeName(degree)}, bez skutku.";
@@ -387,7 +388,7 @@ namespace Tracefinder.Combat
         private DegreeOfSuccess PoisonSave(Combatant source, Combatant target, Consumable poison, int dc)
         {
             DegreeOfSuccess degree = AbilitySave(source, target, SaveType.Fortitude, dc, false, "poison").Degree;
-            return poison.Traits.Contains("incapacitation") && target.Level > poison.ItemLevel ? Check.Shift(degree, 1) : degree;
+            return poison.Traits.Contains("incapacitation") && target.Level > Math.Max(poison.ItemLevel, source is MonsterCombatant ? source.Level : 0) ? Check.Shift(degree, 1) : degree;
         }
 
         private string EnterStage(Combatant target, Affliction affliction, int stage)
@@ -588,6 +589,11 @@ namespace Tracefinder.Combat
             {
                 roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
                 extras += " Ostrze Keen.";
+            }
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
+            {
+                extras += " Cel jest odporny na trafienia krytyczne.";
+                return roll with { Degree = DegreeOfSuccess.Success };
             }
             if (roll.Degree != DegreeOfSuccess.CriticalSuccess || target is not PlayerCombatant { Form: null } player)
                 return roll;

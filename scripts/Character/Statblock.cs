@@ -4,7 +4,27 @@ using Tracefinder.Items;
 
 namespace Tracefinder.Character
 {
-    public record MonsterStrike(string Name, int AttackBonus, Equipment.Weapon Weapon, int DamageBonus);
+    public record MonsterStrike(string Name, int AttackBonus, Equipment.Weapon Weapon, int DamageBonus)
+    {
+        public string DamageType { get; init; } // typ, którego broń nie zna, np. ogień albo obrażenia duchowe
+        public IReadOnlyList<MonsterDamage> Extra { get; init; } = [];
+        public IReadOnlyList<string> Effects { get; init; } = []; // grab, knockdown, push, także z przedrostkiem improved-
+        public Consumable Poison { get; init; }
+        public int MaxRangeFeet { get; init; } // zasięg bez przedziałów
+    }
+
+    public record MonsterDamage(string Formula, string Type, bool Persistent);
+
+    // Odporność z wyjątkami, np. na wszystko poza siłą i energią życia
+    public record MonsterResistance(string Type, int Value, IReadOnlyList<string> Except);
+
+    // Zionięcie albo wybuch. Skutek ma ten sam zapis co zaklęcie, a Recharge to kość rund do ponownego użycia.
+    public record MonsterBurst(Spell Effect, int Dc, string Recharge);
+
+    public record MonsterAura(string Name, int Feet, SaveType Save, int Dc);
+
+    // Uses 0 oznacza dowolną liczbę użyć
+    public record MonsterSpell(Spell Spell, int Rank, int Uses, int Dc, int Attack);
 
     public class Statblock
     {
@@ -33,6 +53,32 @@ namespace Tracefinder.Character
         public AreaAbility Area { get; init; }
         public bool AshWard { get; init; }
         public int EnragedAttackBonus { get; init; }
+
+        // Zdolności z Monster Core
+        public CreatureSize Size { get; init; } = CreatureSize.Medium;
+        public IReadOnlyList<string> Traits { get; init; } = [];
+        public string Rarity { get; init; } = "common";
+        public int? Athletics { get; init; }
+        public bool Flies { get; init; }
+        public int MagicSaveBonus { get; init; }
+        public IReadOnlyList<string> Immunities { get; init; } = [];
+        public IReadOnlyList<MonsterResistance> Resistances { get; init; } = [];
+        public IReadOnlyDictionary<string, int> Weaknesses { get; init; }
+        public (int Dice, int Die) SneakAttack { get; init; }
+        public string PackAttack { get; init; }
+        public bool Ferocity { get; init; }
+        public int Regeneration { get; init; }
+        public IReadOnlyList<string> RegenerationStoppedBy { get; init; } = [];
+        public (string Formula, string Type, int Dc) Constrict { get; init; }
+        public IReadOnlyList<MonsterAura> Auras { get; init; } = [];
+        public IReadOnlyList<MonsterBurst> Bursts { get; init; } = [];
+        public IReadOnlyList<MonsterSpell> Spells { get; init; } = [];
+        public IReadOnlyList<(string Strike, int Count)> Frenzy { get; init; } = [];
+        public string Rend { get; init; }
+        public bool RechargesOnCritical { get; init; }
+        public bool AlwaysSlowed { get; init; }
+        // Zdolności, których gra nie wykonuje, tylko z opisu
+        public IReadOnlyList<(string Name, string Text)> OtherAbilities { get; init; } = [];
     }
 
     // Monster Core, odczytane z danych systemu PF2e dla Foundry VTT

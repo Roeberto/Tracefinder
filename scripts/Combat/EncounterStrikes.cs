@@ -457,9 +457,9 @@ namespace Tracefinder.Combat
             return ally != null && ally != attacker && ally.Side == attacker.Side;
         }
 
-        private static bool QualifiesForSneakAttack(Combatant attacker, Equipment.Weapon weapon)
+        private static bool QualifiesForSneakAttack(Combatant attacker, Combatant target, Equipment.Weapon weapon)
         {
-            if (attacker.SneakAttackDice <= 0)
+            if (attacker.SneakAttackDice <= 0 || target.HasImmunity("precision"))
                 return false;
             if (weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>())
                 return true;

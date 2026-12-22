@@ -305,7 +305,7 @@ namespace Tracefinder.Combat
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
         private MoveTerrain TerrainFor(Combatant unit)
         {
-            return unit.HasModifier("fly") ? new MoveTerrain(_ => false, true) : new MoveTerrain(IsDifficult, false);
+            return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true) : new MoveTerrain(IsDifficult, false);
         }
 
         public List<GridPos> StepTargets()
@@ -473,6 +473,8 @@ namespace Tracefinder.Combat
 
             int? increment = AttackRules.RangeIncrementFor(weapon, thrown);
             if (!AttackRules.IsInRange(increment, distance))
+                return ("Cel jest poza maksymalnym zasięgiem.", thrown, increment);
+            if (strike.Monster?.MaxRangeFeet > 0 && distance > strike.Monster.MaxRangeFeet)
                 return ("Cel jest poza maksymalnym zasięgiem.", thrown, increment);
             if (!Grid.HasLineOfSight(attacker.Position, target.Position))
                 return ("Brak linii widzenia do celu.", thrown, increment);
@@ -739,6 +741,8 @@ namespace Tracefinder.Combat
                 .Where(s => s.Weapon.Kind == WeaponKind.Melee)
                 .OrderByDescending(s => attacker.AttackBonus(s, false))
                 .FirstOrDefault();
+            if (attacker is MonsterCombatant { Statblock.Athletics: not null } skilled)
+                return new ManeuverSetup(skilled.AthleticsBonus, 0, false, best == null ? AttackRules.DefaultMeleeReachFeet : AttackRules.MeleeReachFeet(best.Weapon), null);
             if (best == null)
                 return new ManeuverSetup(0, 0, false, 0, "Ta jednostka nie ma ataku wręcz.");
 
@@ -831,6 +835,9 @@ namespace Tracefinder.Combat
                 return "Można manewrować tylko przeciwko przeciwnikom.";
             if (target.IsOut)
                 return "Ten cel już nie walczy.";
+            // Player Core: cel najwyżej o jeden rozmiar większy, z Titan Wrestler o dwa
+            if (type != ManeuverType.Reposition && target.Size > attacker.Size + (attacker.Knows("Titan Wrestler") ? 2 : 1))
+                return "Cel jest za duży na ten manewr.";
             // Po wytrąceniu broni nie śledzimy zbioru: kolejny Disarm na tym celu jest odmawiany.
             if (type == ManeuverType.Disarm && target.DisarmedWeaponDropped)
                 return "Cel już nie trzyma tej broni.";

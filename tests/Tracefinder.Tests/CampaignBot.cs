@@ -23,6 +23,7 @@ namespace Tracefinder.Tests
         private int _steps;
         private int _extraLevels;
         private int _losses;
+        private readonly List<string> _defeats = new(); // z kim i na jakim poziomie bot przegrał
         private readonly int _partySize;
 
         public Campaign Campaign { get; private set; }
@@ -44,7 +45,7 @@ namespace Tracefinder.Tests
         public string Summary()
         {
             CharacterCore h = Campaign.Hero;
-            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}";
+            return $"{h.ClassID} drużyna {Campaign.Party.Count} ziarno {_seed}: ukończono {Campaign.Completed}, poziom {h.Level}, walki {Fights}, wczytania {Reloads}, ocalenia {Rescues}, kroki {_steps}, leża {Campaign.LairsCleared}, srebro {h.Silver}, broń +{h.EquippedWeapon?.PotencyRune}, pancerz {h.EquippedArmor?.Name}, porażki [{string.Join("; ", _defeats)}]";
         }
 
         private static CharacterCore MakeHero(string className)
@@ -207,6 +208,8 @@ namespace Tracefinder.Tests
                     EnemyAi.PlayTurn(encounter);
             }
 
+            if (encounter.Winner != Side.Party)
+                _defeats.Add($"{Campaign.PartyLevel}: {string.Join(" + ", plan.Enemies.Select(m => $"{m.Name} {m.Level}"))}");
             if (encounter.Winner == Side.Party)
             {
                 if (plan.Site != null)

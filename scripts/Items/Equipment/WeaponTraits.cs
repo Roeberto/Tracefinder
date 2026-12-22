@@ -3,7 +3,7 @@ using Tracefinder.Gameplay;
 namespace Tracefinder.Items
 {
     public abstract record WeaponTrait;
-    public sealed record DeadlyTrait(Dice.DiceSize Die) : WeaponTrait;
+    public sealed record DeadlyTrait(Dice.DiceSize Die, int Count = 1) : WeaponTrait;
     public sealed record FatalTrait(Dice.DiceSize Die) : WeaponTrait;
     public sealed record JoustingTrait(Dice.DiceSize Die) : WeaponTrait;
     public sealed record TwoHandTrait(Dice.DiceSize Die) : WeaponTrait;
@@ -65,7 +65,7 @@ namespace Tracefinder.Items
         public static readonly TwinTrait Twin = new();
         public static readonly UnarmedTrait Unarmed = new();
 
-        public static DeadlyTrait Deadly(Dice.DiceSize die) => new(die);
+        public static DeadlyTrait Deadly(Dice.DiceSize die, int count = 1) => new(die, count);
         public static FatalTrait Fatal(Dice.DiceSize die) => new(die);
         public static JoustingTrait Jousting(Dice.DiceSize die) => new(die);
         public static TwoHandTrait TwoHand(Dice.DiceSize die) => new(die);

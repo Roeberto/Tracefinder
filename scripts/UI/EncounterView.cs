@@ -1047,7 +1047,7 @@ namespace Tracefinder.UI
                 string state = combatant.Health.IsDead ? "martwy" : combatant.IsOut ? "nieprzytomny" : $"{combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
                 Color color = combatant.IsOut ? new Color(0.5f, 0.5f, 0.52f) : current ? new Color(0.96f, 0.72f, 0.3f) : new Color(0.95f, 0.93f, 0.87f);
 
-                HBoxContainer row = new() { TooltipText = StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
+                HBoxContainer row = new() { TooltipText = (combatant is MonsterCombatant creature ? UiText.MonsterInfo(creature.Statblock) : "") + StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
                 row.AddChild(new TextureRect
                 {
                     Texture = MapArt.Token(combatant.Token),

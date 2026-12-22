@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Character;
 using Tracefinder.Gameplay;
 using Tracefinder.Items;
@@ -58,6 +59,44 @@ namespace Tracefinder.World
                 default:
                     return [Bandit, Poacher, Wolf];
             }
+        }
+
+        // ---------- Monster Core ----------
+
+        private const int SoloLevelGap = 2;
+
+        // Jakie istoty żyją w terenie. Jedno starcie bierze stwory z jednej grupy, żeby skład miał sens.
+        private static readonly Dictionary<Biome, string[]> Habitats = new()
+        {
+            [Biome.Plains] = ["animal", "humanoid", "undead", "dinosaur", "beast", "fiend", "construct", "swarm"],
+            [Biome.Forest] = ["animal", "beast", "fey", "plant", "undead", "goblin", "swarm", "ooze", "dragon"],
+            [Biome.Mountains] = ["giant", "orc", "dwarf", "beast", "elemental", "dragon", "aberration", "construct", "troll", "undead"],
+            [Biome.Settlement] = ["humanoid", "undead", "construct", "swarm"]
+        };
+
+        private static readonly string[] Outlandish = ["celestial", "monitor", "holy"];
+
+        // Istoty z Monster Core pasujące do terenu; sojusznicze sfery i stwory wodne odpadają
+        public static List<MonsterData> Dwellers(Biome biome, string habitat, int level)
+        {
+            return MonsterList.All.Where(m => m.Level == level && m.Rarity is ("common" or "uncommon") && m.FightsOnLand
+                && m.Traits.Contains(habitat) && !m.Traits.Any(Outlandish.Contains) && m.Strikes.Count > 0).ToList();
+        }
+
+        // Skład starcia według budżetu XP z prawdziwych potworów. Gdy grupa nie ma nikogo na danym poziomie, dołącza ktoś inny z tego terenu.
+        public static List<Statblock> ForBiome(Random random, int partyLevel, Threat threat, Biome biome, int partySize = 1)
+        {
+            string[] habitats = Habitats.GetValueOrDefault(biome, Habitats[Biome.Plains]);
+            string theme = habitats[random.Next(habitats.Length)];
+            // Balans gry: stwory z Monster Core są pisane na czwórkę bohaterów, więc samotny spotyka co najwyżej o dwa poziomy słabsze
+            int highest = partySize == 1 ? Math.Max(partyLevel - SoloLevelGap, MinLevel) : int.MaxValue;
+            return Compose(random, partyLevel, threat, partySize, highest, level =>
+            {
+                List<MonsterData> found = Dwellers(biome, theme, level);
+                if (found.Count == 0)
+                    found = habitats.SelectMany(h => Dwellers(biome, h, level)).Distinct().ToList();
+                return found.Count > 0 ? MonsterList.StatblockOf(found[random.Next(found.Count)]) : Pick(random, level, FamiliesFor(biome));
+            });
         }
 
         // Przywołane istoty: wartości z tabel GM Core dla poziomu, a wygląd i broń według rodzaju. To nie są statblocki z Monster Core.
@@ -142,6 +181,11 @@ namespace Tracefinder.World
         // Skład starcia według budżetu XP dla drużyny danej wielkości. Gdy budżet nie starcza na nikogo, staje najsłabszy możliwy przeciwnik.
         public static List<Statblock> ForBudget(Random random, int partyLevel, Threat threat, IReadOnlyList<MonsterFamily> families, int partySize = 1)
         {
+            return Compose(random, partyLevel, threat, partySize, int.MaxValue, level => Pick(random, level, families));
+        }
+
+        private static List<Statblock> Compose(Random random, int partyLevel, Threat threat, int partySize, int highest, Func<int, Statblock> pick)
+        {
             const int maxEnemies = 4;
             const int widestGap = 4;
             int budget = Rewards.Budget(threat, partySize);
@@ -151,7 +195,7 @@ namespace Tracefinder.World
             while (enemies.Count < maxEnemies)
             {
                 List<int> levels = new();
-                for (int level = lowest; level <= partyLevel + 2; level++)
+                for (int level = lowest; level <= Math.Min(partyLevel + 2, highest); level++)
                 {
                     if (Rewards.ExperienceFor(partyLevel, level) <= budget)
                         levels.Add(level);
@@ -161,11 +205,11 @@ namespace Tracefinder.World
 
                 int chosen = levels[random.Next(levels.Count)];
                 budget -= Rewards.ExperienceFor(partyLevel, chosen);
-                enemies.Add(Pick(random, chosen, families));
+                enemies.Add(pick(chosen));
             }
 
             if (enemies.Count == 0)
-                enemies.Add(Pick(random, lowest, families));
+                enemies.Add(pick(lowest));
             return enemies;
         }
 

@@ -7,8 +7,12 @@ namespace Tracefinder.Character
 {
     public enum CreatureSize
     {
+        Tiny,
         Small,
-        Medium
+        Medium,
+        Large,
+        Huge,
+        Gargantuan
     }
 
     public enum Vision

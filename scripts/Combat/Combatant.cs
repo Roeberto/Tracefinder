@@ -160,7 +160,7 @@ namespace Tracefinder.Combat
         public int SaveBonus(SaveType save, params string[] against)
         {
             string name = save.ToString().ToLowerInvariant();
-            return BaseSaveBonus(save) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
+            return BaseSaveBonus(save) + InnateSaveBonus(against) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
         }
 
         private static bool IsRangedAttack(StrikeOption strike, bool thrown) => thrown || strike.Weapon.Kind == WeaponKind.Ranged;
@@ -195,6 +195,8 @@ namespace Tracefinder.Combat
 
         public void SetLingering(Condition condition, int value)
         {
+            if (value > 0 && Shrugs(condition))
+                return;
             if (value <= 0)
                 _lingering.Remove(condition);
             else
@@ -216,6 +218,13 @@ namespace Tracefinder.Combat
 
         public void AddEffect(ActiveEffect effect)
         {
+            if (effect.Conditions.Keys.Where(Shrugs).ToList() is { Count: > 0 } shrugged)
+            {
+                foreach (Condition condition in shrugged)
+                    effect.Conditions.Remove(condition);
+                if (effect.IsEmpty)
+                    return;
+            }
             foreach (ActiveEffect same in Effects.Where(e => e.Name == effect.Name && e.End == effect.End && e.Source == effect.Source && e.FromArea == effect.FromArea).ToList())
                 RemoveEffect(same);
             Effects.Add(effect);
@@ -291,19 +300,19 @@ namespace Tracefinder.Combat
 
         protected virtual IReadOnlyDictionary<string, int> OwnResistances => null;
 
-        public int Resistance(string type)
+        public virtual int Resistance(string type)
         {
             int own = OwnResistances?.Where(r => DamageTypes.Covers(r.Key, type)).Select(r => r.Value).DefaultIfEmpty(0).Max() ?? 0;
             return Math.Max(own, ModifiersOf("res").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type))).Select(m => m.Value).DefaultIfEmpty(0).Max());
         }
 
-        public int Weakness(string type)
+        public virtual int Weakness(string type)
         {
             return ModifiersOf("weak").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type))).Select(m => m.Value).DefaultIfEmpty(0).Max();
         }
 
         // Energia życia nie rani żywych, a pustka, trucizna i krwawienie nie ranią nieumarłych
-        public bool IsImmune(string type)
+        public virtual bool IsImmune(string type)
         {
             if (IsUndead ? type is "void" or "poison" or "bleed" : type == "vitality")
                 return true;
@@ -321,6 +330,13 @@ namespace Tracefinder.Combat
         public bool ActsOnItsOwn => Has(Condition.Confused) || Has(Condition.Fleeing) || Has(Condition.Controlled);
         public bool IsPacified => Effects.Any(e => e.Pacified);
         public bool CannotReact => IsHelpless || Has(Condition.Stunned) || Effects.Any(e => e.NoReactions);
+
+        public virtual CreatureSize Size => CreatureSize.Medium;
+        public virtual bool Flies => false;
+        // Odporność na stany i rodzaje efektów, np. fear-effects, precision, paralyzed
+        public virtual bool HasImmunity(string name) => false;
+        protected virtual bool Shrugs(Condition condition) => false;
+        protected virtual int InnateSaveBonus(IReadOnlyCollection<string> against) => 0;
 
         public virtual string Token => "bandit";
         public virtual int InitiativeBonus => Perception;
@@ -409,6 +425,7 @@ namespace Tracefinder.Combat
         public int SpellDc => _core.ComputeSpellDc(_classStats) + Bonus("spell");
         public int SkillBonus(SkillName skill, bool attackTrait = false) =>
             _core.ComputeSkillBonus(skill, _classStats, attackTrait) + Bonus("skill", "skill." + skill.ToString().ToLowerInvariant());
+        public override CreatureSize Size => Build.Size;
         public override string Token => _classStats.Token;
         public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
@@ -499,7 +516,99 @@ namespace Tracefinder.Combat
             _health.SetToMaxHp();
             ThrownAmmoLeft = statblock.ThrownAmmo;
             foreach (MonsterStrike strike in statblock.Strikes)
-                _strikes.Add(new StrikeOption(strike.Name, strike.Weapon, null, strike));
+                _strikes.Add(new StrikeOption(strike.Name, strike.Weapon, null, strike, strike.DamageType));
+            if (statblock.AlwaysSlowed)
+            {
+                ActiveEffect slow = new() { Name = "Slow", Source = this, NoReactions = true };
+                slow.Conditions[Condition.Slowed] = 1;
+                AddEffect(slow);
+            }
+        }
+
+        public Statblock Statblock => _statblock;
+
+        // ---------- pamięć zdolności z Monster Core ----------
+
+        private readonly Dictionary<MonsterBurst, int> _cooldowns = new();
+        private readonly Dictionary<MonsterSpell, int> _spent = new();
+        private readonly HashSet<(MonsterAura, Combatant)> _withstood = new();
+
+        public (Combatant Target, string Effect) FollowUp { get; set; }
+        public (Combatant Target, int Hits, StrikeOption Strike) RendTarget { get; set; }
+        public bool HasConstricted { get; set; }
+        public bool HasCast { get; private set; }
+        public bool RegenerationStopped { get; set; }
+        public int FerocityUses { get; set; }
+
+        public void StartTurn()
+        {
+            foreach (MonsterBurst burst in _cooldowns.Keys.ToList())
+                _cooldowns[burst] = Math.Max(_cooldowns[burst] - 1, 0);
+            FollowUp = default;
+            RendTarget = default;
+            HasConstricted = false;
+            HasCast = false;
+        }
+
+        public int CooldownOf(MonsterBurst burst) => _cooldowns.GetValueOrDefault(burst);
+        public void StartCooldown(MonsterBurst burst, int rounds) => _cooldowns[burst] = rounds;
+
+        // Zwraca false, gdy nic się nie ładowało
+        public bool RechargeAll()
+        {
+            List<MonsterBurst> waiting = _cooldowns.Where(c => c.Value > 0 && c.Key.Recharge.Contains('d')).Select(c => c.Key).ToList();
+            waiting.ForEach(b => _cooldowns[b] = 0);
+            return waiting.Count > 0;
+        }
+
+        public bool CanCast(MonsterSpell spell) => spell.Uses == 0 || _spent.GetValueOrDefault(spell) < spell.Uses;
+
+        public void SpendSpell(MonsterSpell spell)
+        {
+            _spent[spell] = _spent.GetValueOrDefault(spell) + 1;
+            HasCast = true;
+        }
+
+        public bool Withstood(MonsterAura aura, Combatant unit) => _withstood.Contains((aura, unit));
+        public void Withstand(MonsterAura aura, Combatant unit) => _withstood.Add((aura, unit));
+
+        public int AthleticsBonus => (_statblock.Athletics ?? _statblock.Level + 5) + Bonus("skill", "skill.athletics");
+        public override CreatureSize Size => _statblock.Size;
+        public override bool Flies => _statblock.Flies;
+
+        // ---------- odporności ----------
+
+        public override bool HasImmunity(string name) => _statblock.Immunities.Contains(name);
+
+        public override bool IsImmune(string type) => base.IsImmune(type) || _statblock.Immunities.Contains(type);
+
+        public override int Resistance(string type)
+        {
+            int own = _statblock.Resistances.Where(r => DamageTypes.Covers(r.Type, type) && !r.Except.Contains(type)).Select(r => r.Value).DefaultIfEmpty(0).Max();
+            return Math.Max(own, base.Resistance(type));
+        }
+
+        public override int Weakness(string type)
+        {
+            int own = _statblock.Weaknesses?.Where(w => DamageTypes.Covers(w.Key, type)).Select(w => w.Value).DefaultIfEmpty(0).Max() ?? 0;
+            return Math.Max(own, base.Weakness(type));
+        }
+
+        protected override int InnateSaveBonus(IReadOnlyCollection<string> against) => against.Contains("magic") ? _statblock.MagicSaveBonus : 0;
+
+        protected override bool Shrugs(Condition condition)
+        {
+            IReadOnlyList<string> immunities = _statblock?.Immunities;
+            if (immunities == null || immunities.Count == 0)
+                return false;
+            return condition switch
+            {
+                Condition.Unconscious => immunities.Contains("sleep") || immunities.Contains("unconscious"),
+                Condition.Frightened or Condition.Fleeing => immunities.Contains("fear-effects") || immunities.Contains("emotion") || immunities.Contains("mental"),
+                Condition.Confused or Condition.Controlled or Condition.Fascinated or Condition.Stupefied when immunities.Contains("mental") => true,
+                Condition.Blinded or Condition.Dazzled when immunities.Contains("visual") => true,
+                _ => immunities.Contains(condition.ToString().ToLowerInvariant())
+            };
         }
 
         // Pozostała amunicja do rzutu bronią z cechą Thrown; tylko do odczytu poza walką.

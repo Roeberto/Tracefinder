@@ -37,6 +37,7 @@ namespace Tracefinder.Combat
             {
                 if (part.Amount <= 0 || target.IsImmune(part.Type))
                     continue;
+                InterruptRegeneration(target, part.Type);
                 int change = skipResistance ? 0 : target.Weakness(part.Type) - (part.IgnoresResistance ? 0 : target.Resistance(part.Type));
                 total += Math.Max(part.Amount + change, 0);
             }
@@ -47,7 +48,7 @@ namespace Tracefinder.Combat
             if (total <= 0)
                 return 0;
             int absorbed = target.AbsorbWithTemporaryHp(total);
-            int lost = total - absorbed;
+            int lost = EndureBlow(target, total - absorbed);
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
 
@@ -200,6 +201,9 @@ namespace Tracefinder.Combat
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
                 Write($"{unit.Name} odzyskuje {healed} HP.");
+            if (unit is MonsterCombatant monster)
+                StartMonsterTurn(monster);
+            EnterMonsterAuras(unit);
             TickSpiritLink(unit);
             foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "start" && z.Contains(this, unit)).ToList())
                 TriggerZone(zone, unit);

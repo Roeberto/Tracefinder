@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Tracefinder.Character;
 using Tracefinder.Combat;
 using Tracefinder.World;
 
@@ -525,11 +526,21 @@ namespace Tracefinder.UI
             return _encounter.Grid.InBounds(pos) && _encounter.Grid[pos] != TerrainType.Wall;
         }
 
+        // Jednostka zawsze zajmuje jedno pole, ale duże stwory widać z daleka
+        private static float ScaleOf(CreatureSize size) => size switch
+        {
+            CreatureSize.Tiny => 1.0f,
+            CreatureSize.Small => 1.25f,
+            CreatureSize.Large => 1.8f,
+            CreatureSize.Huge => 2.2f,
+            CreatureSize.Gargantuan => 2.6f,
+            _ => TokenScale
+        };
+
         private void DrawUnit(Combatant unit, float cell, Vector2 origin)
         {
             Vector2 center = origin + (_shown[unit] + new Vector2(0.5f, 0.5f)) * cell;
-            bool boss = unit.HasReactiveStrike && unit.Side == Tracefinder.Combat.Side.Enemies;
-            float size = cell * (boss ? BossScale : TokenScale);
+            float size = cell * (unit.UsesManeuvers ? BossScale : ScaleOf(unit.Size));
             Texture2D token = MapArt.Token(unit.Token);
 
             // Obwódka strony, żeby ciemny żeton nie ginął na ciemnej podłodze

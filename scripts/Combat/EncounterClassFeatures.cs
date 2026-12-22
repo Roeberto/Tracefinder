@@ -296,7 +296,7 @@ namespace Tracefinder.Combat
             bool ranged = result.Thrown || weapon.Kind == WeaponKind.Ranged;
             int bonus = 0;
 
-            if (result.OffGuard && QualifiesForSneakAttack(attacker, weapon))
+            if (result.OffGuard && QualifiesForSneakAttack(attacker, target, weapon))
             {
                 bonus += Dice.Roll(Dice.DiceSize.D6, attacker.SneakAttackDice);
                 result.SneakAttack = true;
@@ -310,6 +310,8 @@ namespace Tracefinder.Combat
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
             typed.AddRange(RuneDamage(strike, target));
+            if (attacker is MonsterCombatant monster && strike.Monster != null)
+                bonus += MonsterStrikeDamage(monster, target, strike, result, typed, ref extras);
 
             foreach ((int amount, string type) in target.Effects.Where(e => e.Source == attacker).Select(e => e.SourceDamage).Where(d => d.Amount > 0))
             {
@@ -365,6 +367,8 @@ namespace Tracefinder.Combat
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
             extras += WeaponPoisonAfter(attacker, target, strike, result);
+            if (attacker is MonsterCombatant monster && strike.Monster != null)
+                extras += MonsterStrikeEffects(monster, target, strike, result);
             if (result.Hit)
                 extras += RunesAfterHit(attacker, target, strike, critical, result);
             attacker.Memory.MissedWith = result.Hit ? null : strike.Weapon;

@@ -17,7 +17,9 @@ namespace Tracefinder.Combat
         // Wszystko o jednym rzuceniu zaklęcia. Obrażenia są rzucane raz dla wszystkich celów.
         private sealed class Cast
         {
-            public PlayerCombatant Caster { get; init; }
+            public Combatant Caster { get; init; }
+            // Rdzeń postaci; potwory rzucają tylko zaklęcia, które go nie potrzebują
+            public PlayerCombatant Hero => Caster as PlayerCombatant;
             public Consumable Item { get; init; }
             public Spell Spell { get; init; }
             public int Rank { get; init; }
@@ -38,7 +40,7 @@ namespace Tracefinder.Combat
             {
                 if (!_rolled.TryGetValue(part.Formula, out int amount))
                 {
-                    amount = Value(part.Formula) + (part.AddsModifier > 0 ? Caster.Core.AbilityModifier(Spellcasting.Ability(Caster.Core, Caster.ClassStats)) : 0);
+                    amount = Value(part.Formula) + (part.AddsModifier > 0 && Hero != null ? Hero.Core.AbilityModifier(Spellcasting.Ability(Hero.Core, Hero.ClassStats)) : 0);
                     _rolled[part.Formula] = amount;
                 }
                 return amount;
@@ -375,7 +377,7 @@ namespace Tracefinder.Combat
         }
 
         // Reakcje wrogów, otępienie i głuchota mogą zniweczyć rzucanie. Null oznacza, że zaklęcie dochodzi do skutku.
-        private string CastingInterrupted(PlayerCombatant caster, Spell spell)
+        private string CastingInterrupted(Combatant caster, Spell spell)
         {
             bool concentrate = spell.Traits.Contains("concentrate");
             if (spell.IsManipulate || concentrate)
@@ -486,7 +488,7 @@ namespace Tracefinder.Combat
         // Rzut ataku zaklęciem; Roll jest pusty, gdy celu nie udało się dostrzec
         private (Check.Result Roll, string Text) RollSpellAttack(Cast cast, Combatant unit, int attacksBefore)
         {
-            PlayerCombatant caster = cast.Caster;
+            Combatant caster = cast.Caster;
             string unseen = FailsConcealment(caster, unit);
             if (unseen != null)
                 return (null, unseen.TrimEnd('.'));
@@ -537,7 +539,7 @@ namespace Tracefinder.Combat
         private string SpellSave(Cast cast, Combatant unit)
         {
             Spell spell = cast.Spell;
-            int cover = cast.InArea ? AreaCoverBonus(cast.Point, unit, spell.Save, cast.Caster) : 0;
+            int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
             Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover);
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<string> texts = new();
@@ -625,7 +627,7 @@ namespace Tracefinder.Combat
         private string HealWithSpell(Cast cast, Combatant unit)
         {
             Spell spell = cast.Spell;
-            bool healingHands = spell == SpellList.Heal && cast.Caster.Core.HasFeat(FeatList.HealingHands);
+            bool healingHands = spell == SpellList.Heal && cast.Hero.Core.HasFeat(FeatList.HealingHands);
             int amount = 0;
             foreach (SpellDamage part in spell.DamageAt(cast.Rank, cast.Actions, true).Where(d => d.Healing > 0))
                 amount += cast.RollOnce(healingHands ? new SpellDamage { Formula = part.Formula.Replace("d8", "d10"), Healing = part.Healing } : part);
@@ -633,7 +635,7 @@ namespace Tracefinder.Combat
             List<string> texts = new();
             ApplyOutcome(cast, unit, spell.Outcomes.GetValueOrDefault("all"), texts);
             string text = $"{unit.Name} odzyskuje {healed} HP{(texts.Count > 0 ? ", " + string.Join(", ", texts) : "")}";
-            if (spell != SpellList.Heal || cast.InArea || !cast.Caster.Core.HasFeat(FeatList.CommunalHealing))
+            if (spell != SpellList.Heal || cast.InArea || !cast.Hero.Core.HasFeat(FeatList.CommunalHealing))
                 return text;
 
             // Communal Healing: gracz nie wybiera drugiej osoby, dostaje ją najbardziej potrzebujący w zasięgu
@@ -784,8 +786,8 @@ namespace Tracefinder.Combat
             }
             if (rounds == 0)
                 rounds = cast.Item?.Rounds > 0 ? cast.Item.Rounds : cast.Spell.RoundsAt(cast.Rank);
-            if (cast.Spell.IsComposition && rounds == 1 && cast.Caster.CompositionRounds > 0)
-                rounds = cast.Caster.CompositionRounds;
+            if (cast.Spell.IsComposition && rounds == 1 && cast.Hero?.CompositionRounds > 0)
+                rounds = cast.Hero.CompositionRounds;
             if (rounds == 0)
                 return cast.Spell.IsSustained ? (EffectEnd.SourceTurnStart, 100) : (EffectEnd.Never, 0);
             return (EffectEnd.SourceTurnStart, rounds);
@@ -823,7 +825,7 @@ namespace Tracefinder.Combat
             List<string> stats = modifier.Stats.Select(s => s == "@choice" ? cast.Choice : s).ToList();
             int value = cast.Value(modifier.Value);
             if (cast.Spell.IsComposition && modifier.BonusType == "status" && value > 0)
-                value = Math.Max(value, cast.Caster.CompositionBonus);
+                value = Math.Max(value, cast.Hero.CompositionBonus);
             return new EffectModifier(modifier.Kind, stats, value, modifier.BonusType, modifier.Type, modifier.Die);
         }
 
@@ -978,7 +980,7 @@ namespace Tracefinder.Combat
         {
             return new Cast
             {
-                Caster = (PlayerCombatant)zone.Caster,
+                Caster = zone.Caster,
                 Spell = zone.Spell,
                 Rank = zone.Rank,
                 Actions = zone.Spell.Actions,
@@ -1125,7 +1127,7 @@ namespace Tracefinder.Combat
 
         private string AssumeForm(Cast cast)
         {
-            BattleForm form = BattleFormList.For(cast.Caster.Core, cast.Caster.ClassStats, cast.Spell, cast.Rank).First(f => $"{f.SpellName}:{f.Name}" == cast.Choice);
+            BattleForm form = BattleFormList.For(cast.Hero.Core, cast.Hero.ClassStats, cast.Spell, cast.Rank).First(f => $"{f.SpellName}:{f.Name}" == cast.Choice);
             FormStats stats = form.At(cast.Rank);
             List<string> names = new();
             // Primal Herd zmienia także sojuszników, ale przywołane istoty zostają sobą
@@ -1165,16 +1167,9 @@ namespace Tracefinder.Combat
 
         // ---------- przywołania ----------
 
-        // Poziom przywołanej istoty dla rangi zaklęcia (Player Core, cecha summon)
-        private static int SummonLevel(int rank)
-        {
-            int[] levels = [-1, 1, 2, 3, 5, 7, 9, 11, 13, 15];
-            return levels[Math.Clamp(rank, 1, levels.Length) - 1];
-        }
-
         private string Summon(Cast cast)
         {
-            Statblock statblock = MonsterFactory.Summoned(cast.Spell.Summons, SummonLevel(cast.Rank));
+            Statblock statblock = (cast.Choice != null ? MonsterList.ByName(cast.Choice) : null) ?? MonsterFactory.Summoned(cast.Spell.Summons, Spellcasting.SummonLevel(cast.Rank));
             MonsterCombatant creature = new(statblock, cast.Point, statblock.Name, cast.Caster.Side) { SummonedBy = cast.Caster, Initiative = cast.Caster.Initiative };
             // Istota działa zaraz po rzucającym
             _order.Insert(_order.IndexOf(cast.Caster) + 1, creature);

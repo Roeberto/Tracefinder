@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Tracefinder.Character;
 using Tracefinder.Items;
 
 namespace Tracefinder.Combat
@@ -13,7 +14,12 @@ namespace Tracefinder.Combat
         public static bool TakeAction(Encounter encounter)
         {
             Combatant unit = encounter.Current;
-            if (unit == null || unit.IsOut || !unit.Actions.CanDoAnything)
+            if (unit == null || unit.IsOut)
+                return false;
+            // Improved Grab i podobne są darmowe, więc działają też po ostatniej akcji
+            if (!unit.IsPacified && !unit.ActsOnItsOwn && encounter.FollowUpRefusal() == null)
+                return encounter.UseFollowUp().Success;
+            if (!unit.Actions.CanDoAnything)
                 return false;
 
             // Uspokojony albo oczarowany nie walczy, a przerażony tylko ucieka
@@ -31,7 +37,7 @@ namespace Tracefinder.Combat
                 && encounter.AreaAbilityTargets().Count > 0)
                 return encounter.UseAreaAbility().Success;
 
-            Combatant foe = NearestFoe(encounter, unit);
+            Combatant foe = unit.Held is { IsOut: false } held && encounter.CanAttack(unit, held) ? held : NearestFoe(encounter, unit);
             if (foe == null)
                 return false;
 
@@ -60,6 +66,9 @@ namespace Tracefinder.Combat
             if (!unit.IsHeld && unit.CannotMove && BestStrike(encounter, unit, foe) == null)
                 return !unit.EscapeBlocked && unit.Effects.Any(e => e.Escapable) && encounter.Escape().Success;
 
+            if (unit is MonsterCombatant beast && UseMonsterAbility(encounter, beast, foe))
+                return true;
+
             // Wytrącona broń wraca tylko wtedy, gdy nie ma już żadnej innej opcji ataku.
             if (unit.DisarmedWeaponDropped && unit.Strikes.Count == 0)
                 return encounter.RecoverWeapon().Success;
@@ -79,6 +88,28 @@ namespace Tracefinder.Combat
             }
 
             return MoveToward(encounter, unit, foe);
+        }
+
+        // Zdolności z Monster Core, od najgroźniejszych: zionięcie, zaklęcie, seria ataków, zgniatanie
+        private static bool UseMonsterAbility(Encounter encounter, MonsterCombatant unit, Combatant foe)
+        {
+            if (unit.ActsOnItsOwn)
+                return false;
+            if (encounter.ReadyBurst(out GridPos aim) is MonsterBurst burst)
+                return encounter.UseBurst(burst, aim).Success;
+
+            bool canStrike = BestStrike(encounter, unit, foe) != null;
+            // Z wrogiem obok rzuca tylko zaklęcia ze slotów, a sztuczki zostawia na odległość
+            if (encounter.ReadySpell(foe, !canStrike, out GridPos point) is MonsterSpell spell)
+                return encounter.CastMonsterSpell(spell, point).Success;
+            if (unit.RendTarget.Hits >= 2 && encounter.UseRend().Success)
+                return true;
+            if (unit.Held != null && unit.Statblock.Constrict.Formula != null && !unit.HasConstricted)
+                return encounter.UseConstrict().Success;
+            if (unit.Statblock.Frenzy.Count > 0 && unit.Actions.AttacksThisTurn == 0 && unit.Actions.CanUseMainAction(2) && encounter.UseFrenzy(foe).Success)
+                return true;
+            // Zamiast ataku z pełną karą pilnuje, żeby zdobycz nie uciekła
+            return unit.Held != null && unit.Actions.AttacksThisTurn >= 1 && encounter.KeepHold().Success;
         }
 
         private static bool ShouldTrip(Encounter encounter, Combatant unit, Combatant foe)
@@ -150,7 +181,7 @@ namespace Tracefinder.Combat
         {
             bool hasRanged = HasReadyRangedStrike(encounter, unit, foe);
             StrikeOption best = null;
-            int bestBonus = int.MinValue;
+            double bestBonus = double.MinValue;
             foreach (StrikeOption strike in unit.Strikes)
             {
                 (string refusal, bool thrown, _) = encounter.StrikeReach(unit, foe, strike);
@@ -172,7 +203,7 @@ namespace Tracefinder.Combat
                 // Pięść tylko wtedy, gdy nie ma nic lepszego
                 if (unit is PlayerCombatant && strike.Weapon == UnarmedAttacks.FistOf((PlayerCombatant)unit))
                     priority -= 50;
-                int bonus = unit.AttackBonus(strike, thrown) + priority;
+                double bonus = unit is MonsterCombatant ? Encounter.ExpectedDamage(unit, foe, strike, thrown) + priority * 100 : unit.AttackBonus(strike, thrown) + priority;
                 if (bonus > bestBonus)
                 {
                     bestBonus = bonus;

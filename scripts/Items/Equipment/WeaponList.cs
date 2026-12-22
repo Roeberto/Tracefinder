@@ -61,10 +61,13 @@ namespace Tracefinder.Items
         }
 
         // Cechy rodowe (elf, orc) i monk nie mają mechaniki poza biegłością, więc zostają w Tags
-        private static WeaponTrait ParseTrait(string text)
+        private static WeaponTrait ParseTrait(string text) => TraitFor(text);
+
+        public static WeaponTrait TraitFor(string text)
         {
             string[] parts = text.Split('-');
-            Dice.DiceSize Die() => Dice.SizeOf(int.Parse(parts[^1][1..]));
+            // Potwory miewają kilka kości, np. deadly-2d10
+            Dice.DiceSize Die() => Dice.SizeOf(int.Parse(parts[^1].Split('d')[1]));
             return text switch
             {
                 "agile" => Trait.Agile,
@@ -90,10 +93,11 @@ namespace Tracefinder.Items
                 "thrown" => Trait.Thrown(),
                 "trip" => Trait.Trip,
                 "twin" => Trait.Twin,
+                "unarmed" => Trait.Unarmed,
                 "versatile-b" => Trait.Versatile(WeaponDamageType.Bludgeoning),
                 "versatile-p" => Trait.Versatile(WeaponDamageType.Piercing),
                 "versatile-s" => Trait.Versatile(WeaponDamageType.Slashing),
-                _ when parts[0] == "deadly" => Trait.Deadly(Die()),
+                _ when parts[0] == "deadly" => Trait.Deadly(Die(), int.TryParse(parts[1].Split('d')[0], out int count) ? count : 1),
                 _ when parts[0] == "fatal" => Trait.Fatal(Die()),
                 _ when parts[0] == "jousting" => Trait.Jousting(Die()),
                 _ when text.StartsWith("two-hand") => Trait.TwoHand(Die()),
