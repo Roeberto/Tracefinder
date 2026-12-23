@@ -393,7 +393,7 @@ namespace Tracefinder.Combat
                 caster.Actions.UseReaction();
                 text += $" Align Qi: +{HealUnit(caster, caster.Level + caster.Core.AbilityModifier(AbilityScore.Wisdom))} HP.";
             }
-            return text;
+            return text + Rush(caster, spell, trace);
         }
 
         // Dalszy ciąg ApplySpellshape
@@ -455,10 +455,24 @@ namespace Tracefinder.Combat
                         return "";
                     Afflict(cursed, caster, shape, Condition.Enfeebled, value, EffectEnd.SourceTurnStart, 10);
                     return $" Cruelty: {cursed.Name}, osłabienie {value}.";
+                case "Greater Cruelty: niezdarność" or "Greater Cruelty: otępienie" when spell.Script == "touch-of-void" && trace.Target is { IsOut: false } victim && victim.Side != caster.Side:
+                    int harm = trace.Overwhelmed.Contains(victim) ? 2 : trace.Failed.Contains(victim) ? 1 : 0;
+                    if (harm == 0)
+                        return "";
+                    Condition hindrance = shape.EndsWith("niezdarność") ? Condition.Clumsy : Condition.Stupefied;
+                    Afflict(victim, caster, "Greater Cruelty", hindrance, harm, EffectEnd.SourceTurnStart, 10);
+                    return $" Greater Cruelty: {victim.Name}, {Conditions.DisplayName(hindrance)} {harm}.";
                 default:
                     return "";
             }
         }
+
+        private static readonly Dictionary<string, Condition[]> GreaterMercies = new()
+        {
+            ["body"] = [Condition.Drained, Condition.Slowed],
+            ["grace"] = [Condition.Immobilized, Condition.Slowed],
+            ["mind"] = [Condition.Confused, Condition.Controlled, Condition.Slowed]
+        };
 
         private static readonly Dictionary<string, Condition[]> Mercies = new()
         {
@@ -471,7 +485,7 @@ namespace Tracefinder.Combat
         private string ShowMercy(PlayerCombatant champion, SpellTrace trace)
         {
             List<string> kinds = Mercies.Keys.Where(k => champion.Build.HasRoll("mercy:" + k)).ToList();
-            Condition? found = kinds.SelectMany(k => Mercies[k]).Where(trace.Target.Has).Select(c => (Condition?)c).FirstOrDefault();
+            Condition? found = kinds.SelectMany(k => Mercies[k].Concat(champion.Knows("Greater Mercy") ? GreaterMercies[k] : [])).Where(trace.Target.Has).Select(c => (Condition?)c).FirstOrDefault();
             bool held = found == null && kinds.Contains("grace") && trace.Target.IsHeld;
             if (found == null && !held)
                 return "";

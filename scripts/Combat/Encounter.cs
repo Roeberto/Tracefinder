@@ -1015,7 +1015,7 @@ namespace Tracefinder.Combat
 
             attacker.Memory.Shoved = null;
             bool harder = attacker.Knows("The Harder They Fall") && (target.IsOffGuard || IsFlanked(attacker, target));
-            Check.Result roll = BravadoRoll(attacker, "Trip", bonus, ManeuverDc(target, SaveType.Reflex));
+            Check.Result roll = BravadoRoll(attacker, "Trip", bonus, ManeuverDc(target, SaveType.Reflex), target);
             string extras = Bravado(attacker, "Trip", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success && attacker is PlayerCombatant biter && biter.Core.AbilityModifier(AbilityScore.Strength) > 0 && Trigger(attacker, "wolf") != null)
                 extras += $" Wolf Fang: {DealDamage(attacker, target, biter.Core.AbilityModifier(AbilityScore.Strength), "bludgeoning")} obrażeń.";
@@ -1060,7 +1060,7 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = BravadoRoll(attacker, "Grapple", bonus, 10 + target.SaveBonus(SaveType.Fortitude));
+            Check.Result roll = BravadoRoll(attacker, "Grapple", bonus, 10 + target.SaveBonus(SaveType.Fortitude), target);
             string extras = Bravado(attacker, "Grapple", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success)
             {
@@ -1226,7 +1226,7 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = BravadoRoll(attacker, "Shove", bonus, ManeuverDc(target, SaveType.Fortitude));
+            Check.Result roll = BravadoRoll(attacker, "Shove", bonus, ManeuverDc(target, SaveType.Fortitude), target);
             string extras = Bravado(attacker, "Shove", roll.Degree) + Bully(attacker, target, roll.Degree);
             attacker.Memory.Shoved = roll.Degree >= DegreeOfSuccess.Success ? target : null;
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
@@ -1262,7 +1262,7 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = BravadoRoll(attacker, "Disarm", bonus, 10 + target.SaveBonus(SaveType.Reflex));
+            Check.Result roll = BravadoRoll(attacker, "Disarm", bonus, 10 + target.SaveBonus(SaveType.Reflex), target);
             attacker.Memory.Shoved = null;
             if (roll.Degree >= DegreeOfSuccess.Success && attacker.Knows("Sly Disarm"))
                 target.AddEffect(new ActiveEffect { Name = "Sly Disarm", Source = attacker, End = EffectEnd.SourceTurnEnd, Turns = 1, OffGuardTo = attacker, EndsWhenStruck = true });

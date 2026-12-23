@@ -28,21 +28,26 @@ namespace Tracefinder.Gameplay
             };
 
             Check.Result check = Check.Roll(core.ComputeSkillBonus(SkillName.Medicine, classStats), dc);
+            // Magic Hands działa przy Treat Wounds, nie przy Battle Medicine
+            bool blessed = removeWounded && core.HasOption("Magic Hands");
+            Dice.DiceSize die = blessed ? Dice.DiceSize.D10 : Dice.DiceSize.D8;
             int healed = 0;
             int damage = 0;
             switch (check.Degree)
             {
                 case DegreeOfSuccess.CriticalSuccess:
-                    healed = Dice.Roll(Dice.DiceSize.D8, 4) + flat;
+                    healed = Dice.Roll(die, 4) + flat;
                     break;
                 case DegreeOfSuccess.Success:
-                    healed = Dice.Roll(Dice.DiceSize.D8, 2) + flat;
+                    healed = Dice.Roll(die, 2) + flat;
                     break;
                 case DegreeOfSuccess.CriticalFailure:
                     damage = Dice.Roll(Dice.DiceSize.D8, 1);
                     break;
             }
 
+            if (healed > 0 && blessed)
+                healed += core.Level;
             if (healed > 0)
             {
                 patient.HealDamage(healed);

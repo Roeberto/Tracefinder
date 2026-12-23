@@ -247,7 +247,9 @@ namespace Tracefinder.Character
                 : core.HasOption("Toxicologist") ? [Best(c => c.IsPoison), Best(c => c.IsPoison), life]
                 : [Best(c => c.Name.EndsWith("Alchemist's Fire")), Best(c => c.Name.EndsWith("Bottled Lightning")), life];
             picks = picks.Where(p => p != null).ToArray();
-            int count = 4 + Math.Max(core.AbilityModifier(AbilityScore.Intelligence), 0);
+            // Efficient Alchemy i Advanced Efficient Alchemy
+            int batch = core.HasOption("Advanced Efficient Alchemy") ? core.Level >= 16 ? 10 : 8 : core.HasOption("Efficient Alchemy (Alchemist)") ? 6 : 4;
+            int count = batch + Math.Max(core.AbilityModifier(AbilityScore.Intelligence), 0);
             for (int i = 0; i < count && picks.Length > 0; i++)
             {
                 string name = picks[i % picks.Length].Name;

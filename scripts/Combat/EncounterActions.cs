@@ -226,6 +226,7 @@ namespace Tracefinder.Combat
             int bonus = SkillBonusFor(unit, SkillName.Intimidation, "Demoralize", target) + extra;
             int dc = 10 + target.SaveBonus(SaveType.Will, "mental", "fear", "emotion");
             Check.Result roll = natural is int same ? Check.Evaluate(same, same + bonus, dc) : BravadoRoll(unit, "Demoralize", bonus, dc);
+            unit.Memory.FailedTalk = roll.Degree == DegreeOfSuccess.Failure ? ("Demoralize", target) : default;
             string text = $"{unit.Name} zastrasza {target.Name}: {RollText(roll, bonus)}.";
             if (target.IsImmune("mental"))
                 return text + " Cel jest odporny.";
@@ -247,6 +248,7 @@ namespace Tracefinder.Combat
             bool glamorous = RaisesShield(c.Unit, "glamorous");
             int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0) + (glamorous ? ItemBonusOver(c.Player, SkillName.Deception, 1) : 0);
             Check.Result roll = Charmed(c.Unit, BravadoRoll(c.Unit, "Feint", bonus, 10 + c.Target.Perception));
+            c.Unit.Memory.FailedTalk = roll.Degree == DegreeOfSuccess.Failure ? ("Feint", c.Target) : default;
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             if (glamorous && roll.Degree >= DegreeOfSuccess.Success && c.Player.Core.UsedToday("dazzling-feint") == 0)
@@ -541,7 +543,7 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Reposition, target.HeldBy == attacker);
             int bonus = ManeuverBonus(ManeuverType.Reposition, attacker, target, setup);
             RegisterAttack(attacker);
-            Check.Result roll = BravadoRoll(attacker, "Reposition", bonus, ManeuverDc(target, SaveType.Fortitude));
+            Check.Result roll = BravadoRoll(attacker, "Reposition", bonus, ManeuverDc(target, SaveType.Fortitude), target);
             string extras = Bravado(attacker, "Reposition", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success)
                 extras += $" Przesunięcie: {MoveWithinReach(attacker, target, roll.Degree == DegreeOfSuccess.CriticalSuccess ? 10 : 5, setup.Reach)} stóp.";
@@ -631,13 +633,14 @@ namespace Tracefinder.Combat
         // Uproszczenie: nieumarłych rozpoznaje Religia, a pozostałych Natura albo Społeczeństwo, co lepsze
         private ActionResult RecallKnowledge(ActionContext c, int extra = 0) => Done(RecallText(c.Unit, c.Target, extra));
 
-        private string RecallText(Combatant unit, Combatant target, int extra = 0)
+        private string RecallText(Combatant unit, Combatant target, int extra = 0, Action<DegreeOfSuccess> learned = null)
         {
             unit.Memory.Recalled.Add(target);
             SkillName skill = target.IsUndead ? SkillName.Religion
                 : SkillOf(unit, SkillName.Nature, target) > SkillOf(unit, SkillName.Society, target) ? SkillName.Nature : SkillName.Society;
             int bonus = SkillOf(unit, skill, target) + extra;
             Check.Result roll = Check.Roll(bonus, LevelDc(target.Level));
+            learned?.Invoke(roll.Degree);
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
                 return text;

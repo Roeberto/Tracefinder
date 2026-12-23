@@ -57,6 +57,8 @@ namespace Tracefinder.Combat
                 return "Ten cel już nie walczy.";
             if (!CanAttack(attacker, target))
                 return "Można atakować tylko przeciwników.";
+            if (attacker.Memory.GuardedFrom == target)
+                return "Defensive Stratagem: tego celu nie można teraz atakować.";
             if (attacker.IsPacified || attacker.Has(Condition.Fleeing))
                 return $"{attacker.Name} nie może teraz atakować.";
             if (attacker.Memory.UsedFinisher)
@@ -264,12 +266,13 @@ namespace Tracefinder.Combat
             Check.Result roll;
             if (spec.Natural is int same)
                 roll = Check.Evaluate(same, same + bonus, armorClass);
-            else             if (stratagem)
+            else if (stratagem)
             {
                 bonus += StratagemBonus((PlayerCombatant)attacker, weapon, thrown);
                 int natural = attacker.Memory.StratagemRoll;
                 roll = Check.Evaluate(natural, natural + bonus, armorClass);
                 attacker.Memory.StratagemTarget = null;
+                result.Stratagem = true;
                 extras += " Wynik z Devise a Stratagem.";
             }
             else
@@ -462,6 +465,7 @@ namespace Tracefinder.Combat
             else
                 target.Actions.UseReaction();
             int reduced = Math.Max(amount - target.ShieldHardness - bonus, 0);
+            target.Memory.Reckoning = reduced > 0 && target != struck && target.Knows("Shield of Reckoning");
             if (target is PlayerCombatant player)
                 StrikeShield(player, attacker, reduced);
             OfferAggressiveBlock(target, attacker);
@@ -601,6 +605,9 @@ namespace Tracefinder.Combat
             // Snap Shot: strzał w sąsiada zamiast ciosu pięścią
             if (melee?.Carried == null && (unit.Knows("Snap Shot") || name == "Reactive Strike" && unit.Stance?.Feat == "Mobile Shot Stance") && BattleGrid.DistanceFeet(unit, foe) <= 5)
                 melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true }) ?? melee;
+            // Nimble Reprisal: Retributive Strike z dystansu, gdy wróg nie stoi w zasięgu
+            if (melee == null && name == "Retributive Strike" && unit.Knows("Nimble Reprisal") && Grid.HasLineOfSight(unit, foe))
+                melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true });
             if (melee == null)
                 return null;
             if (!free)
@@ -637,7 +644,8 @@ namespace Tracefinder.Combat
                     continue;
                 if (name == null && !fang)
                     continue;
-                StrikeSpec guarded = move && mover.Knows("Guarded Movement") ? new StrikeSpec { IsReaction = true, AttackModifier = -4 } : null;
+                StrikeSpec guarded = move && mover.Knows("Guarded Movement") ? new StrikeSpec { IsReaction = true, AttackModifier = -4 }
+                    : move && IsUrged(mover) ? new StrikeSpec { IsReaction = true, AttackModifier = -2 } : null;
                 StrikeResult result = fang ? ViperStrike(foe, mover) : ReactionStrike(foe, mover, name, guarded, free: spare);
                 if (result == null)
                     continue;

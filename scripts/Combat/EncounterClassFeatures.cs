@@ -53,10 +53,10 @@ namespace Tracefinder.Combat
         private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
         {
             Talisman medallion = BraceAgainstFear(target, save, against.Contains("fear"));
-            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0) + TrapSense(source, target), dc);
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0) + SaveInsight(source, target), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = Steadied(medallion, roll);
-            roll = UpgradeSave(target, save, roll, against.Contains("fear"));
+            roll = UpgradeSave(target, save, Metabolize(target, save, roll), against.Contains("fear"));
             Embolden(target, save, roll, against.Contains("fear"));
             if (incapacitation && target.Level > source.Level)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
@@ -276,7 +276,7 @@ namespace Tracefinder.Combat
         private static bool UsesStratagem(Combatant attacker, Combatant target, Equipment.Weapon weapon, bool ranged)
         {
             return attacker is PlayerCombatant && attacker.Memory.StratagemTarget == target
-                && (ranged && weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>());
+                && FitsStratagem(attacker, weapon, ranged);
         }
 
         // Inteligencja zamiast Siły albo Zręczności, jeśli jest wyższa
@@ -341,6 +341,7 @@ namespace Tracefinder.Combat
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
             bonus += Math.Max(MartialDamage(attacker, target) - attacker.CircumstanceBonus("damage"), 0);
+            typed.AddRange(ZealDamage(attacker, target));
             typed.AddRange(RuneDamage(attacker, strike, target, result.Ammo));
             bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
@@ -382,9 +383,11 @@ namespace Tracefinder.Combat
                 bonus += PreciseStrikeDamage(player, spec.IsFinisher);
             if (stratagem && player.Knows("Strategic Strike"))
             {
-                bonus += Dice.Roll(Dice.DiceSize.D6, 1 + Steps(player.Level, 5, 9, 13, 17));
+                bonus += Dice.Roll(Dice.DiceSize.D6, StrategicDice(player.Level));
                 extras += " Strategic Strike.";
             }
+            else if (player.Knows("Ongoing Strategy") && FitsStratagem(player, weapon, ranged))
+                bonus += StrategicDice(player.Level);
             if (player.Stance?.Feat == "Point Blank Stance" && weapon.Kind == WeaponKind.Ranged && !weapon.HasTrait<VolleyTrait>()
                 && BattleGrid.DistanceFeet(player, target) <= weapon.RangeIncrement)
                 bonus += 2;
@@ -399,7 +402,7 @@ namespace Tracefinder.Combat
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;
-            extras += PrickAttacker(attacker, target) + AnswerInvitation(attacker, target, result);
+            extras += PrickAttacker(attacker, target) + AnswerInvitation(attacker, target, result) + AfterStratagem(attacker, target, strike, result);
             RemoveWhere(target, e => e.Name == WardenName && e.Source == attacker);
             RemoveWhere(attacker, e => e.Name == AntagonizeName && e.Source == target);
             if (strike.Carried != null)
@@ -626,7 +629,7 @@ namespace Tracefinder.Combat
         {
             if (source == null || source.Side == target.Side || source.IsOut)
                 return total;
-            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true)))
+            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true, spare: c.Memory.Reckoning)))
             {
                 if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
                     || BattleGrid.DistanceFeet(player, source) > ChampionAura(player) || BattleGrid.DistanceFeet(player, target) > ChampionAura(player))
@@ -649,7 +652,9 @@ namespace Tracefinder.Combat
                 : champion.Knows("Liberation") ? "Liberating Step" : champion.Knows("Grandeur") ? "Flash of Grandeur" : null;
             if (name == null)
                 return null;
-            champion.Actions.UseReaction();
+            if (!champion.Memory.Reckoning)
+                champion.Actions.UseReaction();
+            champion.Memory.Reckoning = false;
             int left = Math.Max(total - resistance, 0);
             string relentless = champion.Knows("Relentless Reaction") && champion.Core.AbilityModifier(AbilityScore.Charisma) is int charisma && charisma > 0 ? charisma.ToString() : null;
             string text = $"{champion.Name}: {name} chroni {ally.Name}";
@@ -658,6 +663,7 @@ namespace Tracefinder.Combat
                 case "Retributive Strike":
                     _pending.Enqueue(() =>
                     {
+                        StepIntoReach(champion, source);
                         if (ReactionStrike(champion, source, name, free: true) is { Hit: true } && relentless != null)
                             Bleed(source, relentless, "spirit");
                     });

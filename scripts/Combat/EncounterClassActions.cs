@@ -383,9 +383,10 @@ namespace Tracefinder.Combat
 
         private ActionResult DeviseStratagem(ActionContext c)
         {
+            string known = StudySubject(c.Unit, c.Target);
             c.Unit.Memory.StratagemTarget = c.Target;
             c.Unit.Memory.StratagemRoll = Dice.Roll(Dice.DiceSize.D20, 1);
-            return Done($"{c.Unit.Name} obmyśla atak na {c.Target.Name}: wynik {c.Unit.Memory.StratagemRoll} zastąpi rzut najbliższego Strike w ten cel.");
+            return Done($"{c.Unit.Name} obmyśla atak na {c.Target.Name}: wynik {c.Unit.Memory.StratagemRoll} zastąpi rzut najbliższego Strike w ten cel.{known}");
         }
 
         // Uproszczenie: wraca najwyższy zużyty slot, zamiast wskazania konkretnego rzuconego zaklęcia

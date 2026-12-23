@@ -17,6 +17,7 @@ namespace Tracefinder.Combat
         public SpellItem AmmoSpell { get; set; }
         public bool OffGuard { get; set; }
         public bool SneakAttack { get; set; }
+        public bool Stratagem { get; set; } // rzut z Devise a Stratagem
         public string Summary { get; set; } = "";
 
         // Bez rzutu nie ma trafienia: cel był niewidoczny albo atakujący padł
@@ -95,6 +96,10 @@ namespace Tracefinder.Combat
         public int ReadiedPenaltyAttacks { get; set; }
         public Combatant StratagemTarget { get; set; }
         public int StratagemRoll { get; set; }
+        public Combatant GuardedFrom { get; set; } // Defensive Stratagem
+        public string Additive { get; set; } // dodatek do następnej bomby
+        public (string Action, Combatant Target) FailedTalk { get; set; } // nieudany Feint albo Demoralize
+        public bool Reckoning { get; set; } // Shield of Reckoning: reakcja championa po bloku za darmo
 
         // ---------- przez całą walkę ----------
         public Combatant Prey { get; set; }
@@ -129,7 +134,10 @@ namespace Tracefinder.Combat
             PreyHits = 0;
             AidTarget = null;
             ReadiedStrike = null;
-            StratagemTarget = null;
+            StratagemTarget = GuardedFrom = null;
+            Additive = null;
+            Reckoning = false;
+            FailedTalk = default;
         }
     }
 }

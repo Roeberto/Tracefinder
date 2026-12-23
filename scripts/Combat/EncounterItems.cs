@@ -76,7 +76,7 @@ namespace Tracefinder.Combat
                 Caster = player, Item = item, Spell = item.Effect, Rank = item.SpellRank, Actions = 1, Point = target.Position, Dc = item.Dc,
                 Choice = item.Effect.Choices.FirstOrDefault()?.Value
             };
-            string text = Affect(cast, target, 0) + FieldBenefit(player, target, item, infused);
+            string text = Affect(cast, target, 0) + FieldBenefit(player, target, item, infused) + ElixirExtras(player, target, item, infused);
             player.Memory.LastAction = "Item";
             ActionResult result = Done($"{player.Name} {(drinks ? "pije" : target == player ? "używa" : "podaje")} {item.Name}: {text}.");
             ReportFallen();
@@ -150,6 +150,9 @@ namespace Tracefinder.Combat
                 return Done($"{player.Name} pada, zanim rzuci {bomb.Name}.");
             bool vial = player.Core.CountOf(bomb) <= 0;
             bool infused = vial || player.Core.SpendItem(bomb);
+            string additive = infused ? player.Memory.Additive : null;
+            if (infused)
+                player.Memory.Additive = null;
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} upuszcza {bomb.Name}; bomba przepada.");
 
@@ -171,6 +174,8 @@ namespace Tracefinder.Combat
                 extra += Splash(player, target, bomb, splash, damageType, result.Hit);
             if (result.Hit && !target.IsOut)
                 extra += BombEffects(player, target, bomb, result.Critical, infused);
+            if (result.Roll != null)
+                extra += AdditiveEffect(player, target, additive, result.Hit);
             player.Memory.LastAction = "Strike";
             return FinishStrike(player, result, extra);
         }
@@ -191,6 +196,7 @@ namespace Tracefinder.Combat
             int feet = player.Knows("Expanded Splash") ? 2 * SplashFeet : SplashFeet;
             List<Combatant> near = _order.Where(c => c != target && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= feet
                 && Grid.HasLineOfSight(target, c)).ToList();
+            near = AimSplash(player, target, near);
             // Bomber ogranicza rozbryzg do celu, gdy ucierpiałby ktoś swój
             if (player.Knows("Bomber") && near.Any(c => c.Side == player.Side))
                 near.Clear();
@@ -316,7 +322,7 @@ namespace Tracefinder.Combat
             {
                 c.Target.Memory.UsedThisFight.Add("coagulant");
                 int healed = c.Encounter.HealUnit(c.Target, DiceFormula.Roll(ItemCatalog.VialFor(c.Unit.Level).Bomb.Formula), false);
-                return c.Encounter.Done($"{c.Unit.Name} rzuca leczniczą fiolkę: {c.Target.Name} odzyskuje {healed} HP.");
+                return c.Encounter.Done($"{c.Unit.Name} rzuca leczniczą fiolkę: {c.Target.Name} odzyskuje {healed} HP.{Soothe(c.Unit, c.Target)}");
             }
         };
 
@@ -360,29 +366,40 @@ namespace Tracefinder.Combat
         private string WeaponPoisonAfter(Combatant attacker, Combatant target, StrikeOption strike, StrikeResult result)
         {
             CarriedWeapon weapon = strike.Carried;
-            if (weapon?.Poison == null || !result.HitForDamage && result.Degree != DegreeOfSuccess.CriticalFailure)
+            bool blowgun = weapon?.Template.Name.Contains("Blowgun") == true && attacker.Knows("Blowgun Poisoner");
+            if (weapon?.Poison == null || !result.HitForDamage && !(blowgun && result.Hit) && result.Degree != DegreeOfSuccess.CriticalFailure)
                 return "";
             Consumable poison = weapon.Poison;
-            weapon.Poison = null;
+            // Sticky Poison: płaski test pozwala truciźnie zostać. Uproszczenie: po trafieniu zostaje bez limitu czasu.
+            bool stays = attacker.Knows("Sticky Poison") && Dice.Roll(Dice.DiceSize.D20, 1) >= (result.Hit ? 17 : 5);
+            if (!stays)
+                weapon.Poison = null;
+            string left = stays ? $" {poison.Name} zostaje na broni." : "";
             if (!result.Hit)
-                return $" {poison.Name} spływa z ostrza.";
-            return target.IsOut ? "" : ExposeTo(attacker, target, poison, weapon.PoisonDc);
+                return stays ? left : $" {poison.Name} spływa z ostrza.";
+            int caught = result.OffGuard && attacker.Knows("Pinpoint Poisoner") ? 2 : 0;
+            return target.IsOut ? left : ExposeTo(attacker, target, poison, weapon.PoisonDc, caught, blowgun && result.Critical) + left;
         }
 
-        private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc)
+        private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc, int caught = 0, bool worse = false)
         {
             // Toksykolog zatruwa też odpornych, ale kwasem; tu wystarcza, że trucizna w ogóle działa
             bool toxic = poison.Traits.Contains("poison") || !poison.Traits.Contains("disease") && !poison.Traits.Contains("curse");
             if (toxic ? target.IsImmune("poison") : poison.Traits.Any(t => target.IsImmune(t) || target.HasImmunity(t)))
                 return $" {target.Name} nie reaguje na {(toxic ? "truciznę" : poison.Name)}.";
-            DegreeOfSuccess degree = PoisonSave(source, target, poison, dc);
+            // Kara do pierwszego rzutu to po prostu wyższe DC
+            DegreeOfSuccess degree = PoisonSave(source, target, poison, dc + caught);
+            if (worse)
+                degree = Check.Shift(degree, -1);
+            if (degree == DegreeOfSuccess.Success && source?.Knows("Pernicious Poison") == true)
+                return $" {poison.Name}: {DegreeName(degree)}, ale rozbryzg trucizny zadaje {DealDamage(source, target, poison.ItemLevel, "poison")}.";
             if (degree >= DegreeOfSuccess.Success)
                 return $" {poison.Name}: {DegreeName(degree)}, bez skutku.";
             int stages = degree == DegreeOfSuccess.CriticalFailure ? 2 : 1;
             Affliction affliction = target.Afflictions.FirstOrDefault(a => a.Item == poison);
             if (affliction == null)
             {
-                affliction = new Affliction { Item = poison, Source = source, Dc = dc, RoundsLeft = poison.MaxRounds };
+                affliction = new Affliction { Item = poison, Source = source, Dc = dc, RoundsLeft = poison.MaxRounds + (source?.Knows("Tenacious Toxins") == true ? 1 : 0) };
                 target.Afflictions.Add(affliction);
             }
             return " " + EnterStage(target, affliction, affliction.Stage + stages);
@@ -390,7 +407,7 @@ namespace Tracefinder.Combat
 
         private DegreeOfSuccess PoisonSave(Combatant source, Combatant target, Consumable poison, int dc)
         {
-            DegreeOfSuccess degree = AbilitySave(source, target, SaveType.Fortitude, dc, false, "poison").Degree;
+            DegreeOfSuccess degree = ResistPoison(source, target, dc);
             return poison.Traits.Contains("incapacitation") && target.Level > Math.Max(poison.ItemLevel, source is MonsterCombatant ? source.Level : 0) ? Check.Shift(degree, 1) : degree;
         }
 

@@ -18,6 +18,8 @@ namespace Tracefinder.Combat
         private sealed class Cast
         {
             public Combatant Caster { get; init; }
+            public int? Rebuttal { get; set; } // premia z Divine Rebuttal, wspólna dla wszystkich celów
+            public bool Castigating { get; set; } // cel przeciwnej strony: obrażenia ducha
             // Rdzeń postaci; potwory rzucają tylko zaklęcia, które go nie potrzebują
             public PlayerCombatant Hero => Caster as PlayerCombatant;
             public Consumable Item { get; init; }
@@ -126,7 +128,7 @@ namespace Tracefinder.Combat
                 bool heals = HealsTarget(spell, target);
                 if (ally)
                     return heals ? null : "Tego celu nie da się tym wyleczyć.";
-                return heals ? $"{spell.Name} uleczyłoby tego przeciwnika." : null;
+                return heals && !Castigates(caster, spell, target) ? $"{spell.Name} uleczyłoby tego przeciwnika." : null;
             }
             if (spell.Script == "dispel" && Dispellable(target, ally) == null)
                 return $"Na {target.Name} nie ma czego rozproszyć.";
@@ -138,7 +140,7 @@ namespace Tracefinder.Combat
                 return "To zaklęcie rzuca się na przeciwników.";
             if (spell.OnlyUndead > 0 && !target.IsUndead)
                 return $"{spell.Name} działa tylko na nieumarłych.";
-            if (spell.Damage.Count > 0 && spell.Script != "execute" && spell.Damage.All(d => d.Type is "void" or "vitality" && target.IsImmune(d.Type)))
+            if (spell.Damage.Count > 0 && !Castigates(caster, spell, target) && spell.Script != "execute" && spell.Damage.All(d => d.Type is "void" or "vitality" && target.IsImmune(d.Type)))
                 return target.IsUndead ? $"{spell.Name} nie rani nieumarłych." : $"{spell.Name} nie rani żywych.";
             return null;
         }
@@ -498,7 +500,8 @@ namespace Tracefinder.Combat
                 cast.Reflected = true;
                 unit = cast.Caster;
             }
-            if (spell.Heals && HealsTarget(spell, unit) && (unit.Side == cast.Caster.Side || cast.InArea))
+            cast.Castigating = Castigates(cast.Caster, spell, unit);
+            if (spell.Heals && !cast.Castigating && HealsTarget(spell, unit) && (unit.Side == cast.Caster.Side || cast.InArea))
                 return HealWithSpell(cast, unit);
             if (spell.Cures.Count > 0)
             {
@@ -584,7 +587,7 @@ namespace Tracefinder.Combat
             Check.Result roll = Charmed(unit, Steadied(medallion, Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus + CharmBonus(unit), dc)));
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = TrySaveReaction(unit, roll, spell != null, save);
-            roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
+            roll = UpgradeSave(unit, save, Metabolize(unit, save, roll), spell?.Traits.Contains("fear") == true);
             Embolden(unit, save, roll, spell?.Traits.Contains("fear") == true);
             // Serene Mutagen od stopnia Greater
             if (mental && roll.Degree == DegreeOfSuccess.Success && unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains("mental")))
@@ -600,7 +603,7 @@ namespace Tracefinder.Combat
         {
             Spell spell = cast.Spell;
             int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
-            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover + TrapSense(cast.Caster, unit));
+            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover + Math.Max(SaveInsight(cast.Caster, unit), Rebuke(cast, unit)));
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<string> texts = new();
             SpellOutcome outcome = OutcomeFor(spell, roll.Degree);
@@ -664,6 +667,11 @@ namespace Tracefinder.Combat
             // Klątwa wojownika śmiertelnika: słabość na obrażenia z zaklęć
             if (unit.HasModifier("spellweak"))
                 parts[0] = parts[0] with { Amount = parts[0].Amount + unit.ModifierValue("spellweak") };
+            if (cast.Castigating)
+            {
+                parts = parts.Select(p => p with { Type = "spirit" }).ToList();
+                ChargeCastigation(cast);
+            }
             SoftenChannel(unit, cast.Spell, parts);
             BlockSpell(unit, cast.Spell, parts, texts);
             int dealt = DealDamage(cast.Caster, unit, parts, critical, tags: cast.Spell.Traits.Where(t => t is "holy" or "unholy"));

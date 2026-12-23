@@ -524,8 +524,10 @@ namespace Tracefinder.Combat
         }
 
         // Derring-Do: z panache lepszy z dwóch rzutów
-        private static Check.Result BravadoRoll(Combatant unit, string action, int bonus, int dc)
+        private static Check.Result BravadoRoll(Combatant unit, string action, int bonus, int dc, Combatant target = null)
         {
+            if (PlannedManeuver(unit, target, action, bonus, dc) is Check.Result planned)
+                return planned;
             Check.Result roll = Check.Roll(bonus, dc);
             if (!unit.HasPanache || !unit.Knows("Derring-Do") || !BravadoActions(unit).Contains(action))
                 return roll;
@@ -539,8 +541,8 @@ namespace Tracefinder.Combat
 
         private static int TrapFinding(Combatant unit) => unit.Knows("Hazard Finder") || unit.Knows("Trap Finder") ? 1 : 0;
 
-        // Premia do AC i rzutów obronnych, tylko gdy atakuje zagrożenie
-        private int TrapSense(Combatant source, Combatant target) => source != null && TrapFinding(target) > 0 && _hazards.Any(h => h.Body == source) ? 1 : 0;
+        // Premia do AC i rzutów obronnych przeciw zagrożeniom, a z Defensive Stratagem przeciw badanemu wrogowi
+        private int TrapSense(Combatant source, Combatant target) => source != null && (target.Memory.GuardedFrom == source || TrapFinding(target) > 0 && _hazards.Any(h => h.Body == source)) ? 1 : 0;
 
         // Premie sytuacyjne do obrażeń: Fearsome Brute i odsłonięcie się w Come and Get Me
         private static int MartialDamage(Combatant attacker, Combatant target)

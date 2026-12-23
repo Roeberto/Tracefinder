@@ -482,6 +482,11 @@ namespace Tracefinder.Tests
             PlayerCombatant hero = Hero(className, level, new GridPos(3, 4), Arms[seed % Arms.Length], seed, CatalogFeats);
             hero.Core.HasShield = seed % 4 == 1;
             hero.Core.SpellSlotsUsed[1] = 1;
+            if (Alchemy.Knows(hero.Core))
+            {
+                hero.Core.Infused["Lesser Elixir of Life"] = 3;
+                hero.Core.DailyUses[CharacterCore.VialKey] = 2;
+            }
             if (seed % 3 == 0)
                 hero.Core.EquippedArmor = ShopCatalog.Armors.First(a => a.Category == ArmorCategory.Heavy);
             PlayerCombatant ally = Hero(ClassList.All[seed % ClassList.All.Count].Name, level, new GridPos(3, 6), Arms[(seed + 1) % Arms.Length], seed + 1);
@@ -548,7 +553,7 @@ namespace Tracefinder.Tests
             for (int seed = 0; seed < 400 && used.Count < Encounter.AllActions.Count; seed++)
                 PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, 10, seed, used);
             // Te wymagają rzadkich okoliczności albo ekwipunku i mają własne testy
-            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
+            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
             Assert.True(missing == "", missing);
         }
     }

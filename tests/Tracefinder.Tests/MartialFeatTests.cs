@@ -827,6 +827,24 @@ namespace Tracefinder.Tests
             }, "Reflexive Riposte");
         }
 
+        [Fact]
+        public void TwistTheKnifeBleedsAfterSneakAttack()
+        {
+            ItemSetup.Eventually(() =>
+            {
+                PlayerCombatant hero = Hero("Rogue", 10, 5, 5, "Rapier", "Twist the Knife");
+                MonsterCombatant foe = Foe(6, 5);
+                Encounter e = Fight(hero, foe);
+                Refused(e, "Twist the Knife");
+                foe.IsProne = true;
+                e.Strike(foe, hero.Strikes[0]);
+                if (Lost(foe) == 0)
+                    return false;
+                Use(e, "Twist the Knife");
+                return foe.Persistent.ContainsKey("bleed");
+            }, "krwawienie");
+        }
+
         // ---------- premie stałe ----------
 
         [Fact]
