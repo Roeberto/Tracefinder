@@ -151,13 +151,16 @@ namespace Tracefinder.Combat
                 }
                 if (combatant is PlayerCombatant caster)
                     caster.UsedHex = false;
+                ReturnFromCrossroads(combatant);
                 bool acts = StartUnitTurn(combatant);
                 if (combatant is CompanionCombatant pet)
                     acts = ActsOnItsOwn(pet) && acts;
                 RefreshAreas();
                 if (CheckVictory())
                     return;
-                combatant.ShieldRaised = false;
+                combatant.ShieldRaised = combatant.Stance?.Feat is "Buckler Dance" or ParagonGuard && combatant.HasShield || combatant.HasShield && combatant.Knows("Shield Paragon");
+                combatant.Memory.SpareReactive = combatant.Knows("Tactical Reflexes");
+                combatant.Memory.SpareRiposte = combatant.Knows("Reflexive Riposte");
                 combatant.ExtraBlockReady = combatant.HasQuickShieldBlock;
                 combatant.OffGuardUntilNextTurn = false;
                 combatant.EscapeBlocked = false;
@@ -207,6 +210,8 @@ namespace Tracefinder.Combat
             State = EncounterState.Finished;
             Winner = partyStanding ? Side.Party : Side.Enemies;
             Write(Winner == Side.Party ? "Drużyna wygrywa starcie." : "Drużyna przegrywa starcie.");
+            foreach (Combatant blazing in _order.Where(u => u.Memory.BlazeTurns > 0).ToList())
+                BurnOut(blazing);
             if (Winner == Side.Party)
                 AwardExperience();
             foreach (PlayerCombatant player in _order.OfType<PlayerCombatant>())
@@ -398,10 +403,10 @@ namespace Tracefinder.Combat
         // Lot mija trudny teren i wodę, a strefy zaklęć dokładają trudny teren
         private MoveTerrain TerrainFor(Combatant unit)
         {
-            bool overWater = unit.HasModifier(WaterWalkKind) || Wields(unit, "swim");
+            bool overWater = unit.HasModifier(WaterWalkKind) || Wields(unit, "swim") || unit.Knows("Water Step") || unit.IsRaging && unit.Knows("Raging Athlete") || unit.HasPanache && unit.Knows("Flamboyant Athlete");
             return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
-                : unit.HasModifier(NimbleKind) ? new MoveTerrain(_ => false, overWater)
-                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, overWater);
+                : unit.HasModifier(NimbleKind) || unit.Knows("Ultimate Skirmisher") ? new MoveTerrain(_ => false, overWater)
+                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(RoughGround(unit), overWater);
         }
 
         public List<GridPos> StepTargets()
@@ -462,7 +467,8 @@ namespace Tracefinder.Combat
             unit.Memory.LastAction = "Stride";
             unit.Memory.MovedFeet = path.CostFeet;
             // Mobility: krótki ruch nie wyzwala reakcji
-            bool safe = unit.HasMobility && path.CostFeet * 2 <= unit.SpeedFeet;
+            // Shielded Stride tak samo, ale z podniesioną tarczą
+            bool safe = (unit.HasMobility || unit.ShieldRaised && unit.HasShield && unit.Knows("Shielded Stride")) && path.CostFeet * 2 <= unit.SpeedFeet;
             GridPos start = unit.Position;
             string stopped = MoveAlong(unit, path.Squares, safe);
             ActionResult result = Done(stopped ?? $"{unit.Name} idzie {path.CostFeet} stóp.");
@@ -475,6 +481,8 @@ namespace Tracefinder.Combat
         // trample: wróg na drodze nie zatrzymuje, tylko dostaje kopytami
         private string MoveAlong(Combatant unit, IReadOnlyList<GridPos> squares, bool safe, Action<Combatant> trample = null)
         {
+            if (squares.Count > 1 && unit.Stance?.Feat == MultishotStance)
+                RemoveWhere(unit, e => e.Stance != null);
             ReactiveStrikeOutcome leaving = safe ? ReactiveStrikeOutcome.ActionContinues : TriggerReactiveStrikes(unit, move: true);
             if (leaving == ReactiveStrikeOutcome.UnitFell)
                 return $"{unit.Name} pada, zanim zdąży się ruszyć.";
@@ -575,7 +583,7 @@ namespace Tracefinder.Combat
             {
                 // Lunge to osobna akcja we własnej turze, więc nie wydłuża zasięgu reakcji
                 int lunge = attacker.HasLunge && attacker == Current ? 5 : 0;
-                if (distance <= AttackRules.MeleeReachFeet(weapon) + lunge + attacker.ModifierValue("reach"))
+                if (distance <= AttackRules.MeleeReachFeet(weapon) + lunge + ReachBonus(attacker, weapon))
                     return (null, false, null);
                 if (!weapon.HasTrait<ThrownTrait>())
                     return ("Cel jest poza zasięgiem broni wręcz.", false, null);
@@ -686,7 +694,11 @@ namespace Tracefinder.Combat
             player.DisarmedWeapon = null;
             player.DisarmedWeaponDropped = false;
             player.DisarmedCarriedWeapon = null;
-            return Done($"{player.Name} dobywa {weapon.Name}.");
+            // Uproszczenie: darmowy cios po dobyciu nie musi paść od razu, tylko w tej turze
+            bool quick = player.Knows("Quick Draw") || player.Knows("Brandishing Draw");
+            if (quick)
+                player.Actions.GrantFreeStrike();
+            return Done($"{player.Name} dobywa {weapon.Name}{(quick ? " i od razu może uderzyć" : "")}.");
         }
 
         // Stand ma cechę move, więc Reactive Strike jej nie przerywa; prone blokuje tylko ruch.
@@ -699,6 +711,8 @@ namespace Tracefinder.Combat
             Combatant unit = Current;
             if (!unit.IsProne)
                 return new ActionResult(false, "Ta jednostka już stoi.");
+            if (IsPinned(unit))
+                return new ActionResult(false, "Wróg nie daje wstać do następnej tury.");
             if (unit.CannotMove)
                 return HeldInPlace;
 
@@ -709,6 +723,8 @@ namespace Tracefinder.Combat
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{unit.Name} zostaje na ziemi, wstawanie przerwane.");
 
+            if (PinDown(unit))
+                return Done($"{unit.Name} zostaje na ziemi.");
             unit.IsProne = false;
             return Done($"{unit.Name} wstaje.");
         }
@@ -750,12 +766,17 @@ namespace Tracefinder.Combat
             if ((dx == 0 && dy == 0) || steps <= 0)
                 return 0;
 
+            steps = Brake(source, target, steps);
             int moved = 0;
             for (int i = 0; i < steps; i++)
             {
                 GridPos next = new(target.Position.X + dx, target.Position.Y + dy);
                 if (!CanStand(target, next))
+                {
+                    HitWall(source, target, next);
+                    Collide(source, target, next, steps - i);
                     break;
+                }
                 target.Position = next;
                 moved += BattleGrid.FeetPerSquare;
                 if (EnterHazards(target) || target.IsOut)
@@ -899,11 +920,12 @@ namespace Tracefinder.Combat
         private static int ManeuverBonus(ManeuverType type, Combatant attacker, Combatant target, ManeuverSetup setup)
         {
             int bonus = setup.BaseBonus + setup.Potency + (attacker is PlayerCombatant ? attacker.Bonus("skill", "skill.athletics") : 0);
-            bonus += PenaltyFor(attacker, target, setup.Agile, attacker.Actions.AttacksThisTurn);
+            bonus += ManeuverPenalty(attacker, target, setup.Agile);
             if (attacker.IsProne)
                 bonus -= 2;
             if (BravadoActions(attacker).Contains(type.ToString()))
                 bonus += StylishBonus(attacker);
+            bonus += TrainedManeuver(attacker, type);
             // Sly Disarm: zręczne palce zamiast siły
             if (type == ManeuverType.Disarm && attacker is PlayerCombatant sly && sly.Knows("Sly Disarm"))
                 bonus += Math.Max(sly.SkillBonus(SkillName.Thievery) - sly.SkillBonus(SkillName.Athletics), 0);
@@ -963,7 +985,7 @@ namespace Tracefinder.Combat
             if (target.IsOut)
                 return "Ten cel już nie walczy.";
             // Player Core: cel najwyżej o jeden rozmiar większy, z Titan Wrestler o dwa
-            if (type != ManeuverType.Reposition && target.Size > attacker.Size + (attacker.Knows("Titan Wrestler") ? 2 : 1))
+            if (type != ManeuverType.Reposition && target.Size > attacker.Size + (attacker.Knows("Titan Wrestler") || type == ManeuverType.Disarm && attacker.Stance?.Feat == "Disarming Stance" ? 2 : 1))
                 return "Cel jest za duży na ten manewr.";
             // Po wytrąceniu broni nie śledzimy zbioru: kolejny Disarm na tym celu jest odmawiany.
             if (type == ManeuverType.Disarm && target.DisarmedWeaponDropped)
@@ -1003,8 +1025,8 @@ namespace Tracefinder.Combat
 
             attacker.Memory.Shoved = null;
             bool harder = attacker.Knows("The Harder They Fall") && (target.IsOffGuard || IsFlanked(attacker, target));
-            Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Reflex));
-            string extras = Bravado(attacker, "Trip", roll.Degree);
+            Check.Result roll = BravadoRoll(attacker, "Trip", bonus, ManeuverDc(target, SaveType.Reflex), target);
+            string extras = Bravado(attacker, "Trip", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success && attacker is PlayerCombatant biter && biter.Core.AbilityModifier(AbilityScore.Strength) > 0 && Trigger(attacker, "wolf") != null)
                 extras += $" Wolf Fang: {DealDamage(attacker, target, biter.Core.AbilityModifier(AbilityScore.Strength), "bludgeoning")} obrażeń.";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess || harder && roll.Degree == DegreeOfSuccess.Success)
@@ -1048,8 +1070,8 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Fortitude));
-            string extras = Bravado(attacker, "Grapple", roll.Degree);
+            Check.Result roll = BravadoRoll(attacker, "Grapple", bonus, 10 + target.SaveBonus(SaveType.Fortitude), target);
+            string extras = Bravado(attacker, "Grapple", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success)
             {
                 bool restrained = roll.Degree == DegreeOfSuccess.CriticalSuccess;
@@ -1208,14 +1230,14 @@ namespace Tracefinder.Combat
             Combatant attacker = Current;
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Shove, free && WieldsTwoHanded(attacker));
             int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup) + CharmBonus(attacker);
-            int distance = _charm?.ShoveFeet > 0 ? _charm.ShoveFeet : 5;
+            int distance = (_charm?.ShoveFeet > 0 ? _charm.ShoveFeet : 5) + (attacker.Knows("Improved Knockback") ? 5 : 0);
             if (!free)
                 attacker.Actions.UseMainAction(1);
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Fortitude));
-            string extras = Bravado(attacker, "Shove", roll.Degree);
+            Check.Result roll = BravadoRoll(attacker, "Shove", bonus, ManeuverDc(target, SaveType.Fortitude), target);
+            string extras = Bravado(attacker, "Shove", roll.Degree) + Bully(attacker, target, roll.Degree);
             attacker.Memory.Shoved = roll.Degree >= DegreeOfSuccess.Success ? target : null;
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
                 extras += $" Odepchnięcie: {PushAway(attacker, target, distance * 2)} stóp.";
@@ -1250,31 +1272,17 @@ namespace Tracefinder.Combat
             RegisterAttack(attacker);
             attacker.Memory.LastAction = "Maneuver";
 
-            Check.Result roll = Check.Roll(bonus, 10 + target.SaveBonus(SaveType.Reflex));
+            Check.Result roll = BravadoRoll(attacker, "Disarm", bonus, 10 + target.SaveBonus(SaveType.Reflex), target);
             attacker.Memory.Shoved = null;
             if (roll.Degree >= DegreeOfSuccess.Success && attacker.Knows("Sly Disarm"))
                 target.AddEffect(new ActiveEffect { Name = "Sly Disarm", Source = attacker, End = EffectEnd.SourceTurnEnd, Turns = 1, OffGuardTo = attacker, EndsWhenStruck = true });
-            string extras = "";
-            if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
-            {
-                target.DisarmedWeapon = targetWeapon;
-                target.DisarmedWeaponDropped = true;
-                target.DisarmedCarriedWeapon = targetCarried;
-                if (target is PlayerCombatant player)
-                    player.Core.EquippedWeapon = null;
-                extras = " Broń wypada.";
-            }
-            else if (roll.Degree == DegreeOfSuccess.Success)
-            {
-                target.DisarmedWeapon = targetWeapon;
-                target.DisarmedWeaponDropped = false;
-                target.DisarmedCarriedWeapon = targetCarried;
-                extras = " Cel ma -2 do ataków tą bronią.";
-            }
+            string extras = Bravado(attacker, "Disarm", roll.Degree) + Bully(attacker, target, roll.Degree);
+            if (roll.Degree >= DegreeOfSuccess.Success)
+                extras += LoosenGrip(target, targetWeapon, targetCarried, roll.Degree == DegreeOfSuccess.CriticalSuccess);
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
             {
                 attacker.OffGuardUntilNextTurn = true;
-                extras = $" {attacker.Name} jest off-guard do początku następnej tury.";
+                extras += $" {attacker.Name} jest off-guard do początku następnej tury.";
             }
 
             return Done(ManeuverSummary(attacker, "rozbraja", target, roll, bonus, extras));
@@ -1353,6 +1361,7 @@ namespace Tracefinder.Combat
         {
             if (!stealthy)
                 Current?.HiddenFrom.Clear();
+            FadeFutures();
             RefreshAreas();
             RefreshHiding();
             Write(message);

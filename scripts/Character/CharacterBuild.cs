@@ -442,6 +442,8 @@ namespace Tracefinder.Character
                 return true;
             if (atom.StartsWith("parent:granter:slug:"))
                 return owner?.Granter == atom.Substring("parent:granter:slug:".Length);
+            if (atom.StartsWith("tradition:"))
+                return Traditions.Contains(atom.Substring("tradition:".Length));
             int split = atom.LastIndexOf(':');
             if (split > 0 && atom.Contains(":rank:") && int.TryParse(atom.Substring(split + 1), out int rank))
                 return (int)Number(atom.Substring(0, split)) == rank;

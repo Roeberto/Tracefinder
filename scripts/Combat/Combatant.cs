@@ -203,7 +203,10 @@ namespace Tracefinder.Combat
         public int SaveBonus(SaveType save, params string[] against)
         {
             string name = save.ToString().ToLowerInvariant();
-            return BaseSaveBonus(save) + InnateSaveBonus(against) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
+            // Reflexive Shield: podniesiona tarcza pomaga też w rzucie na Reflex
+            int shielded = save == SaveType.Reflex && ShieldRaised && HasShield && Knows("Reflexive Shield")
+                ? Math.Max(ShieldAcBonus - Math.Max(CircumstanceBonus("saves"), CircumstanceBonus("reflex")), 0) : 0;
+            return shielded + BaseSaveBonus(save) + InnateSaveBonus(against) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
         }
 
         private static bool IsRangedAttack(StrikeOption strike, bool thrown) => thrown || strike.Weapon.Kind == WeaponKind.Ranged;
@@ -383,7 +386,7 @@ namespace Tracefinder.Combat
         // Słabość na materiał albo świętość ciosu, a nie na typ obrażeń
         public virtual int TagWeakness(IReadOnlyCollection<string> tags) => ModifiersOf("weak").Where(m => m.Stats.Any(tags.Contains)).Select(m => m.Value).DefaultIfEmpty(0).Max();
         // Odporność, którą niektóre materiały omijają
-        public virtual int Resistance(string type, IReadOnlyCollection<string> tags) => Resistance(type);
+        public virtual int Resistance(string type, IReadOnlyCollection<string> tags) => Math.Max(Resistance(type), ModifiersOf("res").Where(m => m.Stats.Any(tags.Contains)).Select(m => m.Value).DefaultIfEmpty(0).Max());
         protected virtual bool Shrugs(Condition condition) => false;
         protected virtual int InnateSaveBonus(IReadOnlyCollection<string> against) => 0;
 
@@ -482,7 +485,8 @@ namespace Tracefinder.Combat
         public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
         public override bool HasShield => _core.ShieldUsable && _core.ShieldInHand;
-        public override int ShieldAcBonus => _core.Shield?.AcBonus ?? 0;
+        public override int ShieldAcBonus => (_core.Shield?.AcBonus ?? 0) + (HasBuckler && Knows("Elegant Buckler") ? 1 : 0);
+        public bool HasBuckler => HasShield && _core.Shield?.Name.Contains("Buckler") == true;
         public override int ShieldHardness => _core.ShieldHardness;
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);
@@ -637,7 +641,7 @@ namespace Tracefinder.Combat
         public override int Resistance(string type, IReadOnlyCollection<string> tags)
         {
             int own = _statblock.Resistances.Where(r => DamageTypes.Covers(r.Type, type) && !r.Except.Contains(type) && !r.Except.Any(tags.Contains)).Select(r => r.Value).DefaultIfEmpty(0).Max();
-            return Math.Max(own, base.Resistance(type));
+            return Math.Max(own, ModifiersOf("res").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type) || tags.Contains(s))).Select(m => m.Value).DefaultIfEmpty(0).Max());
         }
 
         public override bool IsImmune(string type) => base.IsImmune(type) || _statblock.Immunities.Contains(type);

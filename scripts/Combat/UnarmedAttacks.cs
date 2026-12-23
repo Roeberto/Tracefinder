@@ -27,7 +27,16 @@ namespace Tracefinder.Combat
             new("Ironblood Stance", Make("Iron Sweep", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Nonlethal, Trait.Parry, Trait.Sweep, Trait.Unarmed)),
             new("Tangled Forest Stance", Make("Lashing Branch", Dice.DiceSize.D8, WeaponDamageType.Slashing, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
             new("Point Blank Stance", NeedsNoArmor: false),
-            new("Disruptive Stance", NeedsNoArmor: false)
+            new("Disruptive Stance", NeedsNoArmor: false),
+            new("Disarming Stance", NeedsNoArmor: false),
+            new("Mobile Shot Stance", NeedsNoArmor: false),
+            new("Buckler Dance", NeedsNoArmor: false),
+            new("Dueling Dance (Fighter)", NeedsNoArmor: false),
+            new("Lunging Stance", NeedsNoArmor: false),
+            new("Paragon's Guard", NeedsNoArmor: false),
+            new("Graceful Poise", NeedsNoArmor: false),
+            new("Multishot Stance", NeedsNoArmor: false),
+            new("Twinned Defense (Fighter)", NeedsNoArmor: false)
         ];
 
         // Ataki zwierząt z Animal Instinct. Sieć pająka pominięta, bo nie zadaje obrażeń.
@@ -57,6 +66,16 @@ namespace Tracefinder.Combat
             ["wolf"] = [("Jaws", 10, WeaponDamageType.Piercing, [Trait.Trip])]
         };
 
+        // Witch's Armaments
+        private static readonly Dictionary<string, Equipment.Weapon> Armaments = new()
+        {
+            ["nails"] = Make("Eldritch Nails", Dice.DiceSize.D6, WeaponDamageType.Slashing, Trait.Agile, Trait.Unarmed),
+            ["teeth"] = Make("Iron Teeth", Dice.DiceSize.D8, WeaponDamageType.Piercing, Trait.Unarmed),
+            ["hair"] = Make("Living Hair", Dice.DiceSize.D4, WeaponDamageType.Bludgeoning, Trait.Agile, Trait.Disarm, Trait.Finesse, Trait.Trip, Trait.Unarmed)
+        };
+
+        public static bool IsArmament(Equipment.Weapon weapon) => Armaments.ContainsValue(weapon);
+
         // Jeden egzemplarz na zwierzę i rozmiar kości, bo walka porównuje broń po referencji
         private static readonly Dictionary<(string Animal, bool Bigger), List<Equipment.Weapon>> AnimalWeapons = Animals
             .SelectMany(a => new[] { false, true }.Select(bigger => (a.Key, bigger, a.Value)))
@@ -69,12 +88,12 @@ namespace Tracefinder.Combat
         }
 
         // Kopia broni z inną kością obrażeń, tylko do rzutu na obrażenia
-        public static Equipment.Weapon WithDie(Equipment.Weapon weapon, Dice.DiceSize die)
+        public static Equipment.Weapon WithDie(Equipment.Weapon weapon, Dice.DiceSize die, IReadOnlyList<WeaponTrait> traits = null)
         {
             return new Equipment.Weapon
             {
                 Name = weapon.Name, Category = weapon.Category, Group = weapon.Group, Kind = weapon.Kind, Handedness = weapon.Handedness, DamageDice = die,
-                DiceNumber = weapon.DiceNumber, DamageType = weapon.DamageType, TraitList = weapon.TraitList, RangeIncrement = weapon.RangeIncrement
+                DiceNumber = weapon.DiceNumber, DamageType = weapon.DamageType, TraitList = [.. traits ?? weapon.TraitList], RangeIncrement = weapon.RangeIncrement
             };
         }
 
@@ -125,6 +144,7 @@ namespace Tracefinder.Combat
                 strikes.AddRange(mutagen.Attacks.Select(w => Unarmed(unit, w) with { FixedDice = true }));
             if (stance?.Weapon != null)
                 strikes.Add(Unarmed(unit, stance.Weapon));
+            strikes.AddRange(unit.Build.Choices.Where(c => c.Definition.Flag == "witchsArmaments" && c.Value != null && Armaments.ContainsKey(c.Value)).Select(c => Unarmed(unit, Armaments[c.Value])));
             Equipment.Weapon fist = FistOf(unit);
             strikes.Add(Unarmed(unit, fist));
             return strikes;

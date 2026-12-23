@@ -32,6 +32,7 @@ namespace Tracefinder.Combat
         // Zwraca HP naprawdę stracone przez cel, po odpornościach, słabościach i tymczasowych HP
         public int DealDamage(Combatant source, Combatant target, IEnumerable<DamagePart> parts, bool critical = false, bool wake = true, bool skipResistance = false, IEnumerable<string> tags = null)
         {
+            parts = QuellSound(source, target, parts);
             List<string> materials = tags?.ToList() ?? new List<string>();
             int special = materials.Count > 0 && !skipResistance ? target.TagWeakness(materials) : 0;
             int total = 0;
@@ -44,14 +45,14 @@ namespace Tracefinder.Combat
                 // Słabość na materiał albo świętość liczy się raz na cios i nie sumuje się ze słabością na typ
                 int weakness = Math.Max(target.Weakness(part.Type), special);
                 special = 0;
-                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), GearResistance(target, part.Type)) - target.ModifierValue("resdown"), 0);
+                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), Math.Max(GearResistance(target, part.Type), Math.Max(SacredResistance(source, target, part.Type), AegisResistance(target, part.Type)))) - target.ModifierValue("resdown"), 0);
                 int change = skipResistance ? 0 : weakness - (part.IgnoresResistance ? 0 : resistance);
                 total += Math.Max(part.Amount + change, 0);
                 if (part.Type is "piercing" or "slashing")
                     cutting += Math.Max(part.Amount + change, 0);
             }
             if (target is MonsterCombatant { Hardness: > 0 } construct)
-                total -= materials.Contains("adamantine") ? construct.Hardness / 2 : construct.Hardness;
+                total -= HardnessAgainst(construct.Hardness, materials);
             if (total <= 0)
                 return 0;
 
@@ -61,7 +62,7 @@ namespace Tracefinder.Combat
             if (total <= 0)
                 return 0;
             int absorbed = target.AbsorbWithTemporaryHp(total);
-            int lost = EndureBlow(target, total - absorbed);
+            int lost = EndureBlow(target, SurviveBlow(target, total - absorbed, source != null && parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed")));
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
             if (parts.Any(p => p.Type == "fire") && Wields(target, "immolation"))
@@ -72,6 +73,9 @@ namespace Tracefinder.Combat
             TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
+            if (_resolving != null && source == _resolving.Caster)
+                MirrorHarm(source, target, total, parts.First().Type);
+            Spite(source, target);
             if (source != null && source.Side != target.Side)
                 source.Memory.HarmedFoe = true;
 
@@ -153,6 +157,8 @@ namespace Tracefinder.Combat
                 extra = extra.Concat(target.ModifiersOf("brand"));
             foreach (EffectModifier dice in extra)
                 parts.Add(new DamagePart(Dice.Roll(dice.Die, dice.Value) * (critical ? 2 : 1), dice.Type));
+            if (IsDiscordant(attacker))
+                parts.Add(new DamagePart(Dice.Roll(Dice.DiceSize.D6, 1) * (critical ? 2 : 1), "sonic"));
             return parts;
         }
 
@@ -188,6 +194,17 @@ namespace Tracefinder.Combat
         {
             if (attacker.HasModifier("truesight") && !attacker.Has(Condition.Blinded) && !target.IsHiddenFrom(attacker))
                 return attacker.Has(Condition.Dazzled) ? ConcealedDc : 0;
+            // Thousand Visions: do 30 stóp nic się nie ukryje, a dalej wszystko się rozmywa
+            if (attacker.HasModifier(VisionsKind))
+                return BattleGrid.DistanceFeet(attacker, target) > 30 ? HiddenDc : SightDc(attacker, target) == HiddenDc ? ConcealedDc : 0;
+            // Supernatural Senses: w szale węch pomaga trafić to, czego nie widać
+            if (attacker.IsRaging && attacker.Knows("Supernatural Senses") && !target.HasModifier(BeaconKind))
+                return SightDc(attacker, target) switch { ConcealedDc => 3, HiddenDc => 9, int dc => dc };
+            return SightDc(attacker, target);
+        }
+
+        private int SightDc(Combatant attacker, Combatant target)
+        {
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość
@@ -199,7 +216,7 @@ namespace Tracefinder.Combat
             // Iskry Beacon Shot zdradzają niewyraźny cel
             if (target.HasModifier(BeaconKind) && !attacker.Has(Condition.Dazzled))
                 return 0;
-            if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker))
+            if (attacker.Has(Condition.Dazzled) || target.Has(Condition.Concealed) || target.Has(Condition.Invisible) || IsDazzledByCloak(attacker) || attacker.Effects.Any(e => e.Name == ShroudName))
                 return catEye && !attacker.Has(Condition.Dazzled) ? 0 : ConcealedDc;
             return 0;
         }
@@ -246,6 +263,9 @@ namespace Tracefinder.Combat
                 return true;
             StartTurnFeats(unit);
             StartGearTurn(unit);
+            StartMasterTurn(unit);
+            StartDevotedTurn(unit);
+            StartArchmageTurn(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -266,6 +286,7 @@ namespace Tracefinder.Combat
             // Quickstrike daje akcję tylko na atak; uproszczenie: tak jak Haste także na ruch
             if (unit.Has(Condition.Quickened) || unit is PlayerCombatant armed && (armed.Core.EquippedWeapon?.HasRune("quickstrike") == true || armed.Core.OffHandWeapon?.HasRune("quickstrike") == true))
                 unit.Actions.GrantHaste();
+            GrantQuickness(unit);
             if (unit.IsHelpless)
             {
                 unit.Actions.UseMainAction(ActionTracker.MaxMainAction);
@@ -296,6 +317,7 @@ namespace Tracefinder.Combat
                 DigestSwallowed(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
+                RainSkyfire(unit);
                 RepeatSaves(unit);
                 TryWake(unit);
                 if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) || InDespair(unit) ? 1 : 0))
@@ -312,6 +334,9 @@ namespace Tracefinder.Combat
             EndDiversion(unit);
             LosePrayer(unit);
             EncourageAllies(unit);
+            FinishMasterTurn(unit);
+            FinishArchmageTurn(unit);
+            unit.Memory.Provoker = null;
             ReportFallen();
         }
 
@@ -433,6 +458,8 @@ namespace Tracefinder.Combat
         private void RefreshAreas()
         {
             RefreshFormations();
+            foreach (ActiveZone zone in _zones.Where(z => z.FollowsChampion))
+                zone.AuraFeet = ChampionAura(zone.Caster);
             foreach (Combatant unit in _order.ToList())
             {
                 RemoveWhere(unit, e => e.FromArea && !_zones.Any(z => z.Name == e.Name && z.Caster == e.Source && z.Grants(this, unit)));
@@ -489,6 +516,7 @@ namespace Tracefinder.Combat
         public HashSet<GridPos> Cells { get; init; } = new();
         // Aura liczy odległość od rzucającego zamiast stałych pól
         public int AuraFeet { get; set; }
+        public bool FollowsChampion { get; init; } // zasięg taki, jak aura championa
         public Func<Combatant, bool> Filter { get; init; } = _ => true;
         public Func<ActiveEffect> EffectFor { get; init; }
         public List<Condition> Lingering { get; } = new();

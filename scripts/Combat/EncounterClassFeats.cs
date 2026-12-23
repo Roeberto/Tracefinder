@@ -162,7 +162,7 @@ namespace Tracefinder.Combat
                 attacker.Memory.Analyzed = null;
                 extras += " Analyze Weakness.";
             }
-            if (!result.OffGuard && attacker.Knows("Sly Striker"))
+            if (!result.OffGuard && attacker.Knows("Sly Striker") && !attacker.Knows("Impossible Striker"))
                 dice += attacker.SneakAttackDice >= 3 && attacker.Level >= 14 ? 2 : 1;
             if (target.Effects.Any(e => e.Source == attacker && e.Modifiers.Any(m => m.Kind == "precise")))
                 dice += 2;
@@ -215,8 +215,9 @@ namespace Tracefinder.Combat
             if (attacker is PlayerCombatant cleric && cleric.Knows("Replenishment of War") && IsFavored(cleric, strike.Weapon))
             {
                 ActiveEffect blessing = Timed("Replenishment of War", attacker, EffectEnd.SourceTurnStart);
-                blessing.Modifiers.Add(new EffectModifier("temp", [], critical ? attacker.Level : attacker.Level / 2));
-                attacker.AddEffect(blessing);
+                int vigor = critical ? attacker.Level : attacker.Level / 2;
+                blessing.Modifiers.Add(new EffectModifier("temp", [], vigor));
+                ReplenishTarget(cleric, vigor).AddEffect(blessing);
             }
             if (critical && melee && target is PlayerCombatant druid && druid.Knows("Storm Retribution") && BattleGrid.DistanceFeet(attacker, target) <= 5)
                 _pending.Enqueue(() => StormRetribution(druid, attacker));
@@ -294,7 +295,7 @@ namespace Tracefinder.Combat
         private SpellArea AreaOf(Spell spell, int rank, int actions)
         {
             SpellArea area = spell.AreaAt(rank, actions);
-            bool widened = _casting != null ? _casting.Shape == "Widen Spell" : Current?.Memory.LastAction == "Widen Spell";
+            bool widened = Widens(_casting != null ? _casting.Shape : Current?.Memory.LastAction);
             if (area == null || !widened || spell.Duration != null)
                 return area;
             int more = area.Shape switch
@@ -324,6 +325,8 @@ namespace Tracefinder.Combat
         // Overwhelming Energy: zaklęcie przebija odporność na energię do wysokości poziomu
         private int Overwhelm(Cast cast, Combatant unit, string type)
         {
+            if (_casting?.Shape == "Surging Might" && type is "spirit" or "vitality" or "void")
+                return Math.Min(unit.Resistance(type), cast.Caster.Level);
             return _casting?.Shape == "Overwhelming Energy" && type is "acid" or "cold" or "electricity" or "fire" or "sonic" ? Math.Min(unit.Resistance(type), cast.Caster.Level) : 0;
         }
 
@@ -337,7 +340,7 @@ namespace Tracefinder.Combat
             int bonus = unit.Knows("Well-Versed") && spell.Traits.Any(PerformanceTraits.Contains) ? 1 : 0;
             if (spell.Traits.Contains("fear") && InDespair(unit))
                 bonus--;
-            return bonus;
+            return CasterSaveModifier(unit, spell, Math.Max(bonus, 0)) + Math.Min(bonus, 0);
         }
 
         private void AfterFailedSave(Combatant unit, Spell spell, Check.Result roll)
@@ -393,7 +396,7 @@ namespace Tracefinder.Combat
                 caster.Actions.UseReaction();
                 text += $" Align Qi: +{HealUnit(caster, caster.Level + caster.Core.AbilityModifier(AbilityScore.Wisdom))} HP.";
             }
-            return text;
+            return text + AfterDevotedCasting(caster, spell, trace) + StirBlood(caster, spell, trace) + CasterShape(caster, trace.Shape, spell, trace) + Rush(caster, spell, trace);
         }
 
         // Dalszy ciąg ApplySpellshape
@@ -455,10 +458,24 @@ namespace Tracefinder.Combat
                         return "";
                     Afflict(cursed, caster, shape, Condition.Enfeebled, value, EffectEnd.SourceTurnStart, 10);
                     return $" Cruelty: {cursed.Name}, osłabienie {value}.";
+                case "Greater Cruelty: niezdarność" or "Greater Cruelty: otępienie" when spell.Script == "touch-of-void" && trace.Target is { IsOut: false } victim && victim.Side != caster.Side:
+                    int harm = trace.Overwhelmed.Contains(victim) ? 2 : trace.Failed.Contains(victim) ? 1 : 0;
+                    if (harm == 0)
+                        return "";
+                    Condition hindrance = shape.EndsWith("niezdarność") ? Condition.Clumsy : Condition.Stupefied;
+                    Afflict(victim, caster, "Greater Cruelty", hindrance, harm, EffectEnd.SourceTurnStart, 10);
+                    return $" Greater Cruelty: {victim.Name}, {Conditions.DisplayName(hindrance)} {harm}.";
                 default:
-                    return "";
+                    return DevotedShape(caster, shape, spell, trace);
             }
         }
+
+        private static readonly Dictionary<string, Condition[]> GreaterMercies = new()
+        {
+            ["body"] = [Condition.Drained, Condition.Slowed],
+            ["grace"] = [Condition.Immobilized, Condition.Slowed],
+            ["mind"] = [Condition.Confused, Condition.Controlled, Condition.Slowed]
+        };
 
         private static readonly Dictionary<string, Condition[]> Mercies = new()
         {
@@ -471,18 +488,21 @@ namespace Tracefinder.Combat
         private string ShowMercy(PlayerCombatant champion, SpellTrace trace)
         {
             List<string> kinds = Mercies.Keys.Where(k => champion.Build.HasRoll("mercy:" + k)).ToList();
-            Condition? found = kinds.SelectMany(k => Mercies[k]).Where(trace.Target.Has).Select(c => (Condition?)c).FirstOrDefault();
+            Condition? found = kinds.SelectMany(k => Mercies[k].Concat(champion.Knows("Greater Mercy") ? GreaterMercies[k] : [])).Where(trace.Target.Has).Select(c => (Condition?)c).FirstOrDefault();
             bool held = found == null && kinds.Contains("grace") && trace.Target.IsHeld;
-            if (found == null && !held)
+            bool sick = found == null && !held && champion.Knows("Affliction Mercy") && trace.Target.Afflictions.Count > 0;
+            if (found == null && !held && !sick)
                 return "";
             Check.Result roll = Check.Roll(champion.SpellAttack, LevelDc(champion.Level));
             if (roll.Degree < DegreeOfSuccess.Success)
                 return " Mercy: nie udaje się zdjąć stanu.";
             if (held)
                 trace.Target.BreakHold();
+            else if (sick)
+                CurePoison(trace.Target);
             else
                 trace.Target.ClearCondition(found.Value);
-            return $" Mercy: {trace.Target.Name} pozbywa się: {(held ? "pochwycenie" : Conditions.DisplayName(found.Value))}.";
+            return $" Mercy: {trace.Target.Name} pozbywa się: {(held ? "pochwycenie" : sick ? "trucizna" : Conditions.DisplayName(found.Value))}.";
         }
 
         // ---------- bard ----------
@@ -494,13 +514,17 @@ namespace Tracefinder.Combat
 
         private void LeadAssault(Combatant bard, string song)
         {
+            bool shared = false;
             foreach (Combatant ally in Inspired(bard, song).ToList())
             {
                 Combatant foe = _order.Where(o => CanAttack(ally, o) && ReadyMeleeStrike(ally, o) != null).OrderBy(o => o.Health.CurrentHp).FirstOrDefault();
                 if (foe == null)
                     continue;
-                ReactionStrike(ally, foe, "Courageous Assault");
-                return;
+                bool critical = ReactionStrike(ally, foe, "Courageous Assault") is { Hit: true, Critical: true };
+                // Shared Assault: krytyk porywa jeszcze jednego sojusznika, ale już nie trzeciego
+                if (!critical || shared || !bard.Knows("Shared Assault"))
+                    return;
+                shared = true;
             }
         }
 
@@ -592,7 +616,11 @@ namespace Tracefinder.Combat
         private string StudyPrey(Combatant ranger, Combatant prey)
         {
             if (CompanionOf(ranger) is CompanionCombatant pet)
+            {
                 pet.Memory.Prey = prey;
+                pet.Memory.MorePrey.Clear();
+                pet.Memory.MorePrey.AddRange(ranger.Memory.MorePrey);
+            }
             if (!ranger.Knows("Monster Hunter") || !ranger.Memory.UsedThisFight.Add("monster-hunter:" + _order.IndexOf(prey)))
                 return "";
             int bonus = Math.Max(SkillOf(ranger, SkillName.Nature, prey), SkillOf(ranger, SkillName.Society, prey));
@@ -604,10 +632,12 @@ namespace Tracefinder.Combat
             foreach (Combatant ally in _order.Where(a => a.Side == ranger.Side && !a.IsOut))
             {
                 ActiveEffect lesson = new() { Name = "Monster Hunter", Source = ranger, End = EffectEnd.SourceTurnStart, Turns = 10, SingleUse = true };
-                lesson.Modifiers.Add(new EffectModifier("mod", ["attack"], 1, "circumstance"));
+                lesson.Modifiers.Add(new EffectModifier("mod", ["attack"], ranger.Knows("Legendary Monster Hunter") ? 2 : 1, "circumstance"));
                 ally.AddEffect(lesson);
+                if (ranger.Knows("Monster Warden"))
+                    ally.AddEffect(new ActiveEffect { Name = WardenName, Source = prey, End = EffectEnd.Never });
             }
-            return " Monster Hunter: drużyna ma +1 do następnego ataku.";
+            return $" Monster Hunter: drużyna ma +{(ranger.Knows("Legendary Monster Hunter") ? 2 : 1)} do następnego ataku.";
         }
 
         private void PrepareClassFeats()
@@ -638,8 +668,8 @@ namespace Tracefinder.Combat
                 .OrderBy(m => BattleGrid.DistanceFeet(m, ranger)).FirstOrDefault();
             if (prey == null)
                 return;
-            ranger.Memory.Prey = prey;
-            Write($"Favored Prey! {ranger.Name} wybiera zdobycz: {prey.Name}.{StudyPrey(ranger, prey)}");
+            SetPrey(ranger, prey);
+            Write($"Favored Prey! {ranger.Name} wybiera zdobycz: {PreyNames(ranger)}.{StudyPrey(ranger, prey)}");
         }
     }
 }

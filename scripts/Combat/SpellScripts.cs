@@ -27,7 +27,7 @@ namespace Tracefinder.Combat
                 case "force-barrage":
                     // Jeden odłamek na akcję, co dwie rangi o jeden więcej
                     int shards = cast.Actions * (1 + (cast.Rank - 1) / 2);
-                    int dealt = DealDamage(caster, target, Dice.Roll(4, shards) + shards, "force");
+                    int dealt = DealDamage(caster, target, Dice.Roll(4, shards) + shards + cast.Surge(target), "force");
                     return $"{target.Name}, odłamki: {shards}, obrażenia: {dealt} (siłą)";
 
                 case "blazing-bolt":
@@ -185,7 +185,7 @@ namespace Tracefinder.Combat
                 if (roll?.Degree >= DegreeOfSuccess.Success)
                 {
                     bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
-                    text += $", obrażenia: {DealDamage(cast.Caster, unit, Dice.Roll(6, dice) * (critical ? 2 : 1), "fire", critical)} (od ognia)";
+                    text += $", obrażenia: {DealDamage(cast.Caster, unit, (Dice.Roll(6, dice) + cast.Surge(unit)) * (critical ? 2 : 1), "fire", critical)} (od ognia)";
                 }
                 parts.Add(text);
             }
@@ -221,7 +221,7 @@ namespace Tracefinder.Combat
                 return text;
             Check.Result save = RollSave(target, SaveType.Fortitude, cast.Dc, cast.Spell, cast.Rank);
             DegreeOfSuccess degree = roll.Degree == DegreeOfSuccess.CriticalSuccess ? Check.Shift(save.Degree, -1) : save.Degree;
-            int amount = Healing.HalvedOrScaled(Dice.Roll(10, 12 + 2 * (cast.Rank - 6)), degree);
+            int amount = Healing.HalvedOrScaled(Dice.Roll(10, 12 + 2 * (cast.Rank - 6)) + cast.Surge(target), degree);
             int dealt = DealDamage(cast.Caster, target, amount, "untyped", degree == DegreeOfSuccess.CriticalFailure);
             return $"{text}; Fortitude: {DegreeName(degree)}, obrażenia: {dealt}";
         }
@@ -229,7 +229,7 @@ namespace Tracefinder.Combat
         private string Execute(Cast cast, Combatant target)
         {
             Check.Result save = RollSave(target, SaveType.Fortitude, cast.Dc, cast.Spell, cast.Rank);
-            int amount = Healing.HalvedOrScaled(70 + 10 * (cast.Rank - 7), save.Degree);
+            int amount = Healing.HalvedOrScaled(70 + 10 * (cast.Rank - 7) + cast.Surge(target), save.Degree);
             string type = target.IsUndead ? "vitality" : "void";
             int dealt = DealDamage(cast.Caster, target, amount, type, save.Degree == DegreeOfSuccess.CriticalFailure);
             return $"{target.Name} {DegreeName(save.Degree)}, obrażenia: {dealt} ({DamageTypes.DisplayName(type)})";
@@ -245,7 +245,7 @@ namespace Tracefinder.Combat
             foreach (Combatant unit in SpellTargets(cast, null).Where(u => u != cast.Caster))
             {
                 Check.Result save = RollSave(unit, SaveType.Reflex, cast.Dc, cast.Spell, cast.Rank, AreaCoverBonus(cast.Caster.Position, unit, SaveType.Reflex, cast.Caster));
-                int dealt = DealDamage(cast.Caster, unit, Healing.HalvedOrScaled(amount, save.Degree), type, save.Degree == DegreeOfSuccess.CriticalFailure);
+                int dealt = DealDamage(cast.Caster, unit, Healing.HalvedOrScaled(amount + cast.Surge(unit), save.Degree), type, save.Degree == DegreeOfSuccess.CriticalFailure);
                 parts.Add($"{unit.Name} {DegreeName(save.Degree)}, obrażenia: {dealt} ({DamageTypes.DisplayName(type)})");
             }
             return parts.Count > 0 ? string.Join("; ", parts) : "nikt nie jest w obszarze";
@@ -279,11 +279,11 @@ namespace Tracefinder.Combat
         }
 
         // Zdejmuje z sojusznika najsilniejszy efekt wroga, a z wroga najsilniejszy efekt jego strony
-        private string Dispel(Cast cast, Combatant target)
+        private string Dispel(Cast cast, Combatant target, Check.Result rolled = null)
         {
             bool ally = target.Side == cast.Caster.Side;
             ActiveEffect effect = Dispellable(target, ally);
-            Check.Result roll = Check.Roll(cast.Attack, effect.Dc);
+            Check.Result roll = rolled ?? Check.Roll(cast.Attack, effect.Dc);
             int reach = roll.Degree switch
             {
                 DegreeOfSuccess.CriticalSuccess => cast.Rank + 3,

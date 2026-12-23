@@ -358,7 +358,7 @@ namespace Tracefinder.UI
             Spell spell = SelectedSpell();
             if (spell == null || _encounter.Current is not PlayerCombatant player)
                 return;
-            foreach (int rank in player.Core.CastingRanks(spell, player.ClassStats))
+            foreach (int rank in _encounter.CastingRanks(player, spell))
                 ranks.AddItem(RankText(player, spell, rank), rank);
             RebuildSpellChoices();
         }
@@ -803,7 +803,7 @@ namespace Tracefinder.UI
             if (_mode == Mode.Spell)
             {
                 Spell spell = SelectedSpell();
-                if (spell == null || !unit.Actions.CanUseMainAction(SelectedActions()) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
+                if (spell == null || !unit.Actions.CanUseMainAction(_encounter.SpellCost(spell, SelectedActions())) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
                     _mode = Mode.None;
             }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
@@ -913,7 +913,7 @@ namespace Tracefinder.UI
             GetNode<Label>("%SpellInfo").Text = spell == null || player == null
                 ? ""
                 : $"DC {player.SpellDc}, atak {UiText.Signed(player.SpellAttack)}, {SpellText.Summary(spell, SelectedRank(), SelectedActions(), SelectedChoice())}";
-            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(SelectedActions()) && ranks.ItemCount > 0, _mode == Mode.Spell);
+            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(_encounter.SpellCost(spell, SelectedActions())) && ranks.ItemCount > 0, _mode == Mode.Spell);
         }
 
         private void SetButton(string path, bool enabled, bool pressedLook)
@@ -951,7 +951,7 @@ namespace Tracefinder.UI
             if (unit.HiddenFrom.Count > 0)
                 states.Add($"ukrycie przed: {string.Join(", ", System.Linq.Enumerable.Select(unit.HiddenFrom.Keys, c => c.Name))}");
             if (unit.Memory.Prey is { IsOut: false } prey)
-                states.Add($"zdobycz: {prey.Name}");
+                states.Add($"zdobycz: {string.Join(", ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Prepend(unit.Memory.MorePrey, prey), p => p.Name))}");
             if (unit.Memory.StratagemTarget != null)
                 states.Add($"plan ataku: {unit.Memory.StratagemTarget.Name} ({unit.Memory.StratagemRoll})");
             if (unit.Memory.AidTarget != null)

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Runtime.CompilerServices;
 
 using Tracefinder.Items;
 
@@ -92,8 +94,12 @@ namespace Tracefinder.Character
             HashCode hash = new();
             hash.Add(classStats);
             hash.Add(Level);
-            foreach (AbilityScore ability in Enum.GetValues<AbilityScore>())
-                hash.Add(GetScore(ability));
+            hash.Add(Strength);
+            hash.Add(Dexterity);
+            hash.Add(Constitution);
+            hash.Add(Intelligence);
+            hash.Add(Wisdom);
+            hash.Add(Charisma);
             hash.Add(Ancestry);
             hash.Add(Heritage);
             hash.Add(Background);
@@ -103,11 +109,19 @@ namespace Tracefinder.Character
             foreach (Feat feat in Feats)
                 hash.Add(feat);
             foreach (SkillName skill in ExtraTrainedSkills)
-                hash.Add(skill);
+                hash.Add((int)skill);
             foreach (KeyValuePair<SkillName, ProficiencyRank> increase in SkillIncreases)
-                hash.Add(increase);
+            {
+                hash.Add((int)increase.Key);
+                hash.Add((int)increase.Value);
+            }
             foreach (KeyValuePair<string, string> choice in Choices)
-                hash.Add(choice);
+            {
+                // Skrót całej pary liczyłby tylko klucz, więc zmiana wyboru nie odświeżałaby postaci.
+                // Liczy się tożsamość napisu, nie treść: to o wiele szybsze, a równy, lecz nowy napis najwyżej przeliczy postać.
+                hash.Add(RuntimeHelpers.GetHashCode(choice.Key));
+                hash.Add(choice.Value == null ? 0 : RuntimeHelpers.GetHashCode(choice.Value));
+            }
 
             int key = hash.ToHashCode();
             if (_build == null || key != _buildKey)
@@ -260,7 +274,7 @@ namespace Tracefinder.Character
 
         public int FreeSlots(int rank)
         {
-            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) + Familiar.ExtraSlots(this, OwnClass, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) + Familiar.ExtraSlots(this, OwnClass, rank) + Spellcasting.CapstoneSlots(this, OwnClass, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
         }
 
         // Jeden dodatkowy slot na rangę na zaklęcia z programu szkoły maga
@@ -312,14 +326,54 @@ namespace Tracefinder.Character
                 return ranks;
             }
             bool curriculum = Spellcasting.IsCurriculum(this, classStats, spell);
+            bool borrowed = Spellcasting.IsBorrowed(this, classStats, spell);
             int highest = SpellSlots.HighestRank(Level);
             for (int rank = highest; rank >= spell.BaseRank; rank--)
             {
                 bool font = rank == highest && IsFontSpell(spell) && FreeFontSlots(classStats) > 0;
-                if (font || FreeSlots(rank) > 0 || (curriculum && FreeCurriculumSlots(classStats, rank) > 0))
+                if (borrowed)
+                {
+                    if (BonusSlotKey(spell, rank, classStats) != null)
+                        ranks.Add(rank);
+                    continue;
+                }
+                if (font || BonusSlotKey(spell, rank, classStats) != null || FreeSlots(rank) > 0 || (curriculum && FreeCurriculumSlots(classStats, rank) > 0))
                     ranks.Add(rank);
             }
             return ranks;
+        }
+
+        // Dodatkowe rzucenie raz na dzień z feata, ograniczone do niektórych zaklęć albo rang; null, gdy żadne nie pasuje
+        private string BonusSlotKey(Spell spell, int rank, ClassStats classStats)
+        {
+            CharacterBuild build = Build(classStats);
+            int highest = SpellSlots.HighestRank(Level);
+            bool Free(string key, bool fits) => fits && UsedToday("slot:" + key) == 0;
+            foreach (string feat in Spellcasting.EvolutionSpells.Keys)
+            {
+                if (build.Has(feat) && Free(feat, rank == highest && Spellcasting.EvolutionSpells[feat].Contains(spell.Name)))
+                    return "slot:" + feat;
+            }
+            if (build.Has("Gifted Power") && Free("Gifted Power", rank == highest && Spellcasting.IsGranted(this, classStats, spell)))
+                return "slot:Gifted Power";
+            if (build.Has("Ceremonial Knife") && Free("Ceremonial Knife", rank <= Level / 2 - 2 && EquippedWeapon?.Template.Group == WeaponGroup.Knife))
+                return "slot:Ceremonial Knife";
+            // Siphon Power: zaklęcie od patrona albo z lekcji
+            if (build.Has("Siphon Power") && Free("Siphon Power", rank < highest && Spellcasting.IsGranted(this, classStats, spell)))
+                return "slot:Siphon Power";
+            // Te działają dopiero, gdy na randze zabraknie zwykłych slotów
+            bool reserves = build.Has("Studious Capacity") || build.Has("Divine Effusion") || build.Has("Greater Vital Evolution");
+            if (reserves && FreeSlots(rank) <= 0)
+            {
+                if (build.Has("Studious Capacity") && Free("Studious Capacity", rank < highest))
+                    return "slot:Studious Capacity";
+                foreach (string feat in new[] { "Divine Effusion", "Greater Vital Evolution" })
+                {
+                    if (build.Has(feat) && Free(feat + rank, Enumerable.Range(1, SpellSlots.MaxRank).Sum(r => UsedToday($"slot:{feat}{r}")) < 2))
+                        return $"slot:{feat}{rank}";
+                }
+            }
+            return build.Has("Scroll Adept") && Free("Scroll Adept" + rank, rank == highest - 2 || rank == highest - 3) ? "slot:Scroll Adept" + rank : null;
         }
 
         public void ConsumeSlot(Spell spell, int rank, ClassStats classStats)
@@ -329,6 +383,11 @@ namespace Tracefinder.Character
             if (spell.IsFocus)
             {
                 FocusSpent++;
+                return;
+            }
+            if (BonusSlotKey(spell, rank, classStats) is string bonus)
+            {
+                UseToday(bonus);
                 return;
             }
             if (rank == SpellSlots.HighestRank(Level) && IsFontSpell(spell) && FreeFontSlots(classStats) > 0)

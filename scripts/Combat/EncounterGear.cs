@@ -79,7 +79,7 @@ namespace Tracefinder.Combat
 
         private static bool RaisesShield(Combatant unit, string rule) => unit is PlayerCombatant { ShieldRaised: true, HasShield: true } player && player.Core.Shield.Follows(rule);
 
-        private static IEnumerable<string> StrikeTags(Combatant attacker, StrikeOption strike, StrikeResult result = null) => attacker.ModifiersOf("tag").SelectMany(m => m.Stats).Concat(strike.RuneSource?.DamageTags ?? []).Concat(result?.Ammo?.Ammo.Rule == "ghost" ? ["ghost-touch"] : []).Distinct();
+        private IEnumerable<string> StrikeTags(Combatant attacker, StrikeOption strike, StrikeResult result = null) => attacker.ModifiersOf("tag").SelectMany(m => m.Stats).Concat(strike.RuneSource?.DamageTags ?? []).Concat(result?.Ammo?.Ammo.Rule == "ghost" ? ["ghost-touch"] : []).Concat(FaithTags(attacker)).Concat(attacker is MonsterCombatant ? new[] { "holy", "unholy" }.Where(attacker.HasTrait) : []).Distinct();
 
         // Lodestone Shield ściąga na siebie strzał w sojusznika obok; trafienie od razu blokuje tarczą
         private Combatant DrawnTo(Combatant attacker, Combatant target)
@@ -249,7 +249,7 @@ namespace Tracefinder.Combat
                 return 0;
             bool area = spell.Area != null || spell.Aura > 0;
             int bonus = 0;
-            if (!area && RaisesShield(unit, "spellguard"))
+            if (!area && RaisesShield(unit, "spellguard") || player.ShieldRaised && player.HasShield && player.Knows("Emblazon Antimagic"))
                 bonus = player.ShieldAcBonus;
             else if (!area && player.Core.EquippedWeapon?.Follows("spellguard") == true | player.Core.OffHandWeapon?.Follows("spellguard") == true && unit.Effects.Any(e => e.Name is "Parry" or "Twin Parry"))
                 bonus = 1;
@@ -262,7 +262,8 @@ namespace Tracefinder.Combat
         private void BlockSpell(Combatant unit, Spell spell, List<DamagePart> parts, List<string> texts)
         {
             int total = parts.Sum(p => p.Amount);
-            if (total <= 0 || spell.Area != null || spell.Aura > 0 || !RaisesShield(unit, "block-spells") || !CanBlock(unit))
+            bool guarded = spell.Area == null && spell.Aura == 0 && RaisesShield(unit, "block-spells");
+            if (total <= 0 || !guarded && !unit.Knows("Emblazon Antimagic") || !CanBlock(unit))
                 return;
             string extras = "";
             int stopped = total - TryShieldBlock(unit, total, ref extras);
@@ -335,7 +336,7 @@ namespace Tracefinder.Combat
         // Second Chance: Breath of Life z pancerza, gdy postać ma umrzeć
         private bool SecondChance(Combatant unit)
         {
-            if (StoneDelaysDeath(unit))
+            if (StoneDelaysDeath(unit) || Revivify(unit))
                 return true;
             if (!unit.Health.IsDead || unit is not PlayerCombatant player || !player.Core.GearFollows("second-chance") || player.Core.UsedToday("second-chance") > 0)
                 return false;

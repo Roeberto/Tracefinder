@@ -76,7 +76,7 @@ namespace Tracefinder.Combat
                 Caster = player, Item = item, Spell = item.Effect, Rank = item.SpellRank, Actions = 1, Point = target.Position, Dc = item.Dc,
                 Choice = item.Effect.Choices.FirstOrDefault()?.Value
             };
-            string text = Affect(cast, target, 0) + FieldBenefit(player, target, item, infused);
+            string text = Affect(cast, target, 0) + FieldBenefit(player, target, item, infused) + ElixirExtras(player, target, item, infused);
             player.Memory.LastAction = "Item";
             ActionResult result = Done($"{player.Name} {(drinks ? "pije" : target == player ? "używa" : "podaje")} {item.Name}: {text}.");
             ReportFallen();
@@ -102,12 +102,12 @@ namespace Tracefinder.Combat
 
         private static StrikeOption BombStrike(PlayerCombatant player, Consumable bomb, string type)
         {
-            int range = Math.Max(bomb.RangeFeet, player.Knows("Far Lobber") ? 30 : 0);
+            int range = Math.Max(bomb.RangeFeet, player.Knows("Uncanny Bombs") ? 60 : player.Knows("Far Lobber") ? 30 : 0);
             CarriedWeapon weapon = bomb.AsWeapon(range);
             return new StrikeOption(bomb.Name, weapon.Template, weapon, null, type ?? bomb.Bomb.Type, FixedDice: true);
         }
 
-        public static int BombCost(Combatant unit) => unit.Knows("Quick Bomber") ? 1 : 2;
+        public static int BombCost(Combatant unit) => unit.Knows("Quick Bomber") && unit.Memory.Additive != MegaBomb ? 1 : 2;
 
         // Fiolkę bomber może zmienić na zimno, elektryczność albo ogień
         public static IReadOnlyList<string> VialTypes(Combatant unit) => unit.Knows("Bomber") ? ["acid", "cold", "electricity", "fire"] : ["acid"];
@@ -125,6 +125,8 @@ namespace Tracefinder.Combat
                 return $"{bomb.Name} działa tylko na nieumarłych.";
             if (target != null && bomb.Bomb.OnlyTrait != null && !target.HasTrait(bomb.Bomb.OnlyTrait))
                 return $"{bomb.Name} rani tylko istoty z cechą {bomb.Bomb.OnlyTrait}.";
+            if (target != null && player.Memory.Additive == MegaBomb && BattleGrid.DistanceFeet(player, target) > MegaBombFeet)
+                return "Mega Bomb sięga najwyżej 60 stóp.";
             return StrikeRefusal(player, target, BombStrike(player, bomb, null));
         }
 
@@ -150,6 +152,9 @@ namespace Tracefinder.Combat
                 return Done($"{player.Name} pada, zanim rzuci {bomb.Name}.");
             bool vial = player.Core.CountOf(bomb) <= 0;
             bool infused = vial || player.Core.SpendItem(bomb);
+            string additive = infused ? player.Memory.Additive : null;
+            if (infused)
+                player.Memory.Additive = null;
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} upuszcza {bomb.Name}; bomba przepada.");
 
@@ -157,12 +162,20 @@ namespace Tracefinder.Combat
             StrikeOption strike = BombStrike(player, bomb, type);
             string damageType = strike.EnergyType;
             int splash = SplashOf(player, bomb);
+            if (additive == MegaBomb)
+            {
+                string blast = Detonate(player, target, bomb, strike, splash);
+                AfterAttack();
+                return Done($"{player.Name} rzuca {bomb.Name} jako Mega Bomb: {blast}.");
+            }
             bool lit = data.IgnitionDc == 0 || Dice.Roll(Dice.DiceSize.D20, 1) >= data.IgnitionDc;
             StrikeResult result = MakeStrike(player, target, strike, new StrikeSpec
             {
                 DamageModifier = bomb.FlatDamage,
                 NoDamage = data.Formula == null || !lit,
                 Splash = new DamagePart(splash, damageType),
+                SeesConcealed = player.Knows("Uncanny Bombs") && ConcealmentDc(player, target) == ConcealedDc,
+                BypassResistance = additive == ExploitiveBomb ? player.Level : 0,
                 UseHeroPoint = useHeroPoint
             });
             string extra = lit || !result.Hit ? "" : " Oliwa się nie zapala.";
@@ -171,6 +184,8 @@ namespace Tracefinder.Combat
                 extra += Splash(player, target, bomb, splash, damageType, result.Hit);
             if (result.Hit && !target.IsOut)
                 extra += BombEffects(player, target, bomb, result.Critical, infused);
+            if (result.Roll != null)
+                extra += AdditiveEffect(player, target, additive, result.Hit);
             player.Memory.LastAction = "Strike";
             return FinishStrike(player, result, extra);
         }
@@ -191,6 +206,7 @@ namespace Tracefinder.Combat
             int feet = player.Knows("Expanded Splash") ? 2 * SplashFeet : SplashFeet;
             List<Combatant> near = _order.Where(c => c != target && !c.IsOut && BattleGrid.DistanceFeet(c, target) <= feet
                 && Grid.HasLineOfSight(target, c)).ToList();
+            near = AimSplash(player, target, near);
             // Bomber ogranicza rozbryzg do celu, gdy ucierpiałby ktoś swój
             if (player.Knows("Bomber") && near.Any(c => c.Side == player.Side))
                 near.Clear();
@@ -316,7 +332,7 @@ namespace Tracefinder.Combat
             {
                 c.Target.Memory.UsedThisFight.Add("coagulant");
                 int healed = c.Encounter.HealUnit(c.Target, DiceFormula.Roll(ItemCatalog.VialFor(c.Unit.Level).Bomb.Formula), false);
-                return c.Encounter.Done($"{c.Unit.Name} rzuca leczniczą fiolkę: {c.Target.Name} odzyskuje {healed} HP.");
+                return c.Encounter.Done($"{c.Unit.Name} rzuca leczniczą fiolkę: {c.Target.Name} odzyskuje {healed} HP.{Soothe(c.Unit, c.Target)}");
             }
         };
 
@@ -351,6 +367,14 @@ namespace Tracefinder.Combat
             bool infused = player.Core.SpendItem(poison);
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} rozlewa truciznę; przedmiot przepada.");
+            // Double Poison. Uproszczenie: obie trucizny działają osobno, przy niższym z dwóch DC.
+            if (player.Knows("Double Poison") && weapon.Poison is Consumable first && weapon.SecondPoison == null && Math.Max(first.ItemLevel, poison.ItemLevel) <= player.Level - 2)
+            {
+                weapon.SecondPoison = poison;
+                weapon.PoisonDc = Math.Min(weapon.PoisonDc, infused && player.Knows("Powerful Alchemy") ? Math.Max(poison.Dc, player.ClassDc) : poison.Dc);
+                return Done($"{player.Name} dokłada na {weapon.Name}: {poison.Name} (DC {weapon.PoisonDc}).");
+            }
+            weapon.SecondPoison = null;
             weapon.Poison = poison;
             weapon.PoisonDc = infused && player.Knows("Powerful Alchemy") ? Math.Max(poison.Dc, player.ClassDc) : poison.Dc;
             return Done($"{player.Name} pokrywa {weapon.Name}: {poison.Name} (DC {weapon.PoisonDc}).");
@@ -360,29 +384,44 @@ namespace Tracefinder.Combat
         private string WeaponPoisonAfter(Combatant attacker, Combatant target, StrikeOption strike, StrikeResult result)
         {
             CarriedWeapon weapon = strike.Carried;
-            if (weapon?.Poison == null || !result.HitForDamage && result.Degree != DegreeOfSuccess.CriticalFailure)
+            bool blowgun = weapon?.Template.Name.Contains("Blowgun") == true && attacker.Knows("Blowgun Poisoner");
+            if (weapon?.Poison == null || !result.HitForDamage && !(blowgun && result.Hit) && result.Degree != DegreeOfSuccess.CriticalFailure)
                 return "";
             Consumable poison = weapon.Poison;
-            weapon.Poison = null;
+            // Sticky Poison: płaski test pozwala truciźnie zostać. Uproszczenie: po trafieniu zostaje bez limitu czasu.
+            bool stays = attacker.Knows("Sticky Poison") && Dice.Roll(Dice.DiceSize.D20, 1) >= (result.Hit ? 17 : 5);
+            Consumable second = weapon.SecondPoison;
+            if (!stays)
+                weapon.Poison = weapon.SecondPoison = null;
+            string left = stays ? $" {poison.Name} zostaje na broni." : "";
             if (!result.Hit)
-                return $" {poison.Name} spływa z ostrza.";
-            return target.IsOut ? "" : ExposeTo(attacker, target, poison, weapon.PoisonDc);
+                return stays ? left : $" {poison.Name} spływa z ostrza.";
+            int caught = result.OffGuard && attacker.Knows("Pinpoint Poisoner") ? 2 : 0;
+            string text = target.IsOut ? "" : ExposeTo(attacker, target, poison, weapon.PoisonDc, caught, blowgun && result.Critical);
+            if (second != null && !target.IsOut)
+                text += ExposeTo(attacker, target, second, weapon.PoisonDc, caught, blowgun && result.Critical);
+            return text + left;
         }
 
-        private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc)
+        private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc, int caught = 0, bool worse = false)
         {
             // Toksykolog zatruwa też odpornych, ale kwasem; tu wystarcza, że trucizna w ogóle działa
             bool toxic = poison.Traits.Contains("poison") || !poison.Traits.Contains("disease") && !poison.Traits.Contains("curse");
             if (toxic ? target.IsImmune("poison") : poison.Traits.Any(t => target.IsImmune(t) || target.HasImmunity(t)))
                 return $" {target.Name} nie reaguje na {(toxic ? "truciznę" : poison.Name)}.";
-            DegreeOfSuccess degree = PoisonSave(source, target, poison, dc);
+            // Kara do pierwszego rzutu to po prostu wyższe DC
+            DegreeOfSuccess degree = PoisonSave(source, target, poison, dc + caught);
+            if (worse)
+                degree = Check.Shift(degree, -1);
+            if (degree == DegreeOfSuccess.Success && source?.Knows("Pernicious Poison") == true)
+                return $" {poison.Name}: {DegreeName(degree)}, ale rozbryzg trucizny zadaje {DealDamage(source, target, poison.ItemLevel, "poison")}.";
             if (degree >= DegreeOfSuccess.Success)
                 return $" {poison.Name}: {DegreeName(degree)}, bez skutku.";
             int stages = degree == DegreeOfSuccess.CriticalFailure ? 2 : 1;
             Affliction affliction = target.Afflictions.FirstOrDefault(a => a.Item == poison);
             if (affliction == null)
             {
-                affliction = new Affliction { Item = poison, Source = source, Dc = dc, RoundsLeft = poison.MaxRounds };
+                affliction = new Affliction { Item = poison, Source = source, Dc = dc, RoundsLeft = poison.MaxRounds + (source?.Knows("Tenacious Toxins") == true ? 1 : 0) };
                 target.Afflictions.Add(affliction);
             }
             return " " + EnterStage(target, affliction, affliction.Stage + stages);
@@ -390,7 +429,7 @@ namespace Tracefinder.Combat
 
         private DegreeOfSuccess PoisonSave(Combatant source, Combatant target, Consumable poison, int dc)
         {
-            DegreeOfSuccess degree = AbilitySave(source, target, SaveType.Fortitude, dc, false, "poison").Degree;
+            DegreeOfSuccess degree = ResistPoison(source, target, dc);
             return poison.Traits.Contains("incapacitation") && target.Level > Math.Max(poison.ItemLevel, source is MonsterCombatant ? source.Level : 0) ? Check.Shift(degree, 1) : degree;
         }
 
@@ -574,9 +613,10 @@ namespace Tracefinder.Combat
         private static bool HasParryWeapon(Combatant unit) => unit.Strikes.Any(s => s.Carried != null && s.Weapon.HasTrait<ParryTrait>());
 
         // Cios jedną bronią, potem drugą. sharedPenalty: oba z tą samą karą MAP, a drugi z -2, gdy broń nie jest agile.
-        private ActionResult StrikeWithBoth(ActionContext c, bool sharedPenalty, bool secondOffGuard = false)
+        private ActionResult StrikeWithBoth(ActionContext c, bool sharedPenalty, bool secondOffGuard = false, bool separate = false)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
+            _twinHits = false;
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, StrikeSpec.Plain);
             StrikeOption other = OtherHand(c.Unit, c.Strike);
             if (c.Unit.IsOut || other == null || StrikeRefusal(c.Unit, c.Target, other) != null)
@@ -586,8 +626,11 @@ namespace Tracefinder.Combat
                 AttacksBefore = sharedPenalty ? before : null,
                 AttackModifier = sharedPenalty && !other.Weapon.HasTrait<AgileTrait>() ? -2 : 0,
                 OffGuard = secondOffGuard,
-                SkipsResistance = !secondOffGuard && first.HitForDamage
+                SkipsResistance = !secondOffGuard && !separate && first.HitForDamage
             });
+            if (sharedPenalty && c.Unit.Stance?.Feat == GracefulPoise && other.Weapon.HasTrait<AgileTrait>())
+                c.Unit.Actions.ForgetAttack();
+            _twinHits = first.HitForDamage && second.HitForDamage;
             return FinishPair(c, first, second);
         }
 
@@ -630,6 +673,11 @@ namespace Tracefinder.Combat
                 roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
                 extras += " Ostrze Keen.";
             }
+            if (roll.Natural == 19 && roll.Degree == DegreeOfSuccess.Success && attacker.Knows("Savage Critical") && IsLegendary(attacker, strike.Weapon))
+            {
+                roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
+                extras += " Savage Critical.";
+            }
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
             {
                 extras += " Cel jest odporny na trafienia krytyczne.";
@@ -649,7 +697,7 @@ namespace Tracefinder.Combat
         private static IEnumerable<Rune> RunesOn(Combatant attacker, StrikeOption strike, Combatant target)
         {
             IEnumerable<Rune> runes = strike.RuneSource?.ActiveRunes ?? [];
-            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Prey == target ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
+            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Hunts(target) ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
         }
 
         private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target, Consumable ammo = null)
@@ -847,7 +895,7 @@ namespace Tracefinder.Combat
         [
             Feat("Double Slice", 2, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, true)),
             Feat("Twin Takedown", 1, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, false), flourish: true, prey: true),
-            Feat("Twin Feint", 2, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, false, true)),
+            Feat("Twin Feint", 2, StrikeNeed.TwoWeapons, c => c.Encounter.TwinFeint(c)),
             Feat("Twin Parry", 1, StrikeNeed.TwoWeapons, c =>
             {
                 int bonus = HasParryWeapon(c.Unit) ? 2 : 1;

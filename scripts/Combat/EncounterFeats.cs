@@ -18,6 +18,10 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> Overwhelmed { get; } = new(); // krytyczna porażka rzutu obronnego
         public List<Combatant> Healed { get; } = new();
         public Combatant Target { get; init; }
+        public int Actions { get; init; }
+        public GridPos Point { get; init; }
+        public bool OwnPower { get; init; } // ze slotu albo punktu skupienia, a nie z przedmiotu
+        public bool Blood { get; set; } // poruszyło magię krwi
         public string Shape { get; init; } // akcja tuż przed zaklęciem, która je zmienia
     }
 
@@ -26,7 +30,7 @@ namespace Tracefinder.Combat
     {
         private const string CurseName = "Klątwa wyroczni";
         private static readonly string[] EnergyTypes = ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"];
-        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature"];
+        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature", InviteName, "Dragon's Rage Wings", "Giant's Lunge", "Perfect Clarity", WrathName];
         private static readonly Spell RageBreath = new() { Name = "Dragon's Rage Breath", Area = new SpellArea { Shape = "cone", Feet = 30 } };
 
         // ---------- katalog ----------
@@ -43,11 +47,11 @@ namespace Tracefinder.Combat
         private static bool IsMeleeWeaponWith(StrikeOption strike, Func<Equipment.Weapon, bool> fits) => strike != null && fits(strike.Weapon);
 
         // Akcja z cechą cursebound: po użyciu klątwa rośnie, a przy najwyższej wartości nie da się jej użyć
-        private static CombatAction Cursed(string name, int cost, Func<ActionContext, ActionResult> run, Func<ActionContext, string> refusal = null, ActionTarget target = ActionTarget.None, int range = 0, bool oncePerTurn = false, bool concentrate = false)
+        private static CombatAction Cursed(string name, int cost, Func<ActionContext, ActionResult> run, Func<ActionContext, string> refusal = null, ActionTarget target = ActionTarget.None, int range = 0, bool oncePerTurn = false, bool concentrate = false, string feat = null)
         {
             return new CombatAction
             {
-                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Target = target, RangeFeet = range, OncePerTurn = oncePerTurn, Concentrate = concentrate, Summary = FeatList.Summaries[name],
+                Name = name, Requires = feat ?? name, Group = ActionGroup.Class, Cost = cost, Target = target, RangeFeet = range, OncePerTurn = oncePerTurn, Concentrate = concentrate, Summary = FeatList.Summaries[feat ?? name],
                 Refusal = c => c.Player.Core.Cursebound >= MaxCurse(c.Player) ? "Klątwa jest już na najwyższym poziomie." : refusal?.Invoke(c),
                 Run = c =>
                 {
@@ -59,11 +63,11 @@ namespace Tracefinder.Combat
         }
 
         // Zmiana następnego zaklęcia: sprawdza ją dopiero rzucanie, po nazwie ostatniej akcji
-        private static CombatAction Spellshape(string name)
+        private static CombatAction Spellshape(string name, int cost = 1)
         {
             return new CombatAction
             {
-                Name = name, Requires = name, Group = ActionGroup.Class, Concentrate = true, Summary = FeatList.Summaries[name],
+                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Concentrate = true, Shapes = true, Summary = FeatList.Summaries[name],
                 Run = c => c.Encounter.Done($"{c.Unit.Name} przygotowuje zaklęcie: {name}.")
             };
         }
@@ -113,13 +117,7 @@ namespace Tracefinder.Combat
                 c.Unit.GainTemporaryHp(amount, c.Unit.Effects.First(e => e.Name == Combatant.RageName));
                 return c.Encounter.Done($"{c.Unit.Name} odzyskuje wigor: tymczasowe HP {c.Unit.TemporaryHp}.");
             }, rage: true, concentrate: true, target: ActionTarget.None),
-            Feat("Thrash", 1, StrikeNeed.Unarmed, c =>
-            {
-                Combatant target = c.Unit.Held;
-                (int rage, _) = c.Encounter.RageDamage(c.Player, c.Strike);
-                int amount = Math.Max(c.Player.Core.ComputeDamageBonus(c.Strike.Weapon) + rage, 1);
-                return c.Encounter.Done($"{c.Unit.Name} szarpie {target.Name}: {c.Encounter.BasicSave(c.Unit, target, SaveType.Fortitude, c.Player.ClassDc, amount, "bludgeoning")}.");
-            }, rage: true, target: ActionTarget.None, refusal: c => c.Unit.Held == null ? "Trzeba kogoś trzymać." : null),
+            Feat("Thrash", 1, StrikeNeed.Unarmed, c => c.Encounter.Thrash(c, false), rage: true, target: ActionTarget.None, refusal: c => c.Unit.Held == null ? "Trzeba kogoś trzymać." : null),
             Feat("Dragon's Rage Breath", 2, StrikeNeed.None, c => c.Encounter.RageBreathAt(c), rage: true, concentrate: true, range: 30, refusal: c =>
                 !c.Unit.Knows("Dragon Instinct") ? "Potrzebny jest Dragon Instinct." : OncePerFight(c, "Dragon's Rage Breath")),
             Feat("Spirits' Interference", 1, StrikeNeed.None, c =>
@@ -132,10 +130,10 @@ namespace Tracefinder.Combat
             Feat("Giant's Stature", 1, StrikeNeed.None, c =>
             {
                 ActiveEffect giant = Timed("Giant's Stature", c.Unit, EffectEnd.SourceTurnStart, Math.Max(c.Encounter.RageRoundsLeft(c.Unit), 1));
-                giant.Modifiers.Add(new EffectModifier("reach", [], 5));
+                giant.Modifiers.Add(new EffectModifier("reach", [], c.Unit.Knows("Titan's Stature") ? 10 : 5));
                 giant.Conditions[Condition.Clumsy] = 1;
                 c.Unit.AddEffect(giant);
-                return c.Encounter.Done($"{c.Unit.Name} rośnie: zasięg większy o 5 stóp.");
+                return c.Encounter.Done($"{c.Unit.Name} rośnie: zasięg większy o {giant.Modifiers[0].Value} stóp.");
             }, rage: true, target: ActionTarget.None, refusal: c => c.Unit.Effects.Any(e => e.Name == "Giant's Stature") ? "Ta postać już urosła." : null),
             Feat("Oversized Throw", 2, StrikeNeed.None, c => c.Encounter.OversizedThrow(c), rage: true, range: 120, refusal: c => HasFreeHand(c.Player) ? null : "Potrzebna jest wolna ręka."),
             Feat("Disarming Assault", 1, StrikeNeed.Melee, c =>
@@ -435,7 +433,9 @@ namespace Tracefinder.Combat
             c.Player.Core.ConsumeSlot(spell, rank, c.Player.ClassStats);
             return StrikeAction(c, StrikeSpec.Plain, r =>
             {
-                if (!r.Hit || c.Target.IsOut)
+                if (!r.Hit)
+                    return Rebound(c.Player, c.Target, spell, rank);
+                if (c.Target.IsOut)
                     return "";
                 int dealt = DealDamage(c.Unit, c.Target, Dice.Roll(Dice.DiceSize.D8, rank) * (r.Critical ? 2 : 1), c.Target.IsUndead ? "vitality" : "void", r.Critical);
                 return $" {spell.Name} rangi {rank} przepływa przez cios: {dealt} obrażeń.";
@@ -493,6 +493,11 @@ namespace Tracefinder.Combat
 
         private void DeepenCurse(PlayerCombatant unit)
         {
+            if (unit.Memory.LastAction == "Forestall Curse")
+            {
+                Write($"{unit.Name}: klątwa powstrzymana.");
+                return;
+            }
             unit.Core.Cursebound = Math.Min(unit.Core.Cursebound + 1, MaxCurse(unit));
             ApplyCurse(unit);
             Write($"{unit.Name}: klątwa {unit.Core.Cursebound}.");
@@ -508,6 +513,12 @@ namespace Tracefinder.Combat
             if (value <= 0)
                 return;
             ActiveEffect curse = Timed(CurseName, unit, EffectEnd.Never, 0);
+            if (unit.Knows("Lighter than Air"))
+            {
+                curse.Modifiers.Add(new EffectModifier("fly", [], unit.BaseSpeedFeet));
+                if (value >= 3)
+                    curse.Modifiers.Add(new EffectModifier("mod", ["speed"], 10, "status"));
+            }
             void Modify(int amount, params string[] stats) => curse.Modifiers.Add(new EffectModifier("mod", stats, amount, "status"));
             void Weak(params string[] types) => curse.Modifiers.Add(new EffectModifier("weak", types, value >= 3 ? 5 + unit.Level : 2));
             if (unit.Knows("Curse of Ancestral Meddling"))
@@ -544,6 +555,8 @@ namespace Tracefinder.Combat
                 if (value >= 2)
                     Modify(value >= 4 ? -2 : -1, "saves.magic");
             }
+            if (unit.Knows("Water Walker"))
+                curse.Modifiers.Add(new EffectModifier(WaterWalkKind, [], 1));
             if (!curse.IsEmpty)
                 unit.AddEffect(curse);
         }
@@ -663,6 +676,7 @@ namespace Tracefinder.Combat
 
         private void StartTurnFeats(Combatant unit)
         {
+            SwallowSpite(unit);
             // Płomienie wyroczni gasną tylko razem z klątwą
             if (Suffers(unit, "Curse of Engulfing Flames"))
                 unit.Persistent["fire"] = new PersistentDamage("fire", ((PlayerCombatant)unit).Core.Cursebound.ToString());

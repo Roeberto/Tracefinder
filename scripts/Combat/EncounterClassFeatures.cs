@@ -53,10 +53,15 @@ namespace Tracefinder.Combat
         private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
         {
             Talisman medallion = BraceAgainstFear(target, save, against.Contains("fear"));
-            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0), dc);
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0) + SaveInsight(source, target), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
-            roll = Steadied(medallion, roll);
-            roll = UpgradeSave(target, save, roll, false);
+            roll = ForeseeMind(target, Steadied(medallion, roll), against.Contains("mental"));
+            roll = UpgradeSave(target, save, Metabolize(target, save, roll), against.Contains("fear"));
+            Embolden(target, save, roll, against.Contains("fear"));
+            if (save == SaveType.Will)
+                roll = BurnRage(target, roll);
+            if (source == null || source.Side != target.Side)
+                roll = DefySave(target, roll);
             if (incapacitation && target.Level > source.Level)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
             return roll;
@@ -92,13 +97,17 @@ namespace Tracefinder.Combat
             bool leavesStance = false;
             roll = NudgeFate(unit, roll);
             string name = unit.Knows("Charmed Life") ? "Charmed Life" : againstSpell && unit.Knows("Divine Grace") ? "Divine Grace"
-                : save == SaveType.Reflex && unit.Knows("Nimble Roll") ? "Nimble Roll" : null;
+                : save == SaveType.Reflex && unit.Knows("Nimble Roll") ? "Nimble Roll" : save == SaveType.Reflex && unit.Knows("Flashy Roll") ? "Flashy Roll" : null;
             if (name == null && save == SaveType.Reflex && unit.Stance != null && unit.Knows("Prevailing Position"))
                 (name, leavesStance) = ("Prevailing Position", true);
             if (name == null || !CanReact(unit, evenRestrained: true))
                 return roll;
             Check.Result better = Check.Evaluate(roll.Natural, roll.Total + (leavesStance ? 4 : 2), roll.Dc);
-            if (better.Degree <= roll.Degree)
+            // Incredible Luck: dwa rzuty, więc reakcja odpala przy każdej porażce
+            bool lucky = name == "Charmed Life" && unit.Knows("Incredible Luck (Swashbuckler)") && roll.Degree <= DegreeOfSuccess.Failure;
+            if (lucky && Check.Roll(roll.Total - roll.Natural + 2, roll.Dc) is { } second && second.Total > better.Total)
+                better = second;
+            if (!lucky && better.Degree <= roll.Degree)
                 return roll;
             unit.Actions.UseReaction();
             if (leavesStance)
@@ -124,6 +133,9 @@ namespace Tracefinder.Combat
                 HuntFavoredPrey(unit);
                 if (unit.Knows("Battle Cry") && NearestVisibleFoe(unit, 60) is Combatant shaken)
                     Write($"Battle Cry! {DemoralizeRoll(unit, shaken, 0)}");
+                PrepareMasterFeats(unit);
+                if (unit is PlayerCombatant devoted)
+                    PrepareDevotedFeats(devoted);
             }
         }
 
@@ -154,6 +166,11 @@ namespace Tracefinder.Combat
                 foreach (string type in RagingResistances(unit))
                     rage.Modifiers.Add(new EffectModifier("res", [type], resisted));
             }
+            if (unit.Knows("Adrenaline Rush"))
+                rage.Modifiers.Add(new EffectModifier("mod", ["escape"], 1, "status"));
+            if (unit.Knows("Draconic Arrogance"))
+                rage.Modifiers.Add(new EffectModifier("mod", ["saves.emotion"], 2, "status"));
+            unit.Memory.UsedThisFight.Remove("Share Rage");
             unit.AddEffect(rage);
             string healed = "";
             if (unit.Knows("Superstition Instinct") && unit.Memory.UsedThisFight.Add("superstition"))
@@ -231,6 +248,10 @@ namespace Tracefinder.Combat
                 actions.UnionWith(["Feint", "Create a Diversion"]);
             if (unit.Knows("Gymnast"))
                 actions.UnionWith(["Grapple", "Reposition", "Shove", "Trip"]);
+            if (unit.Knows("Disarming Flair"))
+                actions.Add("Disarm");
+            if (unit.Knows("Vexing Tumble"))
+                actions.Add("Vexing Tumble");
             if (unit.Knows("Rascal"))
                 actions.Add("Dirty Trick");
             if (unit.Knows("Wit"))
@@ -266,7 +287,7 @@ namespace Tracefinder.Combat
         private static bool UsesStratagem(Combatant attacker, Combatant target, Equipment.Weapon weapon, bool ranged)
         {
             return attacker is PlayerCombatant && attacker.Memory.StratagemTarget == target
-                && (ranged && weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>());
+                && FitsStratagem(attacker, weapon, ranged);
         }
 
         // Inteligencja zamiast Siły albo Zręczności, jeśli jest wyższa
@@ -297,10 +318,13 @@ namespace Tracefinder.Combat
         }
 
         // Outwit daje zdobyczy łowcy gorsze ataki na niego
-        private static int ArmorAgainst(Combatant attacker, Combatant target)
+        private int ArmorAgainst(Combatant attacker, Combatant target)
         {
             int read = target.Memory.ReadFoe == attacker ? target.Memory.ReadBonus : 0;
-            if (target.Memory.Prey != attacker || !target.Knows("Outwit"))
+            if (target.Effects.Any(e => e.Name == WardenName && e.Source == attacker))
+                read = Math.Max(read, 2);
+            read = Math.Max(read, TrapSense(attacker, target));
+            if (!target.Memory.Hunts(attacker) || !target.Knows("Outwit"))
                 return read;
             return target.Knows("Masterful Hunter (Outwit)") ? Math.Max(read, 2) : Math.Max(read, 1);
         }
@@ -313,7 +337,7 @@ namespace Tracefinder.Combat
             bool ranged = result.Thrown || weapon.Kind == WeaponKind.Ranged;
             int bonus = 0;
 
-            if (result.OffGuard && QualifiesForSneakAttack(attacker, target, weapon))
+            if ((result.OffGuard || attacker.Knows("Impossible Striker")) && QualifiesForSneakAttack(attacker, target, weapon))
             {
                 bonus += Dice.Roll(Dice.DiceSize.D6, attacker.SneakAttackDice);
                 result.SneakAttack = true;
@@ -322,11 +346,15 @@ namespace Tracefinder.Combat
             bonus += ExtraPrecision(attacker, target, weapon, result, ref extras);
             if (weapon.HasTrait<BackstabberTrait>() && result.OffGuard)
                 bonus += (strike.RuneSource?.EffectivePotency ?? 0) >= 3 ? 2 : 1;
-            if ((weapon.HasTrait<ForcefulTrait>() || strike.RuneSource?.HasTigerGrip == true) && !spec.IsReaction)
+            if ((weapon.HasTrait<ForcefulTrait>() || HasDiamondFists(attacker, weapon) || strike.RuneSource?.HasTigerGrip == true) && !spec.IsReaction)
                 bonus += Math.Min(attacksBefore, 2) * weaponDice;
             // Twin: druga taka sama broń w tej samej turze bije mocniej
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
+            bonus += Math.Max(MartialDamage(attacker, target) - attacker.CircumstanceBonus("damage"), 0);
+            typed.AddRange(ZealDamage(attacker, target));
+            typed.AddRange(GruesomeDamage(attacker, target, spec));
+            bonus += LessonDamage(attacker, target, ref extras);
             typed.AddRange(RuneDamage(attacker, strike, target, result.Ammo));
             bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
@@ -352,7 +380,7 @@ namespace Tracefinder.Combat
                 else
                     bonus += amount;
             }
-            if (player.Memory.Prey == target && player.Knows("Precision"))
+            if (player.Memory.Hunts(target) && player.Knows("Precision"))
             {
                 int hits = player.Memory.PreyHits++;
                 int dice = hits == 0 ? 1 + Steps(player.Level, 11, 19)
@@ -364,13 +392,15 @@ namespace Tracefinder.Combat
                     extras += " Precision.";
                 }
             }
-            if (player.Knows("Precise Strike") && IsPreciseWeapon(weapon, result.Thrown))
+            if (player.Knows("Precise Strike") && !spec.NoPrecise && (IsPreciseWeapon(weapon, result.Thrown) || FliesTrue(player, target, weapon, result.Thrown)))
                 bonus += PreciseStrikeDamage(player, spec.IsFinisher);
             if (stratagem && player.Knows("Strategic Strike"))
             {
-                bonus += Dice.Roll(Dice.DiceSize.D6, 1 + Steps(player.Level, 5, 9, 13, 17));
+                bonus += Dice.Roll(Dice.DiceSize.D6, StrategicDice(player.Level));
                 extras += " Strategic Strike.";
             }
+            else if (player.Knows("Ongoing Strategy") && FitsStratagem(player, weapon, ranged))
+                bonus += StrategicDice(player.Level);
             if (player.Stance?.Feat == "Point Blank Stance" && weapon.Kind == WeaponKind.Ranged && !weapon.HasTrait<VolleyTrait>()
                 && BattleGrid.DistanceFeet(player, target) <= weapon.RangeIncrement)
                 bonus += 2;
@@ -381,11 +411,13 @@ namespace Tracefinder.Combat
 
         private void AfterResolved(Combatant attacker, Combatant target, StrikeOption strike, StrikeSpec spec, bool critical, StrikeResult result, ref string extras)
         {
-            RemoveWhere(target, e => e.EndsWhenStruck && e.OffGuardTo == attacker);
+            RemoveWhere(target, e => e.EndsWhenStruck && (e.OffGuardTo ?? e.Source) == attacker);
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;
-            extras += PrickAttacker(attacker, target);
+            extras += PrickAttacker(attacker, target) + AnswerInvitation(attacker, target, result) + AfterStratagem(attacker, target, strike, result);
+            RemoveWhere(target, e => e.Name == WardenName && e.Source == attacker);
+            RemoveWhere(attacker, e => e.Name == AntagonizeName && e.Source == target);
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
             extras += WeaponPoisonAfter(attacker, target, strike, result) + AmmoAfterShot(attacker, target, strike, result) + RevealByOil(attacker, target, result);
@@ -395,6 +427,7 @@ namespace Tracefinder.Combat
                 extras += RunesAfterHit(attacker, target, strike, critical, result) + GearAfterHit(attacker, target, strike, critical, result) + TalismansAfterHit(attacker, target, strike, result);
             attacker.Memory.MissedWith = result.Hit ? null : strike.Weapon;
             bool melee = strike.Weapon.Kind == WeaponKind.Melee && !result.Thrown;
+            AfterMasterStrike(attacker, target, strike, spec, result, melee, ref extras);
 
             if (!result.Hit)
             {
@@ -402,13 +435,15 @@ namespace Tracefinder.Combat
                 OfferSidestep(attacker, target, strike, spec);
                 if (target.Knows("Extravagant Parry") && target.Effects.Any(e => e.Name == "Extravagant Parry"))
                     GainPanache(target, true);
+                if (result.Degree == DegreeOfSuccess.CriticalFailure && target is PlayerCombatant { HasBuckler: true, ShieldRaised: true } && target.Knows("Elegant Buckler"))
+                    GainPanache(target, true);
                 bool fumbled = result.Degree == DegreeOfSuccess.CriticalFailure && melee;
-                if (fumbled && target.Knows("Opportune Riposte"))
-                    _pending.Enqueue(() => { if (ReactionStrike(target, attacker, "Opportune Riposte") is { Hit: true }) GainPanache(target); });
-                else if (fumbled && target.Knows("Twin Riposte") && target.Effects.Any(e => e.Name == "Twin Parry"))
-                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Twin Riposte"));
-                else if (fumbled && target.Knows("Dueling Riposte") && target.Effects.Any(e => e.Name == "Dueling Parry"))
-                    _pending.Enqueue(() => ReactionStrike(target, attacker, "Dueling Riposte"));
+                if (InvitesRiposte(attacker, target, result, melee))
+                    _pending.Enqueue(() => Riposte(target, attacker));
+                else if (fumbled && ReadyToRiposte(target, "Twin Riposte"))
+                    _pending.Enqueue(() => WeaponRiposte(target, attacker, "Twin Riposte"));
+                else if (fumbled && ReadyToRiposte(target, "Dueling Riposte"))
+                    _pending.Enqueue(() => WeaponRiposte(target, attacker, "Dueling Riposte"));
                 return;
             }
 
@@ -428,12 +463,14 @@ namespace Tracefinder.Combat
                 attacker.Actions.GrantFreeStep();
                 extras += " Clever Gambit: darmowy krok.";
             }
+            if (critical)
+                OfferTangle(attacker, target);
             if (critical && strike.Weapon.Name == "Tiger Claw")
                 Bleed(target, "1d4");
             if (critical && (HasCriticalSpecialization(attacker, target, strike, result) || strike.RuneSource != null && Trigger(attacker, "claw", strike.RuneSource) != null))
                 extras += CriticalSpecialization(attacker, target, strike, result);
             if (result.OffGuard && attacker is PlayerCombatant rogue)
-                extras += Debilitate(rogue, target);
+                extras += Debilitate(rogue, target, critical);
         }
 
         // Cleave i You're Next: powalony wróg otwiera drogę do następnego
@@ -443,10 +480,11 @@ namespace Tracefinder.Combat
                 return;
             if (attacker.Knows("Cleave") && attacker.IsRaging)
             {
+                bool chained = _cleaving == attacker && attacker.Knows("Great Cleave");
                 Combatant next = _order.FirstOrDefault(c => c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c, fallen) <= 5 && ReadyMeleeStrike(attacker, c) != null);
                 if (next != null)
                 {
-                    _pending.Enqueue(() => ReactionStrike(attacker, next, "Cleave"));
+                    _pending.Enqueue(() => CleaveInto(attacker, next, chained));
                     return;
                 }
             }
@@ -463,12 +501,17 @@ namespace Tracefinder.Combat
         }
 
         // Debilitating Strike i Master Strike. Uproszczenie: gra sama wybiera osłabienie dla walczących wręcz, a spowolnienie dla pozostałych.
-        private string Debilitate(PlayerCombatant rogue, Combatant target)
+        private string Debilitate(PlayerCombatant rogue, Combatant target, bool critical)
         {
             string text = "";
             if (rogue.Knows("Debilitating Strike"))
             {
-                string special = RacketDebilitation(rogue, target);
+                string special = critical && rogue.Knows("Critical Debilitation") ? CripplingBlow(rogue, target) : RacketDebilitation(rogue, target);
+                if (special == null && rogue.Knows("Bloody Debilitation"))
+                {
+                    Bleed(target, "3d6");
+                    special = " Krwawienie 3k6.";
+                }
                 bool both = special == null && rogue.Knows("Double Debilitation");
                 if (special != null && !rogue.Knows("Double Debilitation"))
                     return special + MasterStrike(rogue, target);
@@ -511,7 +554,7 @@ namespace Tracefinder.Combat
             return unit.Knows("Fighter Weapon Mastery") && rank >= ProficiencyRank.Master
                 || unit.Knows("Brutality") && unit.IsRaging && weapon.Kind == WeaponKind.Melee
                 || unit.Knows("Expert Strikes") && weapon.HasTrait<UnarmedTrait>()
-                || unit.Knows("Ranger Weapon Expertise") && unit.Memory.Prey == target
+                || unit.Knows("Ranger Weapon Expertise") && unit.Memory.Hunts(target)
                 || unit.Knows("Weapon Expertise (Swashbuckler)") && rank >= ProficiencyRank.Expert
                 || unit.Knows("Weapon Tricks") && result.OffGuard && light
                 || unit.Knows("Blessed Armament")
@@ -605,14 +648,17 @@ namespace Tracefinder.Combat
         {
             if (source == null || source.Side == target.Side || source.IsOut)
                 return total;
-            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true)))
+            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true, spare: c.Memory.Reckoning || c.Memory.SpareReactions.Contains(ReflexesName))))
             {
                 if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
                     || BattleGrid.DistanceFeet(player, source) > ChampionAura(player) || BattleGrid.DistanceFeet(player, target) > ChampionAura(player))
                     continue;
                 int? changed = target == champion ? DefendSelf(player, source, total) : DefendAlly(player, source, target, total);
                 if (changed.HasValue)
+                {
+                    NoteProvocation(champion, source);
                     return changed.Value;
+                }
             }
             return total;
         }
@@ -628,7 +674,9 @@ namespace Tracefinder.Combat
                 : champion.Knows("Liberation") ? "Liberating Step" : champion.Knows("Grandeur") ? "Flash of Grandeur" : null;
             if (name == null)
                 return null;
-            champion.Actions.UseReaction();
+            if (!champion.Memory.Reckoning)
+                SpendChampionReaction(champion);
+            champion.Memory.Reckoning = false;
             int left = Math.Max(total - resistance, 0);
             string relentless = champion.Knows("Relentless Reaction") && champion.Core.AbilityModifier(AbilityScore.Charisma) is int charisma && charisma > 0 ? charisma.ToString() : null;
             string text = $"{champion.Name}: {name} chroni {ally.Name}";
@@ -637,7 +685,8 @@ namespace Tracefinder.Combat
                 case "Retributive Strike":
                     _pending.Enqueue(() =>
                     {
-                        if (ReactionStrike(champion, source, name, free: true) is { Hit: true } && relentless != null)
+                        StepIntoReach(champion, source);
+                        if (ReactionStrike(champion, source, name, new StrikeSpec { IsReaction = true, Zealous = true }, free: true) is { Hit: true } && relentless != null)
                             Bleed(source, relentless, "spirit");
                     });
                     break;
@@ -684,13 +733,13 @@ namespace Tracefinder.Combat
             int tier = Steps(champion.Level, 9, 16);
             void Grudge(int amount) => source.AddEffect(new ActiveEffect
             {
-                Name = "Gniew championa", Source = champion, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(champion), SourceDamage = (amount, "spirit")
+                Name = GrudgeName, Source = champion, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(champion), SourceDamage = (amount, "spirit")
             });
 
             int dice = ReactionDice(champion.Level);
             if (champion.Knows("Desecration"))
             {
-                champion.Actions.UseReaction();
+                SpendChampionReaction(champion);
                 int charisma = champion.Core.AbilityModifier(AbilityScore.Charisma);
                 int resistance = champion.Level / 2 + (champion.Knows("Relentless Reaction") && charisma >= 3 ? charisma : 2);
                 Grudge(1 + tier);
@@ -701,7 +750,7 @@ namespace Tracefinder.Combat
             }
             if (champion.Knows("Obedience"))
             {
-                champion.Actions.UseReaction();
+                SpendChampionReaction(champion);
                 Grudge(1 + tier);
                 if (source.IsProne || source.Health.CurrentHp > dice * 6 * 3)
                 {
@@ -722,7 +771,7 @@ namespace Tracefinder.Combat
             // Destructive Vengeance zwiększa własne obrażenia, więc tylko gdy champion to przeżyje
             if (!champion.Knows("Iniquity") || champion.Health.CurrentHp <= total + dice * 6)
                 return null;
-            champion.Actions.UseReaction();
+            SpendChampionReaction(champion);
             Grudge(2 + 2 * tier);
             int extra = Dice.Roll(Dice.DiceSize.D6, dice);
             int burned = DealDamage(champion, source, Dice.Roll(Dice.DiceSize.D6, dice) + (champion.Knows("Vicious Vengeance") ? dice : 0), "spirit");

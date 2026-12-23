@@ -22,7 +22,9 @@ namespace Tracefinder.Combat
         public List<CombatAction> KnownActions(Combatant unit)
         {
             IEnumerable<CombatAction> own = unit is MonsterCombatant monster ? MonsterActions(monster) : [];
-            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
+            // Jeden odczyt postaci na całą listę, bo każde Knows liczy skrót postaci od nowa
+            Func<string, bool> knows = unit is PlayerCombatant player ? player.Build.Has : unit.Knows;
+            return own.Concat(AllActions.Where(a => a.Sources == null || a.Sources.Any(knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)
@@ -81,7 +83,7 @@ namespace Tracefinder.Combat
         // Null oznacza, że akcję da się teraz zacząć; cel sprawdza dopiero ActionRefusal
         public string ActionUnavailable(CombatAction action, StrikeOption chosen = null)
         {
-            ActionResult refused = CheckCanAct(action.Cost);
+            ActionResult refused = CheckCanAct(State == EncounterState.InProgress ? PriceOf(action, Current) : action.Cost);
             if (refused != null)
                 return refused.Message;
             Combatant unit = Current;
@@ -104,11 +106,11 @@ namespace Tracefinder.Combat
                 return "Ta akcja wymaga wcześniejszego ataku w tej turze.";
             if (action.RageOnly && !unit.IsRaging)
                 return "Ta akcja działa tylko w szale.";
-            if (action.Concentrate && !action.RageOnly && unit.IsRaging && !(action.Name == "Demoralize" && unit.Knows("Raging Intimidation")))
+            if (action.Concentrate && !action.RageOnly && unit.IsRaging && !unit.HasModifier(ClarityKind) && !(action.Name == "Demoralize" && unit.Knows("Raging Intimidation")))
                 return "W szale nie można używać akcji wymagających skupienia.";
             if (action.OncePerTurn && unit.Memory.UsedThisTurn.Contains(action.Name))
                 return "Raz na turę.";
-            if (action.OnPrey && (unit.Memory.Prey == null || unit.Memory.Prey.IsOut))
+            if (action.OnPrey && !unit.Memory.HasLivingPrey)
                 return "Najpierw wyznacz zdobycz (Hunt Prey).";
             ActionContext context = ContextFor(action, null, chosen);
             if (attacks && context.Strike == null)
@@ -146,7 +148,7 @@ namespace Tracefinder.Combat
             {
                 return "Celem musi być przeciwnik.";
             }
-            if (action.OnPrey && unit.Memory.Prey != target)
+            if (action.OnPrey && !unit.Memory.Hunts(target))
                 return "Celem musi być zdobycz.";
             if (action.Need != StrikeNeed.None && action.RangeFeet == 0)
                 return StrikeRefusal(unit, target, context.Strike);
@@ -177,7 +179,7 @@ namespace Tracefinder.Combat
             if (action.PaysItself)
                 return action.Run(context);
             Combatant unit = context.Unit;
-            unit.Actions.UseMainAction(action.Cost);
+            Pay(action, unit);
             unit.Memory.UsedThisTurn.Add(action.Name);
             unit.Memory.UsedFlourish |= action.Flourish;
             if (action.Manipulate)
@@ -203,7 +205,7 @@ namespace Tracefinder.Combat
                 return unit.SaveBonus(skill is SkillName.Stealth or SkillName.Acrobatics or SkillName.Athletics ? SaveType.Reflex : SaveType.Will);
             int bonus = player.SkillBonus(skill);
             // Outwit: łatwiej podejść zdobycz
-            if (target != null && player.Memory.Prey == target && player.Knows("Outwit")
+            if (target != null && player.Memory.Hunts(target) && player.Knows("Outwit")
                 && skill is SkillName.Deception or SkillName.Intimidation or SkillName.Stealth or SkillName.Arcana or SkillName.Nature or SkillName.Occultism or SkillName.Religion or SkillName.Society)
                 bonus += player.Knows("Masterful Hunter (Outwit)") && player.Core.GetSkillRank(skill, player.ClassStats) >= ProficiencyRank.Master ? 4 : 2;
             return bonus;
@@ -224,15 +226,16 @@ namespace Tracefinder.Combat
         {
             unit.Memory.Demoralized.Add(target);
             int bonus = SkillBonusFor(unit, SkillName.Intimidation, "Demoralize", target) + extra;
-            int dc = 10 + target.SaveBonus(SaveType.Will, "mental");
-            Check.Result roll = natural is int same ? Check.Evaluate(same, same + bonus, dc) : Check.Roll(bonus, dc);
+            int dc = 10 + target.SaveBonus(SaveType.Will, "mental", "fear", "emotion");
+            Check.Result roll = natural is int same ? Check.Evaluate(same, same + bonus, dc) : BravadoRoll(unit, "Demoralize", bonus, dc);
+            unit.Memory.FailedTalk = roll.Degree == DegreeOfSuccess.Failure ? ("Demoralize", target) : default;
             string text = $"{unit.Name} zastrasza {target.Name}: {RollText(roll, bonus)}.";
             if (target.IsImmune("mental"))
                 return text + " Cel jest odporny.";
             if (roll.Degree >= DegreeOfSuccess.Success)
             {
                 Inflict(target, Condition.Frightened, roll.Degree == DegreeOfSuccess.CriticalSuccess ? 2 : 1);
-                text += $" Strach {target.ConditionValue(Condition.Frightened)}.";
+                text += $" Strach {target.ConditionValue(Condition.Frightened)}." + HoldFear(unit, target);
             }
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && unit.Knows("Terrified Retreat") && target.Level < unit.Level)
             {
@@ -246,7 +249,8 @@ namespace Tracefinder.Combat
         {
             bool glamorous = RaisesShield(c.Unit, "glamorous");
             int bonus = SkillBonusFor(c.Unit, SkillName.Deception, "Feint", c.Target) + (c.Unit.Stance?.Feat == "Stumbling Stance" ? 1 : 0) + (glamorous ? ItemBonusOver(c.Player, SkillName.Deception, 1) : 0);
-            Check.Result roll = Charmed(c.Unit, Check.Roll(bonus, 10 + c.Target.Perception));
+            Check.Result roll = Charmed(c.Unit, BravadoRoll(c.Unit, "Feint", bonus, 10 + c.Target.Perception));
+            c.Unit.Memory.FailedTalk = roll.Degree == DegreeOfSuccess.Failure ? ("Feint", c.Target) : default;
             string text = $"{c.Unit.Name} zwodzi {c.Target.Name}: {RollText(roll, bonus)}.";
             bool critical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             if (glamorous && roll.Degree >= DegreeOfSuccess.Success && c.Player.Core.UsedToday("dazzling-feint") == 0)
@@ -336,7 +340,7 @@ namespace Tracefinder.Combat
                 unit.HiddenFrom[foe] = false;
                 lost.Add(foe.Name);
             }
-            return Done(lost.Count > 0 ? $"{unit.Name} znika z oczu: {string.Join(", ", lost)}." : $"{unit.Name} próbuje się ukryć, ale wszyscy patrzą.", stealthy: true);
+            return Done(lost.Count > 0 ? $"{unit.Name} znika z oczu: {string.Join(", ", lost)}.{Vanish(unit)}" : $"{unit.Name} próbuje się ukryć, ale wszyscy patrzą.", stealthy: true);
         }
 
         private List<GridPos> SneakCells(Combatant unit)
@@ -360,12 +364,14 @@ namespace Tracefinder.Combat
             foreach (Combatant foe in unaware.Where(f => !f.IsOut))
             {
                 int total = natural + SkillOf(unit, SkillName.Stealth, foe) + HidingBonus(unit, foe) + CharmBonus(unit);
-                if (CanHideFrom(unit, foe) && Check.Evaluate(natural, total, 10 + foe.Perception).Degree >= DegreeOfSuccess.Success)
+                // Sneak Adept: zwykła porażka liczy się jak sukces
+                DegreeOfSuccess needed = unit.Knows("Sneak Adept") ? DegreeOfSuccess.Failure : DegreeOfSuccess.Success;
+                if (CanHideFrom(unit, foe) && Check.Evaluate(natural, total, 10 + foe.Perception).Degree >= needed)
                     unit.HiddenFrom[foe] = false;
                 else if (unit.HiddenFrom.Remove(foe))
                     noticed.Add(foe.Name);
             }
-            return Done($"{unit.Name} skrada się{(noticed.Count > 0 ? $", ale widzi to {string.Join(", ", noticed)}" : "")}.", stealthy: unit.HiddenFrom.Count > 0);
+            return Done($"{unit.Name} skrada się{(noticed.Count > 0 ? $", ale widzi to {string.Join(", ", noticed)}" : "")}.{Vanish(unit)}", stealthy: unit.HiddenFrom.Count > 0);
         }
 
         private string SeekRefusal(Combatant unit) => _order.Any(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)) ? null : "Nikt się przed tą jednostką nie ukrywa.";
@@ -379,7 +385,7 @@ namespace Tracefinder.Combat
             List<string> found = new();
             foreach (Combatant hidden in _order.Where(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)).ToList())
             {
-                int bonus = unit.Perception + (unit.Memory.Prey == hidden ? 2 : 0);
+                int bonus = unit.Perception + (unit.Memory.Hunts(hidden) ? 2 : 0);
                 if (Check.Evaluate(natural, natural + bonus, 10 + SkillOf(hidden, SkillName.Stealth)).Degree < DegreeOfSuccess.Success)
                     continue;
                 hidden.HiddenFrom.Remove(unit);
@@ -415,8 +421,9 @@ namespace Tracefinder.Combat
             // Potion of Leaping: każdy skok jak zaklęcie Jump
             if (unit.HasModifier("leap"))
                 return 30;
-            int feet = unit.SpeedFeet >= 30 ? 15 : 10;
-            return feet + (unit.Knows("Powerful Leap") ? 5 : 0) + (unit.Stance?.Feat == "Crane Stance" ? 5 : 0);
+            bool athlete = IsAthlete(unit);
+            int feet = (unit.SpeedFeet >= 30 ? 15 : 10) + (athlete ? 5 : 0);
+            return feet + (unit.Knows("Dancing Leaf") ? 5 : 0) + (unit.Knows("Powerful Leap") ? 5 : 0) + (unit.Stance?.Feat == "Crane Stance" ? 5 : 0);
         }
 
         // Skok nad wodą i trudnym terenem, ale nie przez ściany ani nad jednostkami
@@ -448,8 +455,8 @@ namespace Tracefinder.Combat
         {
             Combatant unit = c.Unit;
             int bonus = SkillOf(unit, SkillName.Athletics);
-            Check.Result roll = Check.Roll(bonus, LongJumpDc);
-            int feet = roll.Degree >= DegreeOfSuccess.Success ? Math.Min(roll.Total / 5 * 5, unit.SpeedFeet) : LeapFeet(unit);
+            Check.Result roll = Check.Roll(bonus, LongJumpDc - (IsAthlete(unit) ? 10 : 0));
+            int feet = roll.Degree >= DegreeOfSuccess.Success ? Math.Min(roll.Total / 5 * 5 + (unit.Knows("Dancing Leaf") ? 5 : 0), unit.SpeedFeet) : LeapFeet(unit);
             List<GridPos> line = Grid.CellsBetween(unit.Position, c.Point).Append(c.Point).ToList();
             GridPos landing = line.LastOrDefault(p => BattleGrid.DistanceFeet(unit.Position, p) <= feet && CanStand(unit, p), unit.Position);
             int jumped = BattleGrid.DistanceFeet(unit.Position, landing);
@@ -492,7 +499,7 @@ namespace Tracefinder.Combat
             if (approach.Squares.Count > 1 && MoveAlong(unit, approach.Squares, false) is string stopped)
                 return Done(stopped);
             int bonus = SkillBonusFor(unit, SkillName.Acrobatics, "Tumble Through", c.Target);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
+            Check.Result roll = BravadoRoll(unit, "Tumble Through", bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
             string text = $"{unit.Name} przetacza się przez pole {c.Target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
             {
@@ -538,8 +545,8 @@ namespace Tracefinder.Combat
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Reposition, target.HeldBy == attacker);
             int bonus = ManeuverBonus(ManeuverType.Reposition, attacker, target, setup);
             RegisterAttack(attacker);
-            Check.Result roll = Check.Roll(bonus, ManeuverDc(target, SaveType.Fortitude));
-            string extras = Bravado(attacker, "Reposition", roll.Degree);
+            Check.Result roll = BravadoRoll(attacker, "Reposition", bonus, ManeuverDc(target, SaveType.Fortitude), target);
+            string extras = Bravado(attacker, "Reposition", roll.Degree) + Bully(attacker, target, roll.Degree);
             if (roll.Degree >= DegreeOfSuccess.Success)
                 extras += $" Przesunięcie: {MoveWithinReach(attacker, target, roll.Degree == DegreeOfSuccess.CriticalSuccess ? 10 : 5, setup.Reach)} stóp.";
             else if (roll.Degree == DegreeOfSuccess.CriticalFailure)
@@ -628,18 +635,24 @@ namespace Tracefinder.Combat
         // Uproszczenie: nieumarłych rozpoznaje Religia, a pozostałych Natura albo Społeczeństwo, co lepsze
         private ActionResult RecallKnowledge(ActionContext c, int extra = 0) => Done(RecallText(c.Unit, c.Target, extra));
 
-        private string RecallText(Combatant unit, Combatant target, int extra = 0)
+        private string RecallText(Combatant unit, Combatant target, int extra = 0, Action<DegreeOfSuccess> learned = null, SkillName? instead = null)
         {
             unit.Memory.Recalled.Add(target);
             SkillName skill = target.IsUndead ? SkillName.Religion
                 : SkillOf(unit, SkillName.Nature, target) > SkillOf(unit, SkillName.Society, target) ? SkillName.Nature : SkillName.Society;
+            skill = instead ?? skill;
             int bonus = SkillOf(unit, skill, target) + extra;
-            Check.Result roll = Check.Roll(bonus, LevelDc(target.Level));
+            Check.Result roll = Assure(unit, skill, bonus, LevelDc(target.Level));
+            if (unit.Knows("Just the Facts"))
+                roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
+            learned?.Invoke(roll.Degree);
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
                 return text;
 
             unit.Memory.Identified.Add(target);
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && unit.Knows("Knowledge is Power (Wizard)"))
+                Outwit(unit, target);
             SaveType weakest = Enum.GetValues<SaveType>().OrderBy(s => target.SaveBonus(s)).First();
             text += $" AC {target.ArmorClass}, HP {target.Health.CurrentHp}, najsłabszy rzut: {weakest}.";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)
@@ -650,6 +663,10 @@ namespace Tracefinder.Combat
                 target.AddEffect(new ActiveEffect { Name = "Mastermind", Source = unit, End = EffectEnd.SourceTurnStart, Turns = critical ? 10 : 1, OffGuardTo = unit });
                 text += " Cel jest off-guard wobec tej postaci.";
             }
+            // Additional Recollection: sukces przy zdobyczy daje od razu test o kimś jeszcze
+            if (unit.Memory.Hunts(target) && unit.Knows("Additional Recollection")
+                && _order.FirstOrDefault(o => o != target && CanAttack(unit, o) && !unit.Memory.Recalled.Contains(o) && !o.IsHiddenFrom(unit) && Grid.HasLineOfSight(unit, o)) is Combatant other)
+                text += " " + RecallText(unit, other);
             return text;
         }
 

@@ -15,6 +15,8 @@ namespace Tracefinder.Gameplay
         public int FreeMoves { get; private set; }
         public int FreeStrikes { get; private set; }
         public int FreeSteps { get; private set; }
+        public int PressActions { get; private set; } // Desperate Finisher
+        public int FlairActions { get; private set; } // Panache Paragon: tylko akcja z cechą bravado
 
         public bool CanUseMainAction(int actionCost)
         {
@@ -24,7 +26,7 @@ namespace Tracefinder.Gameplay
         public bool CanMove => MainActions > 0 || HasteActions > 0 || FreeMoves > 0;
         public bool CanStrike => MainActions > 0 || HasteActions > 0 || FreeStrikes > 0;
         public bool CanStep => MainActions > 0 || FreeMoves > 0 || FreeSteps > 0;
-        public bool CanDoAnything => MainActions > 0 || HasteActions > 0 || FreeMoves > 0 || FreeStrikes > 0;
+        public bool CanDoAnything => MainActions > 0 || HasteActions > 0 || FreeMoves > 0 || FreeStrikes > 0 || PressActions > 0 || FlairActions > 0;
 
         public void UseMove()
         {
@@ -60,6 +62,18 @@ namespace Tracefinder.Gameplay
         public void GrantFreeMoves(int count) => FreeMoves += count;
         public void GrantFreeStrike() => FreeStrikes++;
         public void GrantHaste() => HasteActions = 1;
+        public void GrantPress() => PressActions = 1;
+        public void UsePress() => PressActions = 0;
+        public void GrantFlair() => FlairActions = 1;
+        public void UseFlair() => FlairActions = 0;
+        public void GrantReaction() => Reaction++;
+        public void LoseReactions() => Reaction = 0;
+
+        // Akcja, po której tura się kończy
+        public void EndActions()
+        {
+            MainActions = HasteActions = FreeMoves = FreeStrikes = FreeSteps = PressActions = FlairActions = 0;
+        }
 
         public void RegisterAttack()
         {
@@ -89,7 +103,8 @@ namespace Tracefinder.Gameplay
 
         public void RestoreReaction()
         {
-            Reaction = Math.Min(Reaction + 1, MaxReaction);
+            // Dodatkowa reakcja, np. z Preparation, zostaje
+            Reaction = Math.Max(Reaction, MaxReaction);
         }
 
         public void ResetTurn()
@@ -101,6 +116,8 @@ namespace Tracefinder.Gameplay
             FreeMoves = 0;
             FreeStrikes = 0;
             FreeSteps = 0;
+            PressActions = 0;
+            FlairActions = 0;
         }
     }
 }

@@ -17,6 +17,7 @@ namespace Tracefinder.Items
         public List<Rune> PropertyRunes { get; } = new();
         // Trucizna nałożona na ostrze; znika po trafieniu albo krytycznym pudle
         public Consumable Poison { get; set; }
+        public Consumable SecondPoison { get; set; } // Double Poison
         public int PoisonDc { get; set; }
         public Consumable Ammo { get; set; } // aktywowana magiczna amunicja, czeka na strzał
         public Tracefinder.Character.SpellItem AmmoSpell { get; set; }

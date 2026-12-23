@@ -15,6 +15,22 @@ public class Dice
         rnd = new Random(seed);
     }
 
+    // Każda kość daje najwyższy wynik (Perfect Shot)
+    static bool Maximum;
+
+    public static T AtMaximum<T>(bool maximum, Func<T> roll)
+    {
+        Maximum = maximum;
+        try
+        {
+            return roll();
+        }
+        finally
+        {
+            Maximum = false;
+        }
+    }
+
     public enum DiceSize
     {
         D4,
@@ -58,6 +74,8 @@ public class Dice
     // Dowolna liczba ścian, bo wzory zaklęć podają ją jako liczbę
     public static int Roll(int sides, int diceNumber)
         {
+            if (Maximum)
+                return sides * Math.Max(diceNumber, 0);
             int total = 0;
             for (int i = 0; i < diceNumber; i++)
             {

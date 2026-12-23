@@ -78,7 +78,7 @@ namespace Tracefinder.Combat
                 SettleHazard(hazard);
             foreach (Hazard hazard in _hazards.Where(h => !h.Found))
             {
-                if (_order.OfType<PlayerCombatant>().FirstOrDefault(p => !p.IsOut && CanNotice(p, hazard) && Check.Roll(p.Perception, hazard.Data.StealthDc).Degree >= DegreeOfSuccess.Success) is not PlayerCombatant scout)
+                if (_order.OfType<PlayerCombatant>().FirstOrDefault(p => !p.IsOut && CanNotice(p, hazard) && Check.Roll(p.Perception + TrapFinding(p), hazard.Data.StealthDc).Degree >= DegreeOfSuccess.Success) is not PlayerCombatant scout)
                     continue;
                 hazard.Found = true;
                 Write($"{scout.Name} zauważa zagrożenie: {hazard.Name}.");
@@ -94,7 +94,7 @@ namespace Tracefinder.Combat
                 return found;
             foreach (Hazard hazard in _hazards.Where(h => !h.Found && CanNotice(player, h) && h.IsNear(unit, HazardSeekFeet) && Grid.HasLineOfSight(unit, h.Position)))
             {
-                if (Check.Evaluate(natural, natural + unit.Perception, hazard.Data.StealthDc).Degree < DegreeOfSuccess.Success)
+                if (Check.Evaluate(natural, natural + unit.Perception + TrapFinding(unit), hazard.Data.StealthDc).Degree < DegreeOfSuccess.Success)
                     continue;
                 hazard.Found = true;
                 found.Add(hazard.Name);
@@ -109,7 +109,7 @@ namespace Tracefinder.Combat
         private bool Threatens(Hazard hazard, Combatant unit)
         {
             HazardEffect effect = hazard.Data.Effect;
-            return !(effect.UpToMedium > 0 && unit.Width > 1) && !(hazard.SetBy != null && unit.Flies) && !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
+            return !unit.Knows("Ultimate Skirmisher") && !(effect.UpToMedium > 0 && unit.Width > 1) && !(hazard.SetBy != null && unit.Flies) && !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
         }
 
         // Pola, na które ta jednostka świadomie nie wejdzie, jeśli ma inną drogę

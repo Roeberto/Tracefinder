@@ -317,7 +317,7 @@ namespace Tracefinder.Combat
         private static int CompanionDamage(CompanionCombatant pet, Combatant target, StrikeOption strike, ref string extras)
         {
             int bonus = pet.HasModifier("badgerrage") ? strike.Name == "jaws" ? 4 : 2 : 0;
-            if (pet.Memory.Prey != target || !pet.Knows("Precision"))
+            if (!pet.Memory.Hunts(target) || !pet.Knows("Precision"))
                 return bonus;
             int hits = pet.Memory.PreyHits++;
             int dice = hits == 0 ? 1 + Steps(pet.Level, 11, 19)

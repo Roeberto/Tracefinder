@@ -68,7 +68,7 @@ namespace Tracefinder.Combat
         private ActionResult DoubleShot(ActionContext c)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
-            StrikeSpec spec = new() { AttackModifier = -2, AttacksBefore = before };
+            StrikeSpec spec = new() { AttackModifier = c.Unit.Stance?.Feat == MultishotStance ? -1 : -2, AttacksBefore = before };
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, spec);
             Combatant second = SecondShotTarget(c.Unit, c.Target, c.Strike);
             StrikeResult next = c.Unit.IsOut || second == null ? null : MakeStrike(c.Unit, second, c.Strike, spec);
@@ -83,13 +83,13 @@ namespace Tracefinder.Combat
         }
 
         // Jeden rzut porównany z dwoma celami. Uproszczenie: obrażenia losują się dla każdego celu osobno.
-        private ActionResult StrikeBoth(ActionContext c, Combatant second, bool finisher)
+        private ActionResult StrikeBoth(ActionContext c, Combatant second, bool finisher, bool pierces = false)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher });
             StrikeResult next = null;
             if (first.Roll != null && !c.Unit.IsOut && second is { IsOut: false })
-                next = MakeStrike(c.Unit, second, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher, Natural = first.Roll.Natural });
+                next = MakeStrike(c.Unit, second, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher, Natural = first.Roll.Natural, IgnoresLesserCover = pierces });
             else
                 RegisterAttack(c.Unit);
             return FinishPair(c, first, next, finisher ? EndFinisher(c.Unit, first) : "");
@@ -131,7 +131,7 @@ namespace Tracefinder.Combat
             return PathNextTo(c.Unit, c.Target, c.Unit.SpeedFeet * strides, AttackRules.MeleeReachFeet(c.Strike.Weapon)) == null ? "Nie da się dobiec do tego celu." : null;
         }
 
-        private ActionResult Charge(ActionContext c, int strides)
+        private ActionResult Charge(ActionContext c, int strides, StrikeSpec special = null)
         {
             string text = "";
             if (StrikeRefusal(c.Unit, c.Target, c.Strike, true) != null)
@@ -143,9 +143,9 @@ namespace Tracefinder.Combat
                     return Done(stopped ?? text.Trim());
             }
             // Onslaught Hide wzmacnia cios z Sudden Charge
-            StrikeSpec spec = strides == 2 && Wields(c.Unit, "onslaught") ? new StrikeSpec { DamageModifier = Dice.Roll(Dice.DiceSize.D8, 1) } : StrikeSpec.Plain;
+            StrikeSpec spec = special ?? (strides == 2 && Wields(c.Unit, "onslaught") ? new StrikeSpec { DamageModifier = Dice.Roll(Dice.DiceSize.D8, 1) } : StrikeSpec.Plain);
             StrikeResult result = MakeStrike(c.Unit, c.Target, c.Strike, spec);
-            result.Summary = text + result.Summary;
+            result.Summary = text + result.Summary + (spec.IsFinisher && !c.Unit.IsOut ? EndFinisher(c.Unit, result) : "");
             return FinishStrike(c.Unit, result);
         }
 
@@ -197,6 +197,11 @@ namespace Tracefinder.Combat
         {
             RemoveWhere(unit, e => e.Name == Combatant.PanacheName);
             unit.Memory.UsedFinisher = true;
+            if (result.Hit && result.Target.IsOut && unit.Knows("Finishing Follow-Through"))
+            {
+                GainPanache(unit);
+                return $" {unit.Name} zachowuje panache.";
+            }
             if (!result.Hit || result.Target.IsOut || !unit.Knows("Exemplary Finisher"))
                 return "";
             Combatant target = result.Target;
@@ -224,7 +229,7 @@ namespace Tracefinder.Combat
 
         private ActionResult Finisher(ActionContext c, Func<StrikeResult, string> after = null, bool halfOnMiss = false)
         {
-            StrikeSpec spec = new() { IsFinisher = true, DamageModifier = GymnastBonus(c), GlancingDamage = halfOnMiss ? PreciseStrikeDamage(c.Unit, true) / 2 : 0 };
+            StrikeSpec spec = new() { IsFinisher = true, DamageModifier = GymnastBonus(c), GlancingDamage = halfOnMiss ? PreciseStrikeDamage(c.Unit, true) / (c.Unit.Knows("Precise Finisher") ? 1 : 2) : 0 };
             return StrikeAction(c, spec, after, finisher: true);
         }
 
@@ -257,7 +262,10 @@ namespace Tracefinder.Combat
                 return "";
             if (!onlyPush && result.Degree is DegreeOfSuccess.Failure or DegreeOfSuccess.Success or DegreeOfSuccess.CriticalSuccess)
                 Afflict(c.Target, c.Unit, "Brutish Shove", Condition.OffGuard, 1, EffectEnd.SourceTurnEnd, 1);
-            return result.Hit ? PushText(c.Unit, c.Target, result.Critical ? 10 : 5) : "";
+            bool far = !onlyPush && c.Unit.Knows("Flinging Shove");
+            if (far && result.Roll != null && result.Degree == DegreeOfSuccess.Failure)
+                return PushText(c.Unit, c.Target, 5);
+            return result.Hit ? PushText(c.Unit, c.Target, (result.Critical ? 10 : 5) * (far ? 2 : 1)) : "";
         }
 
         private string DazingSave(ActionContext c, StrikeResult result)
@@ -278,6 +286,8 @@ namespace Tracefinder.Combat
             ActionResult done = FinishStrike(c.Unit, result);
             if (result.HitForDamage && !c.Target.IsOut && !c.Unit.IsOut && State == EncounterState.InProgress)
             {
+                if (c.Unit.Knows("Crashing Slam") && FreeManeuverRefusal(ManeuverType.Trip, c.Target, WieldsTwoHanded(c.Unit)) == null)
+                    return CrashDown(c, done);
                 ActionResult trip = Trip(c.Target, true);
                 if (trip.Success)
                 {
@@ -328,9 +338,10 @@ namespace Tracefinder.Combat
             return Done($"{c.Unit.Name} ryczy. " + (scared.Count > 0 ? $"Strach ogarnia: {string.Join(", ", scared)}." : "Nikt się nie boi."));
         }
 
-        private ActionResult EnterStance(ActionContext c, Stance stance)
+        private ActionResult EnterStance(ActionContext c, Stance stance) => Done(TakeStance(c.Unit, stance));
+
+        private string TakeStance(Combatant unit, Stance stance)
         {
-            Combatant unit = c.Unit;
             RemoveWhere(unit, e => e.Stance != null);
             ActiveEffect effect = Timed(stance.Feat, unit, EffectEnd.Never, 0);
             effect.Stance = stance;
@@ -342,6 +353,16 @@ namespace Tracefinder.Combat
                 case "Mountain Stance":
                     effect.Modifiers.Add(new EffectModifier("mod", ["speed"], -5));
                     break;
+                case "Buckler Dance":
+                case ParagonGuard:
+                    unit.ShieldRaised = true;
+                    break;
+                case DuelingDance:
+                    effect.Modifiers.Add(new EffectModifier("mod", ["ac"], 2, "circumstance"));
+                    break;
+                case TwinnedDefense:
+                    effect.Modifiers.Add(new EffectModifier("mod", ["ac"], HasParryWeapon(unit) ? 2 : 1, "circumstance"));
+                    break;
                 case "Cobra Stance":
                     effect.Modifiers.Add(new EffectModifier("mod", ["fortitude"], 1, "circumstance"));
                     effect.Modifiers.Add(new EffectModifier("res", ["poison"], Math.Max(unit.Level / 2, 1)));
@@ -351,7 +372,14 @@ namespace Tracefinder.Combat
                     break;
             }
             unit.AddEffect(effect);
-            return Done($"{unit.Name} przyjmuje postawę {stance.Feat}.");
+            string text = $"{unit.Name} przyjmuje postawę {stance.Feat}.";
+            // Tylko postawy mnicha dają własny atak bez broni
+            if (stance.Weapon == null || !unit.Knows("Immortal Techniques") || !unit.Memory.UsedThisTurn.Add("Immortal Techniques"))
+                return text;
+            ActiveEffect vigor = Timed("Immortal Techniques", unit, EffectEnd.SourceTurnStart);
+            vigor.Modifiers.Add(new EffectModifier("temp", [], 20));
+            unit.AddEffect(vigor);
+            return text + " Immortal Techniques: 20 tymczasowych HP.";
         }
 
         private static string StanceRefusal(ActionContext c, Stance stance)
@@ -364,23 +392,44 @@ namespace Tracefinder.Combat
                 return "Ta postawa wymaga walki bez pancerza.";
             if (stance.Feat == "Point Blank Stance" && c.Unit.Strikes.All(s => s.Weapon.Kind != WeaponKind.Ranged))
                 return "Potrzebna jest broń dystansowa.";
+            if (stance.Feat == "Buckler Dance" && c.Player?.HasBuckler != true)
+                return "Potrzebny jest puklerz (Buckler).";
+            if (stance.Feat == MultishotStance && !c.Unit.Strikes.Any(s => s.Weapon.Kind == WeaponKind.Ranged && s.Weapon.ActionsToReload < 1))
+                return "Potrzebna jest broń dystansowa, której nie trzeba ładować.";
+            if (stance.Feat == ParagonGuard && !c.Unit.HasShield)
+                return "Potrzebna jest tarcza.";
+            if (stance.Feat == LungingStance && c.Unit.Strikes.All(s => s.Carried == null || s.Weapon.Kind != WeaponKind.Melee))
+                return "Potrzebna jest broń wręcz.";
+            if (stance.Feat is TwinnedDefense or GracefulPoise && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.TwoWeapons, c.Unit, s)))
+                return NeedText(StrikeNeed.TwoWeapons);
+            if (stance.Feat is "Disarming Stance" or DuelingDance && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.OneHanded, c.Unit, s)))
+                return NeedText(StrikeNeed.OneHanded);
             return null;
         }
 
         private ActionResult DeviseStratagem(ActionContext c)
         {
+            string known = StudySubject(c.Unit, c.Target);
             c.Unit.Memory.StratagemTarget = c.Target;
             c.Unit.Memory.StratagemRoll = Dice.Roll(Dice.DiceSize.D20, 1);
-            return Done($"{c.Unit.Name} obmyśla atak na {c.Target.Name}: wynik {c.Unit.Memory.StratagemRoll} zastąpi rzut najbliższego Strike w ten cel.");
+            if (c.Unit.Memory.PlansTwice)
+                c.Unit.Memory.StratagemRoll = Math.Max(c.Unit.Memory.StratagemRoll, Dice.Roll(Dice.DiceSize.D20, 1));
+            c.Unit.Memory.PlansTwice = false;
+            return Done($"{c.Unit.Name} obmyśla atak na {c.Target.Name}: wynik {c.Unit.Memory.StratagemRoll} zastąpi rzut najbliższego Strike w ten cel.{known}");
         }
 
         // Uproszczenie: wraca najwyższy zużyty slot, zamiast wskazania konkretnego rzuconego zaklęcia
         private ActionResult DrainBondedItem(ActionContext c)
         {
             CharacterCore core = c.Player.Core;
-            int rank = core.SpellSlotsUsed.Where(s => s.Value > 0).Max(s => s.Key);
+            bool again = core.BondedItemDrained;
+            int rank = again ? SecondBondRank(c.Player) : core.SpellSlotsUsed.Where(s => s.Value > 0).Max(s => s.Key);
             core.SpellSlotsUsed[rank]--;
+            if (again)
+                core.UseToday("Superior Bond");
             core.BondedItemDrained = true;
+            if (c.Unit.Knows("Linked Focus") && core.FocusSpent > 0)
+                core.FocusSpent--;
             return Done($"{c.Unit.Name} czerpie z przedmiotu więzi: wraca slot rangi {rank}.");
         }
 
@@ -405,7 +454,7 @@ namespace Tracefinder.Combat
         {
             int bonus = SkillBonusFor(c.Unit, SkillName.Thievery, "Dirty Trick", c.Target) + PenaltyFor(c.Unit, c.Target, false, c.Unit.Actions.AttacksThisTurn);
             RegisterAttack(c.Unit);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
+            Check.Result roll = BravadoRoll(c.Unit, "Dirty Trick", bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
             string text = $"{c.Unit.Name} stosuje brudną sztuczkę: {RollText(roll, bonus)}.";
             // Uproszczenie: po krytycznym sukcesie utrudnienie trwa całą walkę, bo potwory nie wydają akcji na jego usunięcie
             if (roll.Degree >= DegreeOfSuccess.Success)
@@ -419,9 +468,9 @@ namespace Tracefinder.Combat
         {
             c.Unit.Memory.UsedThisFight.Add("perform:" + _order.IndexOf(c.Target));
             int bonus = SkillBonusFor(c.Unit, SkillName.Performance, "Perform", c.Target);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
+            Check.Result roll = BravadoRoll(c.Unit, "Perform", bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
             string text = $"{c.Unit.Name} popisuje się przed {c.Target.Name}: {RollText(roll, bonus)}.";
-            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && c.Unit.Knows("Fascinating Performance") && c.Target.Level <= c.Unit.Level && !c.Target.IsImmune("mental"))
+            if (roll.Degree >= (c.Unit.Knows("Focused Fascination") ? DegreeOfSuccess.Success : DegreeOfSuccess.CriticalSuccess) && c.Unit.Knows("Fascinating Performance") && c.Target.Level <= c.Unit.Level && !c.Target.IsImmune("mental"))
             {
                 Afflict(c.Target, c.Unit, "Fascinating Performance", Condition.Fascinated, 1, EffectEnd.SourceTurnStart, 1);
                 text += " Cel jest zafascynowany.";
