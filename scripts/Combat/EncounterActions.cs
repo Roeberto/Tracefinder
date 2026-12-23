@@ -22,7 +22,9 @@ namespace Tracefinder.Combat
         public List<CombatAction> KnownActions(Combatant unit)
         {
             IEnumerable<CombatAction> own = unit is MonsterCombatant monster ? MonsterActions(monster) : [];
-            return own.Concat(AllActions.Where(a => a.Requires == null || a.Requires.Split('|').Any(unit.Knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
+            // Jeden odczyt postaci na całą listę, bo każde Knows liczy skrót postaci od nowa
+            Func<string, bool> knows = unit is PlayerCombatant player ? player.Build.Has : unit.Knows;
+            return own.Concat(AllActions.Where(a => a.Sources == null || a.Sources.Any(knows)).Where(a => a.Available == null || a.Available(unit)).Where(a => !a.OnHazard || unit is PlayerCombatant && KnownHazards.Any())).ToList();
         }
 
         private ActionContext ContextFor(CombatAction action, GridPos? point, StrikeOption chosen)

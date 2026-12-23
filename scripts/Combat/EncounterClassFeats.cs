@@ -514,13 +514,17 @@ namespace Tracefinder.Combat
 
         private void LeadAssault(Combatant bard, string song)
         {
+            bool shared = false;
             foreach (Combatant ally in Inspired(bard, song).ToList())
             {
                 Combatant foe = _order.Where(o => CanAttack(ally, o) && ReadyMeleeStrike(ally, o) != null).OrderBy(o => o.Health.CurrentHp).FirstOrDefault();
                 if (foe == null)
                     continue;
-                ReactionStrike(ally, foe, "Courageous Assault");
-                return;
+                bool critical = ReactionStrike(ally, foe, "Courageous Assault") is { Hit: true, Critical: true };
+                // Shared Assault: krytyk porywa jeszcze jednego sojusznika, ale już nie trzeciego
+                if (!critical || shared || !bard.Knows("Shared Assault"))
+                    return;
+                shared = true;
             }
         }
 

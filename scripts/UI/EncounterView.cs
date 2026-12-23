@@ -358,7 +358,7 @@ namespace Tracefinder.UI
             Spell spell = SelectedSpell();
             if (spell == null || _encounter.Current is not PlayerCombatant player)
                 return;
-            foreach (int rank in player.Core.CastingRanks(spell, player.ClassStats))
+            foreach (int rank in _encounter.CastingRanks(player, spell))
                 ranks.AddItem(RankText(player, spell, rank), rank);
             RebuildSpellChoices();
         }

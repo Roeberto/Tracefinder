@@ -268,7 +268,7 @@ namespace Tracefinder.Combat
         // Darmowe akcje z ograniczeniem: press z Desperate Finisher, popisy z Panache Paragon i postawa na początku tury mnicha
         private static int PriceOf(CombatAction action, Combatant unit)
         {
-            if (action.Cost == 1 && (UsesPress(action, unit) || UsesFlair(action, unit) || UsesFacts(action, unit) || ChannelShapes.Contains(action.Name) && unit.Knows("Spellshape Channel")))
+            if (action.Cost == 1 && (action.Shapes && unit.Knows("Spellshape Mastery") || UsesPress(action, unit) || UsesFlair(action, unit) || UsesFacts(action, unit) || ChannelShapes.Contains(action.Name) && unit.Knows("Spellshape Channel")))
                 return 0;
             return action.Group == ActionGroup.Stance && unit.Knows("Master of Many Styles") && unit.Memory.LastAction == null && unit.Memory.UsedThisTurn.Count == 0 && unit.Actions.AttacksThisTurn == 0 ? 0 : action.Cost;
         }
@@ -291,7 +291,7 @@ namespace Tracefinder.Combat
         }
 
         // Just the Facts: jedno Recall Knowledge na turę za darmo
-        private static bool UsesFacts(CombatAction action, Combatant unit) => action.Name == "Recall Knowledge" && unit.Knows("Just the Facts") && !unit.Memory.UsedThisTurn.Contains(FactsKey);
+        private static bool UsesFacts(CombatAction action, Combatant unit) => action.Name == "Recall Knowledge" && (unit.Knows("Just the Facts") || unit.Knows("Enigma's Knowledge")) && !unit.Memory.UsedThisTurn.Contains(FactsKey);
 
         // Stałe przyspieszenie nie sumuje się z Haste, bo to ten sam stan
         private static void GrantQuickness(Combatant unit)
@@ -306,6 +306,8 @@ namespace Tracefinder.Combat
                 unit.Actions.GrantFreeStrike();
             else if (unit.Knows("Enduring Quickness"))
                 unit.Actions.GrantFreeMoves(1);
+            else if (unit.Knows("Eternal Composition"))
+                unit.Memory.FreeSong = true;
             else if (unit.Knows("Panache Paragon"))
                 unit.Actions.GrantFlair();
             else if (unit.Knows("Swift Paragon"))

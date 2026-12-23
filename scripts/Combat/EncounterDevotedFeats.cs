@@ -409,7 +409,7 @@ namespace Tracefinder.Combat
         // Fast Channel: wersja za 3 akcje kosztuje 2. Ile akcji oszczędza kapłan na tym zaklęciu.
         private static int ChannelDiscount(Combatant unit, Spell spell, int actions)
         {
-            return actions == 3 && unit is PlayerCombatant cleric && FontSpells.Contains(spell) && cleric.Knows("Fast Channel") && cleric.Core.IsFontSpell(spell) ? 1 : 0;
+            return actions == 3 && unit is PlayerCombatant cleric && FontSpells.Contains(spell) && cleric.Knows("Fast Channel") && cleric.Core.IsFontSpell(spell) ? 1 : ShapeDiscount(unit, spell, actions);
         }
 
         // Ile akcji naprawdę kosztuje to zaklęcie, dla przycisków na ekranie

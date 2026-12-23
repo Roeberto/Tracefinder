@@ -86,6 +86,8 @@ namespace Tracefinder.Combat
         public SpellTrace LastSpell { get; set; }
         public bool GainedPanache { get; set; }
         public bool PrayedFocus { get; set; }
+        public bool FreeSong { get; set; } // Eternal Composition: darmowa kompozycja w tej turze
+        public bool BloodSovereign { get; set; } // Blood Sovereignty: następna magia krwi da dwa skutki
         public Combatant Analyzed { get; set; }
         public Combatant Ordered { get; set; } // cel wskazany zwierzęciu w rozkazie
         public int MovedFeet { get; set; } // droga ostatniego Stride
@@ -133,6 +135,9 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> SeenThroughDiversion { get; } = new();
         public HashSet<Combatant> MasterStruck { get; } = new();
         public HashSet<string> UsedThisFight { get; } = new();
+        public SpellEcho Echo { get; set; } // zaklęcie do powtórzenia bez slotu
+        public List<RunicArray> Arrays { get; } = new(); // kręgi czekające na wybuch
+        public int BlazeTurns { get; set; } // ile tur potrwa jeszcze Blaze of Revelation
         public string BloodChoice { get; set; } // wybrany skutek magii krwi
         public Combatant Anointed { get; set; } // sojusznik z runą krwi
         public Spell Harmonized { get; set; } // kompozycja, której nie kończy następna
@@ -160,7 +165,7 @@ namespace Tracefinder.Combat
             UsedFlourish = UsedFinisher = Sought = UsedMaster = false;
             LastAction = null;
             LastSpell = null;
-            GainedPanache = false;
+            GainedPanache = FreeSong = BloodSovereign = false;
             Analyzed = Shoved = ReadFoe = null;
             Entangled.Clear();
             LastStrike = null;

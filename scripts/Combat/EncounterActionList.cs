@@ -21,7 +21,7 @@ namespace Tracefinder.Combat
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. MartialFeats(), .. ScholarFeats(), .. CasterFeats(), .. MasterFeats(), .. DevotedFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions(), .. TalismanActions(), .. GearActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. MartialFeats(), .. ScholarFeats(), .. CasterFeats(), .. MasterFeats(), .. DevotedFeats(), .. ArchmageFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions(), .. TalismanActions(), .. GearActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction
@@ -222,7 +222,7 @@ namespace Tracefinder.Combat
             new()
             {
                 Name = "Drain Bonded Item", Cost = 0, Requires = "Arcane Bond", Group = ActionGroup.Class, Summary = "Raz na dzień odzyskujesz najwyższy zużyty slot zaklęcia.",
-                Refusal = c => c.Player.Core.BondedItemDrained ? "Przedmiot więzi odzyska moc po odpoczynku." : c.Player.Core.SpellSlotsUsed.Values.Any(v => v > 0) ? null : "Żaden slot nie jest jeszcze zużyty.",
+                Refusal = c => c.Player.Core.BondedItemDrained ? SecondBondRank(c.Player) > 0 ? null : "Przedmiot więzi odzyska moc po odpoczynku." : c.Player.Core.SpellSlotsUsed.Values.Any(v => v > 0) ? null : "Żaden slot nie jest jeszcze zużyty.",
                 Run = c => c.Encounter.DrainBondedItem(c)
             }
         ];

@@ -422,8 +422,11 @@ namespace Tracefinder.Combat
         private ActionResult DrainBondedItem(ActionContext c)
         {
             CharacterCore core = c.Player.Core;
-            int rank = core.SpellSlotsUsed.Where(s => s.Value > 0).Max(s => s.Key);
+            bool again = core.BondedItemDrained;
+            int rank = again ? SecondBondRank(c.Player) : core.SpellSlotsUsed.Where(s => s.Value > 0).Max(s => s.Key);
             core.SpellSlotsUsed[rank]--;
+            if (again)
+                core.UseToday("Superior Bond");
             core.BondedItemDrained = true;
             if (c.Unit.Knows("Linked Focus") && core.FocusSpent > 0)
                 core.FocusSpent--;

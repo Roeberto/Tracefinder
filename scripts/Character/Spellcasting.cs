@@ -165,7 +165,8 @@ namespace Tracefinder.Character
         public static readonly IReadOnlyDictionary<string, string[]> EvolutionSpells = new Dictionary<string, string[]>
         {
             ["Divine Evolution"] = ["Heal", "Harm"],
-            ["Primal Evolution"] = ["Summon Animal", "Summon Plant or Fungus"]
+            ["Primal Evolution"] = ["Summon Animal", "Summon Plant or Fungus"],
+            ["True Shapeshifter"] = ["Nature Incarnate"]
         };
 
         // Featy, które pozwalają zamienić przygotowane zaklęcie na przywołanie
@@ -227,11 +228,16 @@ namespace Tracefinder.Character
             int slots = SpellSlots.SlotsAt(core.Level, rank, SlotsPerRank(classStats));
             // Dar rodu i zaklęcia misterium wliczają się do repertuaru
             bool gift = SlotsPerRank(classStats) == 4 && SourcesOf(core.Build(classStats)).Any(s => s.Learn.ContainsKey(rank));
-            return Math.Max(slots - (gift ? 1 : 0), 0);
+            // Deep Lore i Greater Mental Evolution: jedno zaklęcie więcej na każdej randze
+            int lore = slots > 0 && (core.Build(classStats).Has("Deep Lore") || core.Build(classStats).Has("Greater Mental Evolution")) ? 1 : 0;
+            return Math.Max(slots - (gift ? 1 : 0), 0) + lore;
         }
 
-        // Maker of Miracles: drugi slot na 10. randze
-        public static int CapstoneSlots(CharacterCore core, ClassStats classStats, int rank) => rank == SpellSlots.MaxRank && core.Build(classStats).Has("Maker of Miracles") ? 1 : 0;
+        // Featy z 20. poziomu: drugi slot na 10. randze
+        private static readonly string[] Capstones = ["Maker of Miracles", "Perfect Encore", "Hierophant's Power", "Oracular Providence", "Bloodline Perfection", "Patron's Truth", "Archwizard's Might"];
+
+        // Spell Mastery. Uproszczenie: po jednym slocie na rangach 6-9 zamiast czterech wybranych zaklęć.
+        public static int CapstoneSlots(CharacterCore core, ClassStats classStats, int rank) => rank == SpellSlots.MaxRank ? (Capstones.Any(core.Build(classStats).Has) ? 1 : 0) : rank is >= 6 and <= 9 && core.Build(classStats).Has("Spell Mastery") ? 1 : 0;
 
         // Zaklęcia do wyboru na miejsce danej rangi: z listy tradycji, także niższych rang
         public static List<Spell> Options(CharacterCore core, ClassStats classStats, int rank)
@@ -351,7 +357,7 @@ namespace Tracefinder.Character
         public static void Refocus(CharacterCore core, ClassStats classStats)
         {
             CharacterBuild build = core.Build(classStats);
-            bool full = build.Options.Any(o => o.Name is "Devoted Focus" or "Domain Focus" or "Primal Focus" or "Bloodline Focus" or "Hex Focus" or "Bonded Focus" or "Inspirational Focus" or "Meditative Focus" or "Warden's Focus");
+            bool full = build.Options.Any(o => o.Name is "Devoted Focus" or "Domain Focus" or "Primal Focus" or "Bloodline Focus" or "Hex Focus" or "Bonded Focus" or "Inspirational Focus" or "Meditative Focus" or "Warden's Focus" or "Revelation's Focus");
             core.Cursebound = Math.Max(core.Cursebound - 1, 0);
             core.FocusSpent = full ? 0 : Math.Max(core.FocusSpent - 1, 0);
         }

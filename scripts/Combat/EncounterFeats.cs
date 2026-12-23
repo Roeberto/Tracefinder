@@ -19,6 +19,7 @@ namespace Tracefinder.Combat
         public List<Combatant> Healed { get; } = new();
         public Combatant Target { get; init; }
         public int Actions { get; init; }
+        public GridPos Point { get; init; }
         public bool OwnPower { get; init; } // ze slotu albo punktu skupienia, a nie z przedmiotu
         public bool Blood { get; set; } // poruszyło magię krwi
         public string Shape { get; init; } // akcja tuż przed zaklęciem, która je zmienia
@@ -66,7 +67,7 @@ namespace Tracefinder.Combat
         {
             return new CombatAction
             {
-                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Concentrate = true, Summary = FeatList.Summaries[name],
+                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Concentrate = true, Shapes = true, Summary = FeatList.Summaries[name],
                 Run = c => c.Encounter.Done($"{c.Unit.Name} przygotowuje zaklęcie: {name}.")
             };
         }
@@ -492,6 +493,11 @@ namespace Tracefinder.Combat
 
         private void DeepenCurse(PlayerCombatant unit)
         {
+            if (unit.Memory.LastAction == "Forestall Curse")
+            {
+                Write($"{unit.Name}: klątwa powstrzymana.");
+                return;
+            }
             unit.Core.Cursebound = Math.Min(unit.Core.Cursebound + 1, MaxCurse(unit));
             ApplyCurse(unit);
             Write($"{unit.Name}: klątwa {unit.Core.Cursebound}.");
@@ -507,6 +513,12 @@ namespace Tracefinder.Combat
             if (value <= 0)
                 return;
             ActiveEffect curse = Timed(CurseName, unit, EffectEnd.Never, 0);
+            if (unit.Knows("Lighter than Air"))
+            {
+                curse.Modifiers.Add(new EffectModifier("fly", [], unit.BaseSpeedFeet));
+                if (value >= 3)
+                    curse.Modifiers.Add(new EffectModifier("mod", ["speed"], 10, "status"));
+            }
             void Modify(int amount, params string[] stats) => curse.Modifiers.Add(new EffectModifier("mod", stats, amount, "status"));
             void Weak(params string[] types) => curse.Modifiers.Add(new EffectModifier("weak", types, value >= 3 ? 5 + unit.Level : 2));
             if (unit.Knows("Curse of Ancestral Meddling"))

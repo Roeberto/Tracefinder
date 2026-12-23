@@ -42,11 +42,13 @@ namespace Tracefinder.Combat
             new("Stolen Life: ty", "Bloodline: Undead", false, "tymczasowe HP równe randze przez rundę"),
             new("Propelling Sorcery: krok", "Propelling Sorcery", false, "darmowy Step"),
             new("Propelling Sorcery: wróg", "Propelling Sorcery", true, "przesuwasz cel o 5 stóp"),
+            new("Terraforming Trickery", "Terraforming Trickery", false, "pola wokół ciebie stają się trudnym terenem do twojej następnej tury"),
+            new("Reflect Harm", "Reflect Harm", false, "pierwsze zaklęcie, które cię zrani, może zranić też rzucającego"),
             new("Explosion of Power", "Explosion of Power", false, "każdy do 5 stóp od ciebie dostaje 1k6 za rangę (Reflex)")
         ];
 
         // Te skutki zostają przy zaklinaczu, nawet gdy runa krwi leży na sojuszniku
-        private static readonly string[] OwnBlood = ["Propelling Sorcery: krok", "Explosion of Power"];
+        private static readonly string[] OwnBlood = ["Terraforming Trickery", "Reflect Harm", "Propelling Sorcery: krok", "Explosion of Power"];
 
         // ---------- katalog ----------
 
@@ -250,7 +252,14 @@ namespace Tracefinder.Combat
             if (effect.OnFoe && foe == null)
                 return "";
             trace.Blood = true;
-            return ApplyBlood(caster, effect, trace.Rank, foe);
+            string text = ApplyBlood(caster, effect, trace.Rank, foe);
+            if (caster.Memory.BloodSovereign && caster.Health.CurrentHp > 2 * trace.Rank)
+            {
+                caster.Memory.BloodSovereign = false;
+                caster.Health.TakeDamage(2 * trace.Rank);
+                text += $" Blood Sovereignty, -{2 * trace.Rank} HP:{SecondBlood(caster, effect, trace.Rank, foe)}";
+            }
+            return text;
         }
 
         private string ApplyBlood(PlayerCombatant caster, BloodEffect effect, int rank, Combatant foe)
@@ -303,6 +312,15 @@ namespace Tracefinder.Combat
                     life.Modifiers.Add(new EffectModifier("temp", [], rank));
                     bearer.AddEffect(life);
                     return $"{header}{bearer.Name} zyskuje {rank} tymczasowych HP.";
+                case "Terraforming Trickery":
+                    ActiveZone rough = new() { Name = effect.Name, Caster = caster, Turns = 1, Zone = new SpellZone { Difficult = 1 } };
+                    foreach (GridPos cell in Grid.AllCells().Where(p => !Grid.IsSolid(p) && !caster.Covers(p) && BattleGrid.DistanceFeet(caster, p) <= 5))
+                        rough.Cells.Add(cell);
+                    _zones.Add(rough);
+                    return $"{header}trudny teren wokół {caster.Name}.";
+                case "Reflect Harm":
+                    Lasting().Modifiers.Add(new EffectModifier(ReflectKind, [], 1));
+                    return $"{header}następne wrogie zaklęcie może wrócić do nadawcy.";
                 case "Retributive Spite":
                     RemoveWhere(bearer, e => e.Modifiers.Any(m => m.Kind == "spite"));
                     ActiveEffect spite = new() { Name = $"{BloodName}: {effect.Name}", Source = caster, End = EffectEnd.Never, Rank = rank, Dc = caster.SpellDc };
@@ -338,7 +356,7 @@ namespace Tracefinder.Combat
                 || (BloodFor(unit, false)) is not BloodEffect effect)
                 return;
             unit.Actions.UseReaction();
-            Write($"{unit.Name}: Blood Rising!{ApplyBlood(target, effect, cast.Rank, cast.Caster)}");
+            Write($"{unit.Name}: Blood Rising!{ApplyBlood(target, effect, cast.Rank, cast.Caster)}{(unit.Knows("Blood Ascendancy") ? SecondBlood(target, effect, cast.Rank, cast.Caster) : "")}");
         }
 
         // Retributive Spite: pierwszy, kto zrani posiadacza
@@ -455,6 +473,10 @@ namespace Tracefinder.Combat
             }
             int ward = unit.Effects.Where(e => e.Name == ArrayName || e.Name.StartsWith(MenhirName) && spell.Traditions.Contains(e.Name[MenhirName.Length..]))
                 .SelectMany(e => e.Modifiers).Select(m => m.Value).DefaultIfEmpty(0).Max();
+            // Timeless Nature: choroby i magia pierwotna
+            bool primal = spell.Traits.Contains("primal") || spell.Traditions.Count == 1 && spell.Traditions[0] == "primal";
+            if (unit.Knows("Timeless Nature") && (primal || spell.Traits.Contains("disease")))
+                ward = Math.Max(ward, 2);
             return circumstance - (divine ? aegis : 0) + ward - (spell.IsHex ? unit.ModifierValue("sympathy") : 0);
         }
 
@@ -515,7 +537,7 @@ namespace Tracefinder.Combat
                 Check.Result roll = Check.Roll(unit.SpellAttack, dc);
                 int reach = roll.Degree switch { DegreeOfSuccess.CriticalSuccess => used + 3, DegreeOfSuccess.Success => used + 1, DegreeOfSuccess.Failure => used - 1, _ => 0 };
                 if (reach >= rank)
-                    return $"Counterspell! {unit.Name} przerywa {spell.Name}, które rzuca {caster.Name}.";
+                    return $"Counterspell! {unit.Name} przerywa {spell.Name}, które rzuca {caster.Name}.{TurnBack(unit, caster, spell, rank, dc)}";
                 Write($"Counterspell! {unit.Name} nie zdołał przerwać {spell.Name}: {roll.Total} przeciw DC {roll.Dc}.");
             }
             return null;
@@ -526,7 +548,7 @@ namespace Tracefinder.Combat
         // Jedna kompozycja na turę i jedna naraz, chyba że któraś jest zharmonizowana
         private static string CompositionRefusal(Combatant bard, Spell spell)
         {
-            return spell.IsComposition && bard.Memory.SangThisTurn && bard.Memory.LastAction != "Harmonize" ? "W jednej turze można rzucić tylko jedną kompozycję." : null;
+            return spell.IsComposition && bard.Memory.SangThisTurn && !bard.Knows("Symphony of the Muse") && bard.Memory.LastAction != "Harmonize" ? "W jednej turze można rzucić tylko jedną kompozycję." : null;
         }
 
         private void BeginComposition(PlayerCombatant bard, Spell spell, string shape)
@@ -535,6 +557,12 @@ namespace Tracefinder.Combat
                 return;
             bool harmonized = shape == "Harmonize";
             Spell kept = harmonized ? null : bard.Memory.Harmonized;
+            // Symphony of the Muse: wcześniejsze kompozycje trwają dalej
+            if (bard.Knows("Symphony of the Muse"))
+            {
+                bard.Memory.Call = shape == "Call and Response" && spell.IsCantrip && spell.Duration?.Rounds == 1 ? spell : null;
+                return;
+            }
             foreach (SustainedSpell old in _sustained.Where(s => s.Caster == bard && s.Spell.IsComposition && s.Spell != kept).ToList())
                 EndSustained(old);
             foreach (Combatant unit in _order)

@@ -151,6 +151,7 @@ namespace Tracefinder.Combat
                 }
                 if (combatant is PlayerCombatant caster)
                     caster.UsedHex = false;
+                ReturnFromCrossroads(combatant);
                 bool acts = StartUnitTurn(combatant);
                 if (combatant is CompanionCombatant pet)
                     acts = ActsOnItsOwn(pet) && acts;
@@ -209,6 +210,8 @@ namespace Tracefinder.Combat
             State = EncounterState.Finished;
             Winner = partyStanding ? Side.Party : Side.Enemies;
             Write(Winner == Side.Party ? "Drużyna wygrywa starcie." : "Drużyna przegrywa starcie.");
+            foreach (Combatant blazing in _order.Where(u => u.Memory.BlazeTurns > 0).ToList())
+                BurnOut(blazing);
             if (Winner == Side.Party)
                 AwardExperience();
             foreach (PlayerCombatant player in _order.OfType<PlayerCombatant>())

@@ -62,7 +62,17 @@ namespace Tracefinder.Combat
         public int RangeFeet { get; init; }
         public StrikeNeed Need { get; init; }
         // Cecha klasy albo feat, który daje akcję; null oznacza akcję dostępną każdemu
-        public string Requires { get; init; }
+        public string Requires
+        {
+            get;
+            init
+            {
+                field = value;
+                Sources = value?.Split('|');
+            }
+        }
+        // Requires rozdzielone na nazwy: wystarczy jedna z nich
+        public string[] Sources { get; private init; }
         // Akcja z przedmiotu: widoczna tylko dla tego, kto go ma
         public Func<Combatant, bool> Available { get; init; }
         public bool Flourish { get; init; }
@@ -73,6 +83,7 @@ namespace Tracefinder.Combat
         public bool Concentrate { get; init; }
         public bool Manipulate { get; init; }
         public bool OncePerTurn { get; init; }
+        public bool Shapes { get; init; } // spellshape
         // Dodatkowy warunek: null, gdy wszystko w porządku. Cel może być jeszcze nieznany.
         public Func<ActionContext, string> Refusal { get; init; }
         public Func<ActionContext, IEnumerable<GridPos>> Cells { get; init; }

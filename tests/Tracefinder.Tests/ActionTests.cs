@@ -16,6 +16,8 @@ namespace Tracefinder.Tests
         [
             "Agile Grace", "Stand Still", "Disrupt Prey", "Cleave", "No Escape", "You're Next", "Reactive Pursuit", "Flashy Dodge", "Crane Flutter", "Deflect Projectile", "Charmed Life",
             "Divine Grace", "Dueling Riposte", "Stunning Blows", "Triple Shot", "Raging Thrower", "Raging Intimidation", "Terrified Retreat", "Battle Cry", "Nimble Crawl", "Swift Sneak", "Powerful Leap",
+            // Bierne featy z EncounterArchmageFeats
+            "Perfect Encore", "Hierophant's Power", "Oracular Providence", "Bloodline Perfection", "Patron's Truth", "Archwizard's Might", "Spell Mastery", "Deep Lore", "Greater Mental Evolution", "Studious Capacity", "Divine Effusion", "Greater Vital Evolution", "Siphon Power", "True Shapeshifter", "Superior Bond", "Revelation's Focus", "Greater Revelation", "Domain Fluency", "Enigma's Knowledge", "Reverberate", "Shared Assault", "Resounding Finale", "Discordant Voice", "Eternal Composition", "Symphony of the Muse", "Timeless Nature", "Primal Aegis", "Epiphany at the Crossroads", "Lighter than Air", "Blood Ascendancy", "Greater Spiritual Evolution", "Terraforming Trickery", "Reflect Harm", "Reflect Spell", "Spellshape Mastery", "Coven Spell", "Hex Master", "Second Thoughts",
             // Bierne featy z EncounterDevotedFeats
             "Uncanny Bombs", "Supreme Invigorating Elixir", "Double Poison", "Mutant Innervation", "Perfect Debilitation", "Alchemical Revivification", "Foresee Danger", "Strategic Bypass", "Didactic Strike", "Just the Facts", "Affliction Mercy", "Aura of Faith", "Divine Wall", "Aura of Determination", "Aura of Life", "Aura of Righteousness", "Divine Reflexes", "Instrument of Slaughter", "Instrument of Zeal", "Shield of Grace", "Rejuvenating Touch", "Swift Retribution", "Sacred Defender", "Shield Paragon", "Swift Paragon", "Emblazon Antimagic", "Sapping Symbol", "Shared Replenishment", "Deity's Protection", "Fast Channel", "Lasting Armament", "Premonition of Clarity", "Eternal Bane", "Eternal Blessing", "Rebounding Smite", "Resurrectionist", "Inviolable", "Shared Clarity", "Avatar's Protection", "Maker of Miracles", "Spellshape Channel",
             // Bierne featy z EncounterMasterFeats
@@ -566,8 +568,8 @@ namespace Tracefinder.Tests
             HashSet<string> expected = Encounter.AllActions.Select(a => a.Name).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen", "Advantageous Assault", "Bleed Out", "Sympathetic Strike", "Bond Conservation",
                 // Te mają testy w MasterFeatTests
                 "Brutal Finish", "Determination", "Impossible Volley", "Furious Grab", "Whirlwind Toss", "Warden's Reload", "Perfect Shot", "Graceful Poise", "Twinned Defense (Fighter)", "Penetrating Projectile", "Impaling Thrust", "Desperate Wrath", "Follow-Up Assault",
-                // Testy w DevotedFeatTests
-                "Blessed Counterstrike", "Gruesome Strike", "Ultimate Mercy", "Miracle Worker", "Channeling Block", "Mega Bomb",
+                // Testy w DevotedFeatTests i ArchmageFeatTests
+                "Triumphant Inspiration", "Blaze of Revelation", "Cackle", "Effortless Concentration", "Blessed Counterstrike", "Gruesome Strike", "Ultimate Mercy", "Miracle Worker", "Channeling Block", "Mega Bomb",
                 // Test w MartialFeatTests
                 "Twirling Throw"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup).Where((_, i) => i % 8 == part).ToHashSet();
             // Walka wybiera najpierw to, czego jeszcze nie było, więc cudze akcje liczą się jako znane
