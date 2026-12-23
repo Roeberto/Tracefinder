@@ -103,7 +103,7 @@ namespace Tracefinder.UI
             StringBuilder text = new();
             text.Append("[b]").Append(spell.Name).Append("[/b]  ").Append(Rank(spell)).Append('\n');
             text.Append("[i]").Append(string.Join(", ", spell.Traits)).Append("[/i]\n");
-            text.Append($"[color=#5c1210]{(spell.WorksInCombat ? "Działa w grze" : "Na razie bez działania w grze")}[/color]\n\n");
+            text.Append($"[color={UiPalette.Heading}]{(spell.WorksInCombat ? "Działa w grze" : "Na razie bez działania w grze")}[/color]\n\n");
             if (spell.WorksInCombat)
                 text.Append(Summary(spell, System.Math.Max(spell.DataRank, 1), spell.Actions, spell.Choices.FirstOrDefault()?.Value)).Append('\n').Append(OutcomeText(spell));
             if (!string.IsNullOrEmpty(spell.GameNote))

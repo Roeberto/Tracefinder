@@ -29,11 +29,11 @@ namespace Tracefinder.UI
         private void BuildGmPanel()
         {
             Button toggle = new() { Name = "GmToggle", Text = "GM", ToggleMode = true, FocusMode = FocusModeEnum.None, TooltipText = "Narzędzia GM-a: obrażenia, stany, posiłki i koniec walki" };
-            GetNode<HBoxContainer>("Root/Sidebar/Tracker/Box/Head").AddChild(toggle);
+            GetNode<HBoxContainer>("Root/Middle/Tracker/Row").AddChild(toggle);
             _gmPanel = new PanelContainer { Name = "GmPanel", Visible = false };
             VBoxContainer sidebar = GetNode<VBoxContainer>("Root/Sidebar");
             sidebar.AddChild(_gmPanel);
-            sidebar.MoveChild(_gmPanel, 1);
+            sidebar.MoveChild(_gmPanel, 0);
             _gmBox = new VBoxContainer();
             _gmPanel.AddChild(_gmBox);
             toggle.Toggled += on =>

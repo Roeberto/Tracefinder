@@ -1,7 +1,7 @@
 [gd_scene load_steps=5 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/CharacterSheetControl.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 [ext_resource type="PackedScene" path="res://scenes/ui/SaveRow.tscn" id="3"]
 [ext_resource type="PackedScene" path="res://scenes/ui/AbilityCard.tscn" id="4"]
 
@@ -54,7 +54,7 @@ layout_mode = 2
 size_flags_vertical = 4
 theme_type_variation = &"LightLabel"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 18
 text = "Arkusz postaci"
 
 [node name="LevelUpButton" type="Button" parent="Margin/Window/TitleBar/Row"]
@@ -108,7 +108,7 @@ stretch_mode = 5
 unique_name_in_owner = true
 layout_mode = 2
 visible = false
-theme_override_font_sizes/font_size = 1
+theme_override_font_sizes/font_size = 18
 text = "A"
 horizontal_alignment = 1
 
@@ -122,7 +122,7 @@ alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 32
+theme_override_font_sizes/font_size = 42
 text = "Postać"
 
 [node name="Tags" type="HBoxContainer" parent="Margin/Window/Header/Row/NameBlock"]
@@ -136,8 +136,8 @@ theme_type_variation = &"TagBox"
 [node name="SubtitleLabel" type="Label" parent="Margin/Window/Header/Row/NameBlock/Tags/Tag"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
-theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(1.000, 0.953, 0.855, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 
 [node name="LevelLabel" type="Label" parent="Margin/Window/Header/Row"]
@@ -145,7 +145,7 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
 theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 29
 text = ""
 horizontal_alignment = 2
 
@@ -165,13 +165,13 @@ custom_minimum_size = Vector2(290, 0)
 [node name="ObronaTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Obrona"
 
 [node name="ObronaLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="HpRow" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
@@ -181,7 +181,7 @@ theme_override_constants/separation = 6
 layout_mode = 2
 size_flags_vertical = 4
 theme_type_variation = &"IconLabel"
-theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
+theme_override_colors/font_color = Color(1.000, 0.616, 0.420, 1)
 theme_override_font_sizes/font_size = 18
 text = ""
 
@@ -190,7 +190,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 34
 text = "0 / 0"
 
 [node name="HpBar" type="ProgressBar" parent="Margin/Window/Body/Columns/Left"]
@@ -239,8 +239,8 @@ alignment = 1
 
 [node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/AcCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 9
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "AC"
 horizontal_alignment = 1
 
@@ -248,7 +248,7 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 29
 text = "0"
 horizontal_alignment = 1
 
@@ -264,8 +264,8 @@ alignment = 1
 
 [node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/DcCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 9
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "CLASS DC"
 horizontal_alignment = 1
 
@@ -273,7 +273,7 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 29
 text = "0"
 horizontal_alignment = 1
 
@@ -289,8 +289,8 @@ alignment = 1
 
 [node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/InitiativeCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 9
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "INICJATYWA"
 horizontal_alignment = 1
 
@@ -298,7 +298,7 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 29
 text = "0"
 horizontal_alignment = 1
 
@@ -314,8 +314,8 @@ alignment = 1
 
 [node name="Title" type="Label" parent="Margin/Window/Body/Columns/Left/Badges/SpeedCard/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 9
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "SZYBKOŚĆ"
 horizontal_alignment = 1
 
@@ -323,20 +323,20 @@ horizontal_alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
-theme_override_font_sizes/font_size = 22
+theme_override_font_sizes/font_size = 29
 text = "0"
 horizontal_alignment = 1
 
 [node name="RzutyobronneTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Rzuty obronne"
 
 [node name="RzutyobronneLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="FortitudeRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
 unique_name_in_owner = true
@@ -353,13 +353,13 @@ layout_mode = 2
 [node name="ZmysłyTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Zmysły"
 
 [node name="ZmysłyLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="PerceptionRow" parent="Margin/Window/Body/Columns/Left" instance=ExtResource("3")]
 unique_name_in_owner = true
@@ -368,20 +368,20 @@ layout_mode = 2
 [node name="VisionLabel" type="Label" parent="Margin/Window/Body/Columns/Left"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 
 [node name="HeroPointsTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Hero Points"
 
 [node name="HeroPointsLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="HeroRow" type="HBoxContainer" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
@@ -391,8 +391,8 @@ theme_override_constants/separation = 6
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
-theme_override_font_sizes/font_size = 20
+theme_override_colors/font_color = Color(1.000, 0.616, 0.420, 1)
+theme_override_font_sizes/font_size = 26
 text = "○○○"
 
 [node name="HeroMinus" type="Button" parent="Margin/Window/Body/Columns/Left/HeroRow"]
@@ -410,31 +410,31 @@ custom_minimum_size = Vector2(34, 0)
 [node name="StanyTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Stany"
 
 [node name="StanyLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="ConditionsLabel" type="Label" parent="Margin/Window/Body/Columns/Left"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 
 [node name="BiegłościTitle" type="Label" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 theme_type_variation = &"SideTitle"
-theme_override_font_sizes/font_size = 15
+theme_override_font_sizes/font_size = 20
 text = "Biegłości"
 
 [node name="BiegłościLine" type="ColorRect" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="ProfScroll" type="ScrollContainer" parent="Margin/Window/Body/Columns/Left"]
 layout_mode = 2
@@ -450,7 +450,7 @@ size_flags_horizontal = 3
 [node name="Split" type="ColorRect" parent="Margin/Window/Body/Columns"]
 layout_mode = 2
 custom_minimum_size = Vector2(1, 0)
-color = Color(0.42, 0.4, 0.36, 1)
+color = Color(0.227, 0.267, 0.408, 1)
 
 [node name="Right" type="VBoxContainer" parent="Margin/Window/Body/Columns"]
 layout_mode = 2

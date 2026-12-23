@@ -5,8 +5,8 @@ namespace Tracefinder.UI
 {
     public partial class SkillRow : HBoxContainer
     {
-        private static readonly Color Trained = new(0.48f, 0.05f, 0.05f);
-        private static readonly Color Untrained = new(0.3f, 0.28f, 0.24f);
+        private static readonly Color Trained = UiPalette.Accent;
+        private static readonly Color Untrained = UiPalette.Muted;
 
         public void SetValues(ProficiencyRank rank, string ability, string skillName, int bonus)
         {

@@ -20,7 +20,7 @@ namespace Tracefinder.UI
         public static bool Headless => DisplayServer.GetName() == "headless";
         public static ConcurrentDictionary<(int X, int Y), PixelCanvas> Painted { get; private set; } = new();
         public static Dictionary<(int X, int Y), Texture2D> Chunks { get; } = new();
-        public static Font Font { get; } = new FontVariation { BaseFont = GD.Load<Font>("res://assets/fonts/Signika.ttf"), VariationEmbolden = 0.5f };
+        public static Font Font { get; } = new FontVariation { BaseFont = GD.Load<Font>("res://assets/fonts/Jersey20.ttf"), VariationEmbolden = 0.3f };
         public static ShaderMaterial Sharp { get; } = new() { Shader = GD.Load<Shader>("res://resources/shaders/pixel_sharp.gdshader") };
 
         private static void Use(Campaign campaign)
@@ -65,6 +65,8 @@ namespace Tracefinder.UI
             item.DrawStringOutline(Font, at, text, HorizontalAlignment.Left, -1, size, size / 2, new Color(Ink, alpha));
             item.DrawString(Font, at, text, HorizontalAlignment.Left, -1, size, new Color(Paper, alpha));
         }
+
+        public static float PlateWidth(string name, int size) => Font.GetStringSize(name, HorizontalAlignment.Left, -1, size).X + size * 1.9f;
 
         // Tabliczka miejsca; zwraca jej prostokąt, żeby dało się ją kliknąć
         public static Rect2 DrawPlate(CanvasItem item, Vector2 bottomCenter, string name, Color color, int size, bool faded)

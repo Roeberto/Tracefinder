@@ -147,11 +147,11 @@ namespace Tracefinder.UI
 
             string text = line.Replace("[", "[lb]");
             text = DegreePattern.Replace(text, match => match.Value.Contains("sukces")
-                ? $"[color=#1b6e2e][b]{match.Value}[/b][/color]"
-                : $"[color=#8a1010][b]{match.Value}[/b][/color]");
+                ? $"[color={UiPalette.Good}][b]{match.Value}[/b][/color]"
+                : $"[color={UiPalette.Bad}][b]{match.Value}[/b][/color]");
             text = DamagePattern.Replace(text, "[b]$0[/b]");
             if (line.StartsWith("Tura:"))
-                text = $"\n[color=#5e0000][b]{text}[/b][/color]";
+                text = $"\n[color={UiPalette.Heading}][b]{text}[/b][/color]";
             _log.AppendText(text + "\n");
         }
 
@@ -871,7 +871,7 @@ namespace Tracefinder.UI
             chip.AddThemeStyleboxOverride("panel", style);
             Label label = new() { Text = text };
             label.AddThemeColorOverride("font_color", new Color(0.96f, 0.95f, 0.9f));
-            label.AddThemeFontSizeOverride("font_size", 13);
+            label.AddThemeFontSizeOverride("font_size", 19);
             chip.AddChild(label);
             chips.AddChild(chip);
         }
@@ -1064,41 +1064,59 @@ namespace Tracefinder.UI
 
         private void FillInitiative()
         {
-            VBoxContainer list = GetNode<VBoxContainer>("%InitiativeList");
+            HFlowContainer list = GetNode<HFlowContainer>("%InitiativeList");
             foreach (Node child in list.GetChildren())
             {
                 list.RemoveChild(child);
                 child.QueueFree();
             }
 
-            // Drużyna z grupą wrogów to do ośmiu wierszy, więc wtedy każdy zajmuje jedną linię
-            bool compact = _encounter.Combatants.Count > 5;
-            list.AddThemeConstantOverride("separation", compact ? 0 : 4);
+            // Kolejka w jednym rzędzie; przy tłumie zostają same portrety z paskiem życia
+            bool compact = _encounter.Combatants.Count > 6;
             foreach (Combatant combatant in _encounter.Combatants)
             {
                 bool current = combatant == _encounter.Current;
                 string state = combatant.Health.IsDead ? "martwy" : combatant.IsOut ? "nieprzytomny" : $"{combatant.Health.CurrentHp}/{combatant.Health.MaxHp}";
-                Color color = combatant.IsOut ? new Color(0.5f, 0.5f, 0.52f) : current ? new Color(0.96f, 0.72f, 0.3f) : new Color(0.95f, 0.93f, 0.87f);
-
-                HBoxContainer row = new() { TooltipText = (combatant is MonsterCombatant creature ? UiText.MonsterInfo(creature.Statblock) : "") + StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
-                row.AddChild(new TextureRect
+                Color side = combatant.Side == Tracefinder.Combat.Side.Party ? new Color("6fae5a") : new Color("c8503c");
+                StyleBoxFlat frame = new() { BgColor = new Color("212842"), BorderColor = current ? UiPalette.Accent : side };
+                frame.SetBorderWidthAll(3);
+                frame.SetContentMarginAll(4);
+                PanelContainer card = new()
+                {
+                    TooltipText = $"{combatant.Name}, inicjatywa {combatant.Initiative}, {state}\n" + (combatant is MonsterCombatant creature ? UiText.MonsterInfo(creature.Statblock) : "") + StateText(combatant).Trim(),
+                    MouseFilter = MouseFilterEnum.Stop,
+                    Modulate = combatant.IsOut ? new Color(0.55f, 0.55f, 0.6f) : new Color(1, 1, 1)
+                };
+                card.AddThemeStyleboxOverride("panel", frame);
+                HBoxContainer row = new() { MouseFilter = MouseFilterEnum.Ignore };
+                card.AddChild(row);
+                VBoxContainer face = new() { MouseFilter = MouseFilterEnum.Ignore };
+                face.AddThemeConstantOverride("separation", 2);
+                row.AddChild(face);
+                face.AddChild(new TextureRect
                 {
                     Texture = SpriteArt.Portrait(Looks.Of(combatant)),
                     TextureFilter = TextureFilterEnum.Nearest,
-                    CustomMinimumSize = compact ? new Vector2(24, 24) : new Vector2(38, 38),
+                    CustomMinimumSize = new Vector2(48, 48),
                     ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                     StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-                    Modulate = combatant.IsOut ? new Color(0.5f, 0.5f, 0.5f) : new Color(1, 1, 1)
+                    MouseFilter = MouseFilterEnum.Ignore
                 });
-                Label name = new() { Text = compact ? $"{combatant.Name}  {state}" : $"{combatant.Name}\n{state}", SizeFlagsHorizontal = SizeFlags.ExpandFill, AutowrapMode = TextServer.AutowrapMode.WordSmart };
-                name.AddThemeColorOverride("font_color", color);
-                name.AddThemeFontSizeOverride("font_size", 14);
-                row.AddChild(name);
-                Label initiative = new() { Text = combatant.Initiative.ToString(), SizeFlagsVertical = SizeFlags.ShrinkCenter };
-                initiative.AddThemeColorOverride("font_color", color);
-                initiative.AddThemeFontSizeOverride("font_size", compact ? 15 : 20);
-                row.AddChild(initiative);
-                list.AddChild(row);
+                face.AddChild(new ProgressBar
+                {
+                    MaxValue = System.Math.Max(combatant.Health.MaxHp, 1),
+                    Value = combatant.Health.CurrentHp,
+                    ShowPercentage = false,
+                    CustomMinimumSize = new Vector2(48, 9),
+                    MouseFilter = MouseFilterEnum.Ignore
+                });
+                if (!compact)
+                {
+                    Label name = new() { Text = $"{combatant.Name}\n{state}", VerticalAlignment = VerticalAlignment.Center };
+                    name.AddThemeColorOverride("font_color", current ? UiPalette.Accent : UiPalette.Text);
+                    row.AddChild(name);
+                }
+                list.AddChild(card);
             }
         }
     }

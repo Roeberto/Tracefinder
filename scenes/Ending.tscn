@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/EndingControl.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 
 [node name="Ending" type="Control"]
 layout_mode = 3
@@ -43,8 +43,8 @@ theme_type_variation = &"TealBar"
 [node name="TitleLabel" type="Label" parent="Center/Window/Header"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 44
+theme_type_variation = &"Logo"
+theme_override_font_sizes/font_size = 58
 text = ""
 horizontal_alignment = 1
 
@@ -58,7 +58,7 @@ theme_override_constants/separation = 14
 [node name="StoryLabel" type="Label" parent="Center/Window/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 horizontal_alignment = 1
 autowrap_mode = 2
@@ -66,13 +66,13 @@ autowrap_mode = 2
 [node name="Sep" type="ColorRect" parent="Center/Window/Body/Box"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.369, 0, 0, 1)
+color = Color(0.541, 0.329, 0.188, 1)
 
 [node name="StatsLabel" type="Label" parent="Center/Window/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 21
 text = ""
 horizontal_alignment = 1
 autowrap_mode = 2

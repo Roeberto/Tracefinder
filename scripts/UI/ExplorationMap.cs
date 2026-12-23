@@ -281,10 +281,10 @@ namespace Tracefinder.UI
                 foreach (Region region in _campaign.Geography.Regions)
                 {
                     Vector2 middle = Center(region.X, region.Y);
-                    float reach = (WorldArt.RegionNameWidth(region.Name, 24) / 2 + 8) * unit;
+                    float reach = (WorldArt.RegionNameWidth(region.Name, 32) / 2 + 8) * unit;
                     middle.X = Math.Clamp(middle.X, reach, world.X - reach);
                     Pin(middle);
-                    WorldArt.DrawRegionName(_overlay, Vector2.Zero, region.Name, 24, 1 - near);
+                    WorldArt.DrawRegionName(_overlay, Vector2.Zero, region.Name, 32, 1 - near);
                 }
                 Pin(null);
             }
@@ -296,11 +296,11 @@ namespace Tracefinder.UI
             foreach (Site site in _campaign.Sites)
             {
                 float up = near < 1 ? CellSize * 0.35f + SpriteArt.Prop(WorldScene.MarkFor(site), 0).Foot.Y * -CellSize / WorldPainter.Cell : -CellSize * 1.35f;
-                const int size = 18;
+                const int size = 22;
                 string text = site.Kind == SiteKind.Town ? site.Name : $"{site.Name} {site.Level}";
                 Vector2 at = Center(site.X, site.Y) + new Vector2(0, up - 4 * unit);
                 at.Y = Math.Max(at.Y, near < 1 ? size * 1.6f * unit : -CellSize);
-                float half = (WorldArt.Font.GetStringSize(text, HorizontalAlignment.Left, -1, size).X / 2 + size) * unit;
+                float half = WorldArt.PlateWidth(text, size) / 2 * unit;
                 at.X = Math.Clamp(at.X, half, world.X - half);
                 Pin(at);
                 Rect2 box = WorldArt.DrawPlate(_overlay, Vector2.Zero, text, WorldArt.DangerColor(site), size, _campaign.IsCleared(site));

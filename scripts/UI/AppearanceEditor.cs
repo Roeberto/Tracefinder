@@ -53,7 +53,7 @@ namespace Tracefinder.UI
             left.AddThemeConstantOverride("separation", 10);
             columns.AddChild(left);
             Label title = new() { Text = "Wygląd", ThemeTypeVariation = "TitleLabel" };
-            title.AddThemeFontSizeOverride("font_size", 26);
+            title.AddThemeFontSizeOverride("font_size", 34);
             left.AddChild(title);
             _preview = new FigurePreview { Name = "Preview", PixelSize = 9, SizeFlagsVertical = SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(440, 440) };
             left.AddChild(_preview);

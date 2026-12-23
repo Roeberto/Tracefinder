@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/MainMenu.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -46,15 +46,15 @@ theme_override_constants/separation = 0
 
 [node name="Title" type="Label" parent="Center/Window/Header/Box"]
 layout_mode = 2
-theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 48
+theme_type_variation = &"Logo"
+theme_override_font_sizes/font_size = 63
 text = "Tracefinder"
 horizontal_alignment = 1
 
 [node name="Subtitle" type="Label" parent="Center/Window/Header/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.72, 0.7, 0.65, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.702, 0.659, 0.580, 1)
+theme_override_font_sizes/font_size = 18
 text = "PATHFINDER 2E"
 horizontal_alignment = 1
 
@@ -86,8 +86,8 @@ custom_minimum_size = Vector2(0, 46)
 [node name="MenuMessage" type="Label" parent="Center/Window/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Stwórz bohatera, zniszcz trzy leża, zdobądź klucze i pokonaj Władcę Popiołów."
 horizontal_alignment = 1
 autowrap_mode = 2

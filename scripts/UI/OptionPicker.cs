@@ -46,7 +46,7 @@ namespace Tracefinder.UI
             panel.AddChild(box);
 
             _title = new Label { ThemeTypeVariation = "TitleLabel" };
-            _title.AddThemeFontSizeOverride("font_size", 26);
+            _title.AddThemeFontSizeOverride("font_size", 34);
             box.AddChild(_title);
 
             HBoxContainer filters = new();
@@ -63,15 +63,14 @@ namespace Tracefinder.UI
             columns.AddThemeConstantOverride("separation", 14);
             box.AddChild(columns);
             _list = new ItemList { Name = "Items", CustomMinimumSize = new Vector2(470, 0), SizeFlagsVertical = SizeFlags.ExpandFill };
-            Color ink = new(0.1f, 0.09f, 0.07f);
             foreach (string name in new[] { "font_color", "font_hovered_color" })
-                _list.AddThemeColorOverride(name, ink);
+                _list.AddThemeColorOverride(name, UiPalette.Text);
             foreach (string name in new[] { "font_selected_color", "font_hovered_selected_color" })
-                _list.AddThemeColorOverride(name, new Color(0.95f, 0.93f, 0.87f));
-            _list.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0.06f) });
+                _list.AddThemeColorOverride(name, UiPalette.Accent);
+            _list.AddThemeStyleboxOverride("panel", new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0.25f) });
             foreach (string name in new[] { "selected", "selected_focus", "hovered_selected", "hovered_selected_focus" })
-                _list.AddThemeStyleboxOverride(name, new StyleBoxFlat { BgColor = new Color(0.36f, 0.07f, 0.06f) });
-            _list.AddThemeStyleboxOverride("hovered", new StyleBoxFlat { BgColor = new Color(0, 0, 0, 0.1f) });
+                _list.AddThemeStyleboxOverride(name, new StyleBoxFlat { BgColor = UiPalette.Selected });
+            _list.AddThemeStyleboxOverride("hovered", new StyleBoxFlat { BgColor = new Color(1, 1, 1, 0.08f) });
             _list.AddThemeStyleboxOverride("focus", new StyleBoxEmpty());
             _list.ItemSelected += index => ShowDetails((int)index);
             _list.ItemActivated += _ => Confirm();
@@ -132,7 +131,7 @@ namespace Tracefinder.UI
                 int index = _list.AddItem(entry.Name);
                 _list.SetItemTooltipEnabled(index, false);
                 if (entry.Status == FeatStatus.NotInGame)
-                    _list.SetItemCustomFgColor(index, new Color(0.1f, 0.09f, 0.07f, 0.6f));
+                    _list.SetItemCustomFgColor(index, UiPalette.Muted);
             }
             _confirm.Disabled = _shown.Count == 0;
             if (_shown.Count > 0)
@@ -193,7 +192,7 @@ namespace Tracefinder.UI
                     string mark = requirement.Any == null ? "wymaganie opisowe, oceń samodzielnie" : build == null || build.Meets(requirement) ? "spełnione" : "niespełnione";
                     text.Append($"Wymaga: {Escape(requirement.Text)} ({mark})\n");
                 }
-                text.Append($"[color=#5c1210]{StatusText(feat.Status)}[/color]\n");
+                text.Append($"[color={UiPalette.Heading}]{StatusText(feat.Status)}[/color]\n");
                 if (feat.Status == FeatStatus.Works)
                     text.Append('\n').Append(Escape(feat.Summary)).Append('\n');
             }

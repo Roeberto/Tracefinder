@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/LevelUpControl.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 
 [node name="LevelUp" type="Control"]
 layout_mode = 3
@@ -56,37 +56,37 @@ size_flags_horizontal = 3
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 30
+theme_override_font_sizes/font_size = 40
 text = ""
 
 [node name="XpLabel" type="Label" parent="Margin/Window/Header/Row/NameBlock"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(1.000, 0.953, 0.855, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 
 [node name="HpLabel" type="Label" parent="Margin/Window/Header/Row/NameBlock"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(1.000, 0.953, 0.855, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 
 [node name="PendingLabel" type="Label" parent="Margin/Window/Header/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.96, 0.72, 0.3, 1)
-theme_override_font_sizes/font_size = 18
+theme_override_colors/font_color = Color(1.000, 0.749, 0.353, 1)
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="XpTitle" type="Label" parent="Margin/Window/Header/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
-theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(1.000, 0.953, 0.855, 1)
+theme_override_font_sizes/font_size = 18
 text = "XP od Mistrza Gry"
 
 [node name="XpAmount" type="SpinBox" parent="Margin/Window/Header/Row"]
@@ -125,8 +125,8 @@ theme_override_constants/separation = 8
 [node name="MessageLabel" type="Label" parent="Margin/Window/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
-theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(1.000, 0.616, 0.420, 1)
+theme_override_font_sizes/font_size = 21
 text = ""
 horizontal_alignment = 1
 

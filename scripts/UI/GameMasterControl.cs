@@ -81,7 +81,7 @@ namespace Tracefinder.UI
             bar.AddThemeConstantOverride("separation", 10);
             header.AddChild(bar);
             Label title = new() { Text = "Narzędzia GM-a", ThemeTypeVariation = "LightTitle", SizeFlagsHorizontal = SizeFlags.ExpandFill };
-            title.AddThemeFontSizeOverride("font_size", 30);
+            title.AddThemeFontSizeOverride("font_size", 38);
             bar.AddChild(title);
             ButtonGroup group = new();
             for (int i = 0; i < TabNames.Length; i++)

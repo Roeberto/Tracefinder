@@ -1,7 +1,7 @@
 [gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/CharacterCreatorControl.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 
 [node name="CharacterCreator" type="Control"]
 layout_mode = 3
@@ -49,8 +49,8 @@ theme_override_constants/separation = 12
 
 [node name="Title" type="Label" parent="Margin/Window/Header/Row"]
 layout_mode = 2
-theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 28
+theme_type_variation = &"Logo"
+theme_override_font_sizes/font_size = 37
 text = "Nowa postać"
 
 [node name="NameInput" type="LineEdit" parent="Margin/Window/Header/Row"]
@@ -65,8 +65,8 @@ unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 4
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.96, 0.72, 0.3, 1)
-theme_override_font_sizes/font_size = 16
+theme_override_colors/font_color = Color(1.000, 0.749, 0.353, 1)
+theme_override_font_sizes/font_size = 21
 text = ""
 autowrap_mode = 2
 
@@ -222,7 +222,7 @@ size_flags_horizontal = 3
 [node name="LanguageLabel" type="Label" parent="Margin/Window/Body/Columns/Left/Basics/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 
@@ -267,8 +267,8 @@ columns = 6
 [node name="HpTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "HP"
 
 [node name="HpValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -276,14 +276,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="AcTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "AC"
 
 [node name="AcValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -291,14 +291,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="SpeedTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Szybkość"
 
 [node name="SpeedValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -306,14 +306,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="ClassDcTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Class DC"
 
 [node name="ClassDcValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -321,14 +321,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="AttackTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Atak"
 
 [node name="AttackValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -336,14 +336,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="PerceptionTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Percepcja"
 
 [node name="PerceptionValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -351,14 +351,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="FortitudeTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Fort"
 
 [node name="FortitudeValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -366,14 +366,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="ReflexTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Ref"
 
 [node name="ReflexValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -381,14 +381,14 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="WillTitle" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Wola"
 
 [node name="WillValue" type="Label" parent="Margin/Window/Body/Columns/Left/Summary/Stack/Body/Box/Grid"]
@@ -396,7 +396,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"SideTitle"
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = ""
 
 [node name="Saved" type="PanelContainer" parent="Margin/Window/Body/Columns/Left"]
@@ -522,7 +522,7 @@ columns = 2
 [node name="LoreLabel" type="Label" parent="Margin/Window/Body/Columns/Middle/Skills/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 14
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 

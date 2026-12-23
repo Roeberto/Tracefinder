@@ -1,7 +1,7 @@
 [gd_scene load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://scripts/UI/EncounterView.cs" id="1"]
-[ext_resource type="Texture2D" path="res://assets/ui/canvas_dark.png" id="2"]
+[ext_resource type="Texture2D" path="res://assets/ui/backdrop.png" id="2"]
 [ext_resource type="Script" path="res://scripts/UI/BattleGridView.cs" id="3"]
 
 [node name="Encounter" type="Control"]
@@ -50,7 +50,7 @@ theme_override_constants/separation = 0
 unique_name_in_owner = true
 layout_mode = 2
 theme_type_variation = &"LightTitle"
-theme_override_font_sizes/font_size = 26
+theme_override_font_sizes/font_size = 34
 text = ""
 horizontal_alignment = 0
 autowrap_mode = 2
@@ -58,8 +58,8 @@ autowrap_mode = 2
 [node name="ActiveStats" type="Label" parent="Root/ActionPanel/Header/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.93, 0.87, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(1.000, 0.953, 0.855, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 horizontal_alignment = 0
 autowrap_mode = 2
@@ -67,8 +67,8 @@ autowrap_mode = 2
 [node name="ActionsLabel" type="Label" parent="Root/ActionPanel/Header/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.72, 0.3, 1)
-theme_override_font_sizes/font_size = 22
+theme_override_colors/font_color = Color(1.000, 0.749, 0.353, 1)
+theme_override_font_sizes/font_size = 29
 text = "●●●"
 horizontal_alignment = 0
 
@@ -116,13 +116,14 @@ clip_text = true
 
 [node name="DamageTitle" type="Label" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 12
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = "Typ obrażeń"
 
 [node name="DamageTypeOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
+clip_text = true
 
 [node name="StrikeChips" type="HFlowContainer" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
@@ -133,8 +134,8 @@ theme_override_constants/v_separation = 4
 [node name="StrikeInfo" type="Label" parent="Root/ActionPanel/Body/Box/WeaponSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 
@@ -248,8 +249,8 @@ custom_minimum_size = Vector2(86, 0)
 [node name="TechniqueInfo" type="Label" parent="Root/ActionPanel/Body/Box/TechniqueBox/TechniqueSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 
@@ -312,6 +313,7 @@ visible = false
 [node name="ActionsOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
+clip_text = true
 visible = false
 
 [node name="SpellRow" type="HBoxContainer" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
@@ -321,6 +323,7 @@ theme_override_constants/separation = 6
 [node name="RankOption" type="OptionButton" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/SpellRow"]
 unique_name_in_owner = true
 layout_mode = 2
+clip_text = true
 size_flags_horizontal = 3
 
 [node name="SpellButton" type="Button" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box/SpellRow"]
@@ -332,8 +335,8 @@ custom_minimum_size = Vector2(86, 0)
 [node name="SpellInfo" type="Label" parent="Root/ActionPanel/Body/Box/SpellBox/SpellSection/Stack/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.3, 0.28, 0.24, 1)
-theme_override_font_sizes/font_size = 13
+theme_override_colors/font_color = Color(0.655, 0.671, 0.769, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 autowrap_mode = 2
 
@@ -351,8 +354,8 @@ visible = false
 [node name="MessageLabel" type="Label" parent="Root/ActionPanel/Body/Box"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.48, 0.05, 0.05, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(1.000, 0.616, 0.420, 1)
+theme_override_font_sizes/font_size = 18
 text = ""
 horizontal_alignment = 1
 autowrap_mode = 2
@@ -386,6 +389,29 @@ layout_mode = 2
 theme_override_constants/separation = 0
 size_flags_horizontal = 3
 
+[node name="Tracker" type="PanelContainer" parent="Root/Middle"]
+layout_mode = 2
+theme_type_variation = &"DarkBar"
+
+[node name="Row" type="HBoxContainer" parent="Root/Middle/Tracker"]
+layout_mode = 2
+theme_override_constants/separation = 14
+
+[node name="RoundLabel" type="Label" parent="Root/Middle/Tracker/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_type_variation = &"LightTitle"
+theme_override_font_sizes/font_size = 24
+text = "Runda 1"
+horizontal_alignment = 0
+
+[node name="InitiativeList" type="HFlowContainer" parent="Root/Middle/Tracker/Row"]
+unique_name_in_owner = true
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/h_separation = 8
+theme_override_constants/v_separation = 4
+
 [node name="GridView" type="Control" parent="Root/Middle"]
 unique_name_in_owner = true
 layout_mode = 2
@@ -407,7 +433,7 @@ alignment = 1
 unique_name_in_owner = true
 layout_mode = 2
 text = "Stride"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -433,14 +459,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "1"
 
 [node name="StepButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Step"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -466,14 +492,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "2"
 
 [node name="StrikeButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Strike"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -499,14 +525,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "3"
 
 [node name="InteractButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Przygotuj"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -532,14 +558,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "4"
 
 [node name="ShieldButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Tarcza"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -565,14 +591,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "5"
 
 [node name="MedicineButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Medycyna"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -598,14 +624,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "6"
 
 [node name="EndTurnButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Koniec tury"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -631,14 +657,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "7"
 
 [node name="TripButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Trip"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -664,14 +690,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "8"
 
 [node name="ShoveButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Shove"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -697,14 +723,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "9"
 
 [node name="DisarmButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Disarm"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -730,14 +756,14 @@ offset_right = 20.0
 offset_bottom = 20.0
 mouse_filter = 2
 theme_type_variation = &"LightLabel"
-theme_override_font_sizes/font_size = 11
+theme_override_font_sizes/font_size = 16
 text = "0"
 
 [node name="StandButton" type="Button" parent="Root/Middle/Hotbar/Row"]
 unique_name_in_owner = true
 layout_mode = 2
 text = "Wstań"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -758,7 +784,7 @@ text = ""
 unique_name_in_owner = true
 layout_mode = 2
 text = "Grapple"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -779,7 +805,7 @@ text = ""
 unique_name_in_owner = true
 layout_mode = 2
 text = "Escape"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -800,7 +826,7 @@ text = ""
 unique_name_in_owner = true
 layout_mode = 2
 text = "Ukryj się"
-custom_minimum_size = Vector2(92, 70)
+custom_minimum_size = Vector2(96, 72)
 focus_mode = 0
 clip_text = true
 theme_type_variation = &"SlotButton"
@@ -822,45 +848,6 @@ layout_mode = 2
 theme_override_constants/separation = 0
 custom_minimum_size = Vector2(350, 0)
 
-[node name="Tracker" type="PanelContainer" parent="Root/Sidebar"]
-layout_mode = 2
-custom_minimum_size = Vector2(0, 260)
-theme_type_variation = &"DarkBar"
-
-[node name="Box" type="VBoxContainer" parent="Root/Sidebar/Tracker"]
-layout_mode = 2
-theme_override_constants/separation = 4
-
-[node name="Head" type="HBoxContainer" parent="Root/Sidebar/Tracker/Box"]
-layout_mode = 2
-theme_override_constants/separation = 6
-
-[node name="Icon" type="Label" parent="Root/Sidebar/Tracker/Box/Head"]
-layout_mode = 2
-theme_type_variation = &"IconLabel"
-theme_override_font_sizes/font_size = 16
-text = ""
-
-[node name="RoundLabel" type="Label" parent="Root/Sidebar/Tracker/Box/Head"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_type_variation = &"LightTitle"
-size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 18
-text = "Runda 1"
-horizontal_alignment = 0
-
-[node name="Scroll" type="ScrollContainer" parent="Root/Sidebar/Tracker/Box"]
-layout_mode = 2
-size_flags_vertical = 3
-horizontal_scroll_mode = 0
-
-[node name="InitiativeList" type="VBoxContainer" parent="Root/Sidebar/Tracker/Box/Scroll"]
-unique_name_in_owner = true
-layout_mode = 2
-theme_override_constants/separation = 4
-size_flags_horizontal = 3
-
 [node name="Chat" type="PanelContainer" parent="Root/Sidebar"]
 layout_mode = 2
 size_flags_vertical = 3
@@ -872,13 +859,13 @@ theme_override_constants/separation = 4
 [node name="ChatTitle" type="Label" parent="Root/Sidebar/Chat/Box"]
 layout_mode = 2
 theme_type_variation = &"TitleLabel"
-theme_override_font_sizes/font_size = 18
+theme_override_font_sizes/font_size = 24
 text = "Dziennik"
 
 [node name="Line" type="ColorRect" parent="Root/Sidebar/Chat/Box"]
 layout_mode = 2
 custom_minimum_size = Vector2(0, 1)
-color = Color(0.369, 0, 0, 1)
+color = Color(0.541, 0.329, 0.188, 1)
 
 [node name="LogText" type="RichTextLabel" parent="Root/Sidebar/Chat/Box"]
 unique_name_in_owner = true

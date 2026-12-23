@@ -94,12 +94,17 @@ namespace Tracefinder.UI
                 foreach (Region region in Campaign.Geography.Regions)
                 {
                     Vector2 at = origin + new Vector2(region.X + 0.5f, region.Y + 0.5f) * cell;
-                    float half = WorldArt.RegionNameWidth(region.Name, 18) / 2 + 6;
+                    float half = WorldArt.RegionNameWidth(region.Name, 24) / 2 + 6;
                     at.X = Math.Clamp(at.X, origin.X + half, origin.X + MapSize.X - half);
-                    WorldArt.DrawRegionName(this, at, region.Name, 18, 1);
+                    WorldArt.DrawRegionName(this, at, region.Name, 24, 1);
                 }
                 foreach (Site site in Campaign.Sites)
-                    WorldArt.DrawPlate(this, origin + new Vector2(site.X + 0.5f, Math.Max(site.Y - 1.3f, 1.4f)) * cell, site.Name, WorldArt.DangerColor(site), 15, Campaign.IsCleared(site));
+                {
+                    Vector2 at = origin + new Vector2(site.X + 0.5f, Math.Max(site.Y - 1.3f, 1.4f)) * cell;
+                    float half = WorldArt.PlateWidth(site.Name, 20) / 2;
+                    at.X = Math.Clamp(at.X, origin.X + half, origin.X + MapSize.X - half);
+                    WorldArt.DrawPlate(this, at, site.Name, WorldArt.DangerColor(site), 20, Campaign.IsCleared(site));
+                }
             }
             foreach (Quest quest in Campaign.Quests)
                 WorldArt.DrawQuestMark(this, origin + new Vector2(quest.X + 0.5f, quest.Y + 0.5f) * cell, large ? 13 : 7);
