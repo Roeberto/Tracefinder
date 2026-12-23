@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using Godot;
+using Tracefinder.Art;
 using Tracefinder.Character;
 using Tracefinder.Combat;
 using Tracefinder.Gameplay;
@@ -43,7 +44,7 @@ namespace Tracefinder.UI
         private EncounterPlan _plan;
         private int _levelBeforeFight;
 
-        private const double EnemyActionDelaySeconds = 0.45;
+        private const double EnemyActionDelaySeconds = 0.25;
         private const int SwapOffHand = 1000;
         private static readonly Regex DegreePattern = new("krytyczny sukces|krytyczna porażka|sukces|porażka");
         private static readonly Regex DamagePattern = new(@"obrażenia: \d+");
@@ -232,6 +233,9 @@ namespace Tracefinder.UI
             while (_encounter.Current != null && !IsPlayerTurn)
             {
                 await ToSignal(GetTree().CreateTimer(EnemyActionDelaySeconds), SceneTreeTimer.SignalName.Timeout);
+                // Następna akcja dopiero, gdy poprzednia skończy się na mapie
+                for (int i = 0; i < 240 && IsInstanceValid(this) && IsInsideTree() && _grid.Busy; i++)
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 if (!IsInstanceValid(this) || !IsInsideTree())
                     return;
 
@@ -1079,7 +1083,8 @@ namespace Tracefinder.UI
                 HBoxContainer row = new() { TooltipText = (combatant is MonsterCombatant creature ? UiText.MonsterInfo(creature.Statblock) : "") + StateText(combatant).Trim(), MouseFilter = MouseFilterEnum.Stop };
                 row.AddChild(new TextureRect
                 {
-                    Texture = MapArt.Token(combatant.Token),
+                    Texture = SpriteArt.Portrait(Looks.Of(combatant)),
+                    TextureFilter = TextureFilterEnum.Nearest,
                     CustomMinimumSize = compact ? new Vector2(24, 24) : new Vector2(38, 38),
                     ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                     StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,

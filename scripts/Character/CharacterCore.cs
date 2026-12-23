@@ -31,6 +31,8 @@ namespace Tracefinder.Character
         public List<Feat> Feats = new();
         public List<CarriedWeapon> Inventory = new();
         public Armor EquippedArmor { get; set; }
+        public Appearance CustomLook { get; set; } // null: wygląd wynika z imienia
+        public Appearance Look => CustomLook ?? Appearance.Default(Name, Ancestry?.Name);
         public List<Armor> OwnedArmors = new();
         // Drużyna ma wspólną sakiewkę: towarzysze wskazują na ten sam obiekt co bohater
         public Purse Purse { get; set; } = new();

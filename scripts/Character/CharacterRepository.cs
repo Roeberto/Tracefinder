@@ -68,7 +68,8 @@ namespace Tracefinder.Character
         Dictionary<string, int> Talismans = null,
         string ShieldTalisman = null,
         int ShieldRune = 0,
-        bool TalismansHeld = false);
+        bool TalismansHeld = false,
+        Appearance Look = null);
 
     public record WeaponSave(string Name, int PotencyRune, int StrikingRune, List<string> Runes = null, string Talisman = null, string Material = null, int MaterialGrade = 0, string StoredSpell = null);
     public record ArmorRuneSave(int Potency, int Resilient, List<string> Properties, string Talisman = null);
@@ -200,7 +201,8 @@ namespace Tracefinder.Character
                 new Dictionary<string, int>(c.Talismans),
                 c.ShieldTalisman?.Name,
                 c.ShieldRune,
-                c.TalismansHeld);
+                c.TalismansHeld,
+                c.CustomLook);
         }
 
         private static WeaponSave ToSave(CarriedWeapon weapon)
@@ -278,7 +280,8 @@ namespace Tracefinder.Character
                 Heritage = OptionData.Heritages.FirstOrDefault(h => h.Name == s.HeritageName),
                 AttributePlan = s.AttributePlan?.Copy(),
                 Background = BackgroundList.All.FirstOrDefault(b => b.Name == s.BackgroundName),
-                EquippedArmor = ShopCatalog.Armors.FirstOrDefault(a => a.Name == s.ArmorName)
+                EquippedArmor = ShopCatalog.Armors.FirstOrDefault(a => a.Name == s.ArmorName),
+                CustomLook = s.Look
             };
             foreach (string armor in s.OwnedArmors ?? new List<string>())
             {

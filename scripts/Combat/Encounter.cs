@@ -58,6 +58,8 @@ namespace Tracefinder.Combat
         public int ExperienceAwarded { get; private set; }
         public List<string> Log { get; } = new();
         public event Action<string> LogAdded;
+        // Ciosy, strzały i zaklęcia do pokazania na mapie
+        public event Action<CombatDeed> Performed;
         public event Action Finished;
         public int ExperienceMultiplier { get; set; } = 1;
 
@@ -1367,6 +1369,11 @@ namespace Tracefinder.Combat
             Write(message);
             RunPendingReactions();
             return new ActionResult(true, message);
+        }
+
+        private void Perform(Combatant unit, Combatant target, GridPos at, DeedKind kind, string type = null, bool hostile = true, string weapon = null)
+        {
+            Performed?.Invoke(new CombatDeed(unit, target, at, kind, type, hostile, weapon));
         }
 
         private void Write(string message)

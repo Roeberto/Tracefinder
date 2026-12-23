@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Tracefinder.Art;
 using Tracefinder.Character;
 using Tracefinder.Items;
 using Tracefinder.World;
@@ -16,6 +17,7 @@ namespace Tracefinder.UI
         private readonly Dictionary<SkillName, SkillRow> _skillRows = new();
 
         private OptionPicker _picker;
+        private TextureRect _portrait;
 
         public override void _Ready()
         {
@@ -48,6 +50,13 @@ namespace Tracefinder.UI
                 _skillRows[skill] = row;
             }
 
+            _portrait = GetNode<TextureRect>("%PortraitImage");
+            _portrait.TextureFilter = TextureFilterEnum.Nearest;
+            AppearanceEditor editor = AppearanceEditor.AddTo(this);
+            Button look = new() { Name = "LookButton", Text = "Wygląd", ThemeTypeVariation = "DarkButton" };
+            look.Pressed += () => editor.Open(_character, () => Change(() => CharacterStorage.SaveIfAlreadyStored(_character)));
+            GetNode<Button>("%LevelUpButton").AddSibling(look);
+
             PartyTabs.AddTo(GetNode<Control>("Margin/Window"), () => GetTree().ReloadCurrentScene());
             Refresh();
         }
@@ -70,7 +79,7 @@ namespace Tracefinder.UI
             GetNode<Label>("%PortraitLetter").Text = _character.Name.Length > 0 ? _character.Name.Substring(0, 1).ToUpperInvariant() : "?";
             GetNode<Label>("%SubtitleLabel").Text = _character.Background != null ? $"{ancestry} {_class.Name}, {_character.Background.Name}" : $"{ancestry} {_class.Name}";
             GetNode<Label>("%LevelLabel").Text = $"Poziom {_character.Level}\n{_character.Experience} z {Progression.ExperiencePerLevel} XP";
-            GetNode<TextureRect>("%PortraitImage").Texture = MapArt.Token(_class.Token);
+            _portrait.Texture = SpriteArt.Portrait(Looks.Of(_character));
 
             int pending = LevelUp.PendingChoices(_character, _class);
             GetNode<Button>("%LevelUpButton").Text = pending > 0 ? $"Rozwój ({pending})" : "Rozwój";

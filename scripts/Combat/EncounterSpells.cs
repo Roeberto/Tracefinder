@@ -428,6 +428,7 @@ namespace Tracefinder.Combat
             if (shape == "Energy Fusion" && item == null)
                 Fuse(cast);
             BeginComposition(caster, spell, shape);
+            Perform(caster, target, point, DeedKind.Spell, spell.Damage?.FirstOrDefault()?.Type, spell.IsHostile);
             _casting = trace;
             string summary = Resolve(cast, target);
             if (Splits(shape, spell, rank, cost))

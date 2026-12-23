@@ -328,6 +328,7 @@ namespace Tracefinder.Combat
             int recharge = burst.Recharge.Contains('d') ? DiceFormula.Roll(burst.Recharge) : int.Parse(burst.Recharge);
             monster.StartCooldown(burst, recharge);
             Cast cast = new() { Caster = monster, Spell = spell, Rank = Math.Max((monster.Level + 1) / 2, 1), Actions = spell.Actions, Point = point, Dc = burst.Dc, InArea = true };
+            Perform(monster, null, point, DeedKind.Spell, spell.Damage?.FirstOrDefault()?.Type);
             List<string> texts = SpellTargets(cast, null).Select(o => SpellSave(cast, o)).ToList();
             ActsHostile(monster);
             ActionResult result = Done($"{monster.Name}: {spell.Name} (DC {burst.Dc}): {(texts.Count > 0 ? string.Join("; ", texts) : "nikt nie jest w obszarze")}.");
@@ -379,6 +380,7 @@ namespace Tracefinder.Combat
                     Caster = monster, Spell = spell, Rank = known.Rank, Actions = spell.Actions, Point = point,
                     Attack = known.Attack + monster.Bonus("spell"), Dc = known.Dc + monster.Bonus("spell"), Zone = spell.Zone
                 };
+                Perform(monster, target, point, DeedKind.Spell, spell.Damage?.FirstOrDefault()?.Type, spell.IsHostile);
                 string summary = Resolve(cast, target);
                 ActsHostile(monster);
                 Write(summary);

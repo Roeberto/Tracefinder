@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Godot;
+using Tracefinder.Art;
 using Tracefinder.Character;
 using Tracefinder.Items;
 using Tracefinder.World;
@@ -16,6 +17,7 @@ namespace Tracefinder.UI
 
         private CharacterRepository _repository;
         private CharacterCore _core;
+        private FigurePreview _figure;
         private OptionPicker _picker;
         private BuildPanel _build;
         private LineEdit _name;
@@ -31,6 +33,7 @@ namespace Tracefinder.UI
             _message = GetNode<Label>("%ErrorLabel");
             _picker = OptionPicker.AddTo(this);
             _build = new BuildPanel(_picker, Refresh, true);
+            AddLookPanel();
 
             foreach (Equipment.Weapon weapon in StartingWeapons)
                 _weapon.AddItem(weapon.Name);
@@ -75,12 +78,38 @@ namespace Tracefinder.UI
 
         private AttributePlan Plan => _core.AttributePlan;
 
+        // Ruszająca się postać obok podstawowych wyborów i wejście do edytora wyglądu
+        private void AddLookPanel()
+        {
+            AppearanceEditor editor = AppearanceEditor.AddTo(this);
+            HBoxContainer row = new();
+            row.AddThemeConstantOverride("separation", 10);
+            _figure = new FigurePreview { Name = "Figure", PixelSize = 3, CustomMinimumSize = new Vector2(120, 126) };
+            row.AddChild(_figure);
+            VBoxContainer side = new() { SizeFlagsHorizontal = SizeFlags.ExpandFill, Alignment = BoxContainer.AlignmentMode.Center };
+            row.AddChild(side);
+            Button look = new() { Name = "LookButton", Text = "Wygląd postaci" };
+            look.Pressed += () => editor.Open(_core, Refresh);
+            side.AddChild(look);
+            Button random = new() { Name = "RandomLookButton", Text = "Losuj wygląd" };
+            random.Pressed += () =>
+            {
+                _core.CustomLook = Appearance.Random(new Random(), _core.Ancestry?.Name);
+                Refresh();
+            };
+            side.AddChild(random);
+            Node box = GetNode("Margin/Window/Body/Columns/Left/Basics/Stack/Body/Box");
+            box.AddChild(row);
+            box.MoveChild(row, 0);
+        }
+
         // Edycja pracuje na kopii, żeby porzucone zmiany nie trafiły do postaci
         private void Edit(CharacterCore source)
         {
             _core = CharacterRepository.FromSave(CharacterRepository.ToSave(source));
             // Postać sprzed przyrostów cech zaczyna rozdawanie od nowa
             _core.AttributePlan ??= new AttributePlan();
+            _core.CustomLook ??= _core.Look; // inaczej wygląd zmieniałby się przy wpisywaniu imienia
             _name.Text = _core.Name;
             int weapon = StartingWeapons.FindIndex(w => w.Name == _core.EquippedWeapon?.Name);
             _weapon.Select(Math.Max(weapon, 0));
@@ -220,6 +249,7 @@ namespace Tracefinder.UI
             GetNode<Button>("%HeritageButton").Text = _core.Heritage?.Name ?? "wybierz";
             GetNode<Button>("%BackgroundButton").Text = _core.Background?.Name ?? "wybierz";
             GetNode<Button>("%ClassButton").Text = cls.Name;
+            _figure.Look = Looks.Of(_core);
             GetNode<Button>("%LanguageButton").Text = _core.ExtraLanguages.Count >= LanguageLimit() && LanguageLimit() > 0 ? "Wybierz języki od nowa" : $"Dodaj język ({_core.ExtraLanguages.Count} z {LanguageLimit()})";
             GetNode<Button>("%LanguageButton").Disabled = LanguageLimit() == 0;
             GetNode<Label>("%LanguageLabel").Text = "Języki: " + string.Join(", ", (_core.Ancestry?.Languages ?? new List<string>()).Concat(_core.ExtraLanguages));

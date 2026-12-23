@@ -130,6 +130,7 @@ namespace Tracefinder.Combat
                 return result;
             }
 
+            Perform(attacker, target, target.Position, ranged || thrown ? DeedKind.Shot : DeedKind.Strike, strike.EnergyType, weapon: strike.Name);
             if (ranged)
             {
                 strike.Carried?.Fire();

@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="../../scripts/Character/**/*.cs" LinkBase="Linked/Character" />
     <Compile Include="../../scripts/Gameplay/**/*.cs" LinkBase="Linked/Gameplay" />
+    <Compile Include="../../scripts/Art/**/*.cs" LinkBase="Linked/Art" />
     <Compile Include="../../scripts/Items/**/*.cs" LinkBase="Linked/Items" />
     <Compile Include="../../scripts/Combat/**/*.cs" LinkBase="Linked/Combat" />
     <EmbeddedResource Include="../../data/options/*.json" LogicalName="options.%(Filename).json" />
