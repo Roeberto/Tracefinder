@@ -591,7 +591,7 @@ namespace Tracefinder.Combat
         private static bool HasParryWeapon(Combatant unit) => unit.Strikes.Any(s => s.Carried != null && s.Weapon.HasTrait<ParryTrait>());
 
         // Cios jedną bronią, potem drugą. sharedPenalty: oba z tą samą karą MAP, a drugi z -2, gdy broń nie jest agile.
-        private ActionResult StrikeWithBoth(ActionContext c, bool sharedPenalty, bool secondOffGuard = false)
+        private ActionResult StrikeWithBoth(ActionContext c, bool sharedPenalty, bool secondOffGuard = false, bool separate = false)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
             _twinHits = false;
@@ -604,8 +604,10 @@ namespace Tracefinder.Combat
                 AttacksBefore = sharedPenalty ? before : null,
                 AttackModifier = sharedPenalty && !other.Weapon.HasTrait<AgileTrait>() ? -2 : 0,
                 OffGuard = secondOffGuard,
-                SkipsResistance = !secondOffGuard && first.HitForDamage
+                SkipsResistance = !secondOffGuard && !separate && first.HitForDamage
             });
+            if (sharedPenalty && c.Unit.Stance?.Feat == GracefulPoise && other.Weapon.HasTrait<AgileTrait>())
+                c.Unit.Actions.ForgetAttack();
             _twinHits = first.HitForDamage && second.HitForDamage;
             return FinishPair(c, first, second);
         }
@@ -649,6 +651,11 @@ namespace Tracefinder.Combat
                 roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
                 extras += " Ostrze Keen.";
             }
+            if (roll.Natural == 19 && roll.Degree == DegreeOfSuccess.Success && attacker.Knows("Savage Critical") && IsLegendary(attacker, strike.Weapon))
+            {
+                roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
+                extras += " Savage Critical.";
+            }
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
             {
                 extras += " Cel jest odporny na trafienia krytyczne.";
@@ -668,7 +675,7 @@ namespace Tracefinder.Combat
         private static IEnumerable<Rune> RunesOn(Combatant attacker, StrikeOption strike, Combatant target)
         {
             IEnumerable<Rune> runes = strike.RuneSource?.ActiveRunes ?? [];
-            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Prey == target ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
+            return strike.RuneSource?.Follows("anthem") == true && attacker.Memory.Hunts(target) ? runes.Append(ItemCatalog.FindRune("Thundering")) : runes;
         }
 
         private static IEnumerable<DamagePart> RuneDamage(Combatant attacker, StrikeOption strike, Combatant target, Consumable ammo = null)

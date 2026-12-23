@@ -68,7 +68,7 @@ namespace Tracefinder.Combat
         private ActionResult DoubleShot(ActionContext c)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
-            StrikeSpec spec = new() { AttackModifier = -2, AttacksBefore = before };
+            StrikeSpec spec = new() { AttackModifier = c.Unit.Stance?.Feat == MultishotStance ? -1 : -2, AttacksBefore = before };
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, spec);
             Combatant second = SecondShotTarget(c.Unit, c.Target, c.Strike);
             StrikeResult next = c.Unit.IsOut || second == null ? null : MakeStrike(c.Unit, second, c.Strike, spec);
@@ -131,7 +131,7 @@ namespace Tracefinder.Combat
             return PathNextTo(c.Unit, c.Target, c.Unit.SpeedFeet * strides, AttackRules.MeleeReachFeet(c.Strike.Weapon)) == null ? "Nie da się dobiec do tego celu." : null;
         }
 
-        private ActionResult Charge(ActionContext c, int strides)
+        private ActionResult Charge(ActionContext c, int strides, StrikeSpec special = null)
         {
             string text = "";
             if (StrikeRefusal(c.Unit, c.Target, c.Strike, true) != null)
@@ -143,9 +143,9 @@ namespace Tracefinder.Combat
                     return Done(stopped ?? text.Trim());
             }
             // Onslaught Hide wzmacnia cios z Sudden Charge
-            StrikeSpec spec = strides == 2 && Wields(c.Unit, "onslaught") ? new StrikeSpec { DamageModifier = Dice.Roll(Dice.DiceSize.D8, 1) } : StrikeSpec.Plain;
+            StrikeSpec spec = special ?? (strides == 2 && Wields(c.Unit, "onslaught") ? new StrikeSpec { DamageModifier = Dice.Roll(Dice.DiceSize.D8, 1) } : StrikeSpec.Plain);
             StrikeResult result = MakeStrike(c.Unit, c.Target, c.Strike, spec);
-            result.Summary = text + result.Summary;
+            result.Summary = text + result.Summary + (spec.IsFinisher && !c.Unit.IsOut ? EndFinisher(c.Unit, result) : "");
             return FinishStrike(c.Unit, result);
         }
 
@@ -262,7 +262,10 @@ namespace Tracefinder.Combat
                 return "";
             if (!onlyPush && result.Degree is DegreeOfSuccess.Failure or DegreeOfSuccess.Success or DegreeOfSuccess.CriticalSuccess)
                 Afflict(c.Target, c.Unit, "Brutish Shove", Condition.OffGuard, 1, EffectEnd.SourceTurnEnd, 1);
-            return result.Hit ? PushText(c.Unit, c.Target, result.Critical ? 10 : 5) : "";
+            bool far = !onlyPush && c.Unit.Knows("Flinging Shove");
+            if (far && result.Roll != null && result.Degree == DegreeOfSuccess.Failure)
+                return PushText(c.Unit, c.Target, 5);
+            return result.Hit ? PushText(c.Unit, c.Target, (result.Critical ? 10 : 5) * (far ? 2 : 1)) : "";
         }
 
         private string DazingSave(ActionContext c, StrikeResult result)
@@ -335,9 +338,10 @@ namespace Tracefinder.Combat
             return Done($"{c.Unit.Name} ryczy. " + (scared.Count > 0 ? $"Strach ogarnia: {string.Join(", ", scared)}." : "Nikt się nie boi."));
         }
 
-        private ActionResult EnterStance(ActionContext c, Stance stance)
+        private ActionResult EnterStance(ActionContext c, Stance stance) => Done(TakeStance(c.Unit, stance));
+
+        private string TakeStance(Combatant unit, Stance stance)
         {
-            Combatant unit = c.Unit;
             RemoveWhere(unit, e => e.Stance != null);
             ActiveEffect effect = Timed(stance.Feat, unit, EffectEnd.Never, 0);
             effect.Stance = stance;
@@ -350,7 +354,14 @@ namespace Tracefinder.Combat
                     effect.Modifiers.Add(new EffectModifier("mod", ["speed"], -5));
                     break;
                 case "Buckler Dance":
+                case ParagonGuard:
                     unit.ShieldRaised = true;
+                    break;
+                case DuelingDance:
+                    effect.Modifiers.Add(new EffectModifier("mod", ["ac"], 2, "circumstance"));
+                    break;
+                case TwinnedDefense:
+                    effect.Modifiers.Add(new EffectModifier("mod", ["ac"], HasParryWeapon(unit) ? 2 : 1, "circumstance"));
                     break;
                 case "Cobra Stance":
                     effect.Modifiers.Add(new EffectModifier("mod", ["fortitude"], 1, "circumstance"));
@@ -361,7 +372,14 @@ namespace Tracefinder.Combat
                     break;
             }
             unit.AddEffect(effect);
-            return Done($"{unit.Name} przyjmuje postawę {stance.Feat}.");
+            string text = $"{unit.Name} przyjmuje postawę {stance.Feat}.";
+            // Tylko postawy mnicha dają własny atak bez broni
+            if (stance.Weapon == null || !unit.Knows("Immortal Techniques") || !unit.Memory.UsedThisTurn.Add("Immortal Techniques"))
+                return text;
+            ActiveEffect vigor = Timed("Immortal Techniques", unit, EffectEnd.SourceTurnStart);
+            vigor.Modifiers.Add(new EffectModifier("temp", [], 20));
+            unit.AddEffect(vigor);
+            return text + " Immortal Techniques: 20 tymczasowych HP.";
         }
 
         private static string StanceRefusal(ActionContext c, Stance stance)
@@ -376,7 +394,15 @@ namespace Tracefinder.Combat
                 return "Potrzebna jest broń dystansowa.";
             if (stance.Feat == "Buckler Dance" && c.Player?.HasBuckler != true)
                 return "Potrzebny jest puklerz (Buckler).";
-            if (stance.Feat == "Disarming Stance" && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.OneHanded, c.Unit, s)))
+            if (stance.Feat == MultishotStance && !c.Unit.Strikes.Any(s => s.Weapon.Kind == WeaponKind.Ranged && s.Weapon.ActionsToReload < 1))
+                return "Potrzebna jest broń dystansowa, której nie trzeba ładować.";
+            if (stance.Feat == ParagonGuard && !c.Unit.HasShield)
+                return "Potrzebna jest tarcza.";
+            if (stance.Feat == LungingStance && c.Unit.Strikes.All(s => s.Carried == null || s.Weapon.Kind != WeaponKind.Melee))
+                return "Potrzebna jest broń wręcz.";
+            if (stance.Feat is TwinnedDefense or GracefulPoise && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.TwoWeapons, c.Unit, s)))
+                return NeedText(StrikeNeed.TwoWeapons);
+            if (stance.Feat is "Disarming Stance" or DuelingDance && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.OneHanded, c.Unit, s)))
                 return NeedText(StrikeNeed.OneHanded);
             return null;
         }

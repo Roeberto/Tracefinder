@@ -81,7 +81,7 @@ namespace Tracefinder.Combat
         // Null oznacza, że akcję da się teraz zacząć; cel sprawdza dopiero ActionRefusal
         public string ActionUnavailable(CombatAction action, StrikeOption chosen = null)
         {
-            ActionResult refused = CheckCanAct(action.Cost);
+            ActionResult refused = CheckCanAct(State == EncounterState.InProgress ? PriceOf(action, Current) : action.Cost);
             if (refused != null)
                 return refused.Message;
             Combatant unit = Current;
@@ -108,7 +108,7 @@ namespace Tracefinder.Combat
                 return "W szale nie można używać akcji wymagających skupienia.";
             if (action.OncePerTurn && unit.Memory.UsedThisTurn.Contains(action.Name))
                 return "Raz na turę.";
-            if (action.OnPrey && (unit.Memory.Prey == null || unit.Memory.Prey.IsOut))
+            if (action.OnPrey && !unit.Memory.HasLivingPrey)
                 return "Najpierw wyznacz zdobycz (Hunt Prey).";
             ActionContext context = ContextFor(action, null, chosen);
             if (attacks && context.Strike == null)
@@ -146,7 +146,7 @@ namespace Tracefinder.Combat
             {
                 return "Celem musi być przeciwnik.";
             }
-            if (action.OnPrey && unit.Memory.Prey != target)
+            if (action.OnPrey && !unit.Memory.Hunts(target))
                 return "Celem musi być zdobycz.";
             if (action.Need != StrikeNeed.None && action.RangeFeet == 0)
                 return StrikeRefusal(unit, target, context.Strike);
@@ -177,7 +177,7 @@ namespace Tracefinder.Combat
             if (action.PaysItself)
                 return action.Run(context);
             Combatant unit = context.Unit;
-            unit.Actions.UseMainAction(action.Cost);
+            Pay(action, unit);
             unit.Memory.UsedThisTurn.Add(action.Name);
             unit.Memory.UsedFlourish |= action.Flourish;
             if (action.Manipulate)
@@ -203,7 +203,7 @@ namespace Tracefinder.Combat
                 return unit.SaveBonus(skill is SkillName.Stealth or SkillName.Acrobatics or SkillName.Athletics ? SaveType.Reflex : SaveType.Will);
             int bonus = player.SkillBonus(skill);
             // Outwit: łatwiej podejść zdobycz
-            if (target != null && player.Memory.Prey == target && player.Knows("Outwit")
+            if (target != null && player.Memory.Hunts(target) && player.Knows("Outwit")
                 && skill is SkillName.Deception or SkillName.Intimidation or SkillName.Stealth or SkillName.Arcana or SkillName.Nature or SkillName.Occultism or SkillName.Religion or SkillName.Society)
                 bonus += player.Knows("Masterful Hunter (Outwit)") && player.Core.GetSkillRank(skill, player.ClassStats) >= ProficiencyRank.Master ? 4 : 2;
             return bonus;
@@ -338,7 +338,7 @@ namespace Tracefinder.Combat
                 unit.HiddenFrom[foe] = false;
                 lost.Add(foe.Name);
             }
-            return Done(lost.Count > 0 ? $"{unit.Name} znika z oczu: {string.Join(", ", lost)}." : $"{unit.Name} próbuje się ukryć, ale wszyscy patrzą.", stealthy: true);
+            return Done(lost.Count > 0 ? $"{unit.Name} znika z oczu: {string.Join(", ", lost)}.{Vanish(unit)}" : $"{unit.Name} próbuje się ukryć, ale wszyscy patrzą.", stealthy: true);
         }
 
         private List<GridPos> SneakCells(Combatant unit)
@@ -369,7 +369,7 @@ namespace Tracefinder.Combat
                 else if (unit.HiddenFrom.Remove(foe))
                     noticed.Add(foe.Name);
             }
-            return Done($"{unit.Name} skrada się{(noticed.Count > 0 ? $", ale widzi to {string.Join(", ", noticed)}" : "")}.", stealthy: unit.HiddenFrom.Count > 0);
+            return Done($"{unit.Name} skrada się{(noticed.Count > 0 ? $", ale widzi to {string.Join(", ", noticed)}" : "")}.{Vanish(unit)}", stealthy: unit.HiddenFrom.Count > 0);
         }
 
         private string SeekRefusal(Combatant unit) => _order.Any(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)) ? null : "Nikt się przed tą jednostką nie ukrywa.";
@@ -383,7 +383,7 @@ namespace Tracefinder.Combat
             List<string> found = new();
             foreach (Combatant hidden in _order.Where(o => !o.IsOut && o.Side != unit.Side && o.IsHiddenFrom(unit)).ToList())
             {
-                int bonus = unit.Perception + (unit.Memory.Prey == hidden ? 2 : 0);
+                int bonus = unit.Perception + (unit.Memory.Hunts(hidden) ? 2 : 0);
                 if (Check.Evaluate(natural, natural + bonus, 10 + SkillOf(hidden, SkillName.Stealth)).Degree < DegreeOfSuccess.Success)
                     continue;
                 hidden.HiddenFrom.Remove(unit);
@@ -660,7 +660,7 @@ namespace Tracefinder.Combat
                 text += " Cel jest off-guard wobec tej postaci.";
             }
             // Additional Recollection: sukces przy zdobyczy daje od razu test o kimś jeszcze
-            if (unit.Memory.Prey == target && unit.Knows("Additional Recollection")
+            if (unit.Memory.Hunts(target) && unit.Knows("Additional Recollection")
                 && _order.FirstOrDefault(o => o != target && CanAttack(unit, o) && !unit.Memory.Recalled.Contains(o) && !o.IsHiddenFrom(unit) && Grid.HasLineOfSight(unit, o)) is Combatant other)
                 text += " " + RecallText(unit, other);
             return text;

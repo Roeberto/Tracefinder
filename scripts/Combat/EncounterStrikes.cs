@@ -72,7 +72,7 @@ namespace Tracefinder.Combat
                 return "Potwór nie ma już amunicji do rzutu.";
             if (meleeOnly && (strike.Weapon.Kind == WeaponKind.Ranged || thrown))
                 return "Ta akcja działa tylko wręcz.";
-            if (meleeOnly && BattleGrid.DistanceFeet(attacker, target) > AttackRules.MeleeReachFeet(strike.Weapon) + attacker.ModifierValue("reach"))
+            if (meleeOnly && BattleGrid.DistanceFeet(attacker, target) > AttackRules.MeleeReachFeet(strike.Weapon) + ReachBonus(attacker, strike.Weapon))
                 return "Ta akcja nie łączy się z Lunge.";
             if (strike.Carried != null && !strike.Carried.CanFire)
                 return $"{strike.Name} nie jest gotowa do użycia.";
@@ -109,7 +109,9 @@ namespace Tracefinder.Combat
             {
                 // Hunt Prey: strzał w drugim przedziale zasięgu bez kary
                 int range = AttackRules.RangePenalty(increment, distance);
-                if (attacker.Memory.Prey == target && range == -2)
+                if (attacker.Memory.Hunts(target) && range == -2)
+                    range = 0;
+                if (range >= -8 && attacker.Memory.Hunts(target) && attacker.Knows("Legendary Shot") && IsLegendary(attacker, weapon, ProficiencyRank.Master))
                     range = 0;
                 if (spec.IgnoresRange && range >= -4)
                     range = 0;
@@ -180,14 +182,14 @@ namespace Tracefinder.Combat
         }
 
         // Gotowa broń wręcz, która sięga celu bez Lunge
-        private static StrikeOption ReadyMeleeStrike(Combatant unit, Combatant target)
+        private static StrikeOption ReadyMeleeStrike(Combatant unit, Combatant target, int lunge = 0)
         {
             int distance = BattleGrid.DistanceFeet(unit, target);
             if (Separated(unit, target))
                 return null;
             return unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Melee && (unit.SwallowedBy == null || FitsInside(s))
                 && (s.Carried == null || s.Carried.CanFire)
-                && distance <= AttackRules.MeleeReachFeet(s.Weapon));
+                && distance <= AttackRules.MeleeReachFeet(s.Weapon) + ReachBonus(unit, s.Weapon) + lunge);
         }
 
         private void AfterAttack()
@@ -278,6 +280,8 @@ namespace Tracefinder.Combat
             else
             {
                 roll = RollAttack(attacker, bonus, armorClass);
+                if (spec.RollTwice)
+                    roll = Better(roll, RollAttack(attacker, bonus, armorClass));
             }
             if (coverBonus > 0)
                 extras += $" Cel ma zasłonę (+{coverBonus}).";
@@ -289,6 +293,7 @@ namespace Tracefinder.Combat
                 extras += " Hero Point: przerzut.";
             }
 
+            roll = BurnRage(attacker, roll);
             roll = AdjustCritical(attacker, target, strike, NudgeFate(attacker, roll, true), thrown, ref extras);
             roll = SoftenCritical(target, roll, ref extras);
             // Odporność na trafienia krytyczne: zwykłe trafienie
@@ -296,6 +301,11 @@ namespace Tracefinder.Combat
                 roll = roll with { Degree = DegreeOfSuccess.Success };
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             roll = DeflectForAlly(attacker, target, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
+            if (attacker.Side != target.Side)
+                roll = DefyAttack(target, roll, ref extras);
+            bool rolledCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
+            if (spec.HitsCritically && roll.Degree == DegreeOfSuccess.Success && !target.HasImmunity("critical-hits"))
+                roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
             result.Roll = roll;
             result.OffGuard = offGuard;
 
@@ -305,8 +315,16 @@ namespace Tracefinder.Combat
             int damageBonus = attacker.DamageBonus(strike, thrown) + spec.DamageModifier;
             damageBonus -= attacker.ModifierValue("dull") * (weapon.DiceNumber + strikingDice);
             if (roll.Degree >= DegreeOfSuccess.Success)
-                damageBonus += StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref extras);
-            int amount = Damage.Roll(critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : DamageWeapon(attacker, weapon), damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike));
+            {
+                string bonusText = "";
+                damageBonus += Dice.AtMaximum(spec.MaxDamage, () => StrikeBonusDamage(attacker, target, strike, attacksBefore, stratagem, spec, weapon.DiceNumber + strikingDice, result, typed, ref bonusText));
+                extras += bonusText;
+            }
+            Equipment.Weapon sharpened = Sharpen(attacker, critical && spec.FatalDie is Dice.DiceSize fatal ? UnarmedAttacks.WithFatal(weapon, fatal) : DamageWeapon(attacker, weapon), rolledCritical ? spec.DeadlyDie : null);
+            int amount = Dice.AtMaximum(spec.MaxDamage, () => Damage.Roll(sharpened, damageBonus, roll.Degree, strikingDice, TwoHandDie(attacker, strike)));
+            // Brutal Critical: kość dochodzi po podwojeniu, jak przy deadly
+            if (critical && !rangedAttack && attacker.Knows("Brutal Critical"))
+                amount += Dice.Roll(TwoHandDie(attacker, strike) ?? sharpened.DamageDice, 1);
             // Slumber Arrow zamiast ranić tylko usypia
             bool harmless = spec.NoDamage || result.Ammo?.Ammo.Rule == "slumber";
             if (harmless)
@@ -324,7 +342,9 @@ namespace Tracefinder.Combat
                 parts = DeflectCritical(target, parts, critical, ref extras);
                 if (harmless && !spec.NoDamage)
                     parts.Clear();
-                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(attacker, strike, result)));
+                if (spec.PiercesResistance)
+                    parts = parts.Select(p => p with { IgnoresResistance = true }).ToList();
+                amount = WithoutResistance(target, result.Ammo, () => DealDamage(attacker, target, parts, critical, skipResistance: spec.SkipsResistance, tags: StrikeTags(attacker, strike, result).Concat(HardnessTags(attacker, strike, spec))));
                 if (!rangedAttack)
                     extras += TakeThorns(attacker, target) + Repulse(attacker, target) + (critical ? StingBack(attacker, target) : "");
             }
@@ -364,7 +384,7 @@ namespace Tracefinder.Combat
             if (attacksBefore <= 0)
                 return 0;
             int step = Math.Min(attacksBefore, 2);
-            if (target != null && attacker.Memory.Prey == target && attacker.Knows("Flurry"))
+            if (target != null && attacker.Memory.Hunts(target) && attacker.Knows("Flurry"))
             {
                 if (attacker.Knows("Masterful Hunter (Flurry)"))
                     return agile ? -step : -2 * step;
@@ -558,7 +578,7 @@ namespace Tracefinder.Combat
 
         private static bool QualifiesForSneakAttack(Combatant attacker, Combatant target, Equipment.Weapon weapon)
         {
-            if (attacker.SneakAttackDice <= 0 || target.HasImmunity("precision"))
+            if (attacker.SneakAttackDice <= 0 || target.HasImmunity("precision") && !attacker.Knows("Powerful Sneak"))
                 return false;
             if (weapon.Kind == WeaponKind.Ranged || weapon.HasTrait<AgileTrait>() || weapon.HasTrait<FinesseTrait>())
                 return true;
@@ -601,7 +621,7 @@ namespace Tracefinder.Combat
         {
             if (foe.IsOut || unit.IsOut || State != EncounterState.InProgress || !free && !CanReact(unit))
                 return null;
-            StrikeOption melee = ReadyMeleeStrike(unit, foe);
+            StrikeOption melee = ReadyMeleeStrike(unit, foe, name == "Reactive Strike" && unit.Stance?.Feat == LungingStance ? 5 : 0);
             // Snap Shot: strzał w sąsiada zamiast ciosu pięścią
             if (melee?.Carried == null && (unit.Knows("Snap Shot") || name == "Reactive Strike" && unit.Stance?.Feat == "Mobile Shot Stance") && BattleGrid.DistanceFeet(unit, foe) <= 5)
                 melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true }) ?? melee;
@@ -611,7 +631,11 @@ namespace Tracefinder.Combat
             if (melee == null)
                 return null;
             if (!free)
+            {
                 unit.Actions.UseReaction();
+                if (Interferes(unit))
+                    return null;
+            }
             if (melee.Weapon.Kind == WeaponKind.Ranged)
                 melee.Carried.Fire();
             WeaponDamageType type = melee.Carried?.CurrentDamageType ?? melee.Weapon.DamageType;
@@ -633,7 +657,7 @@ namespace Tracefinder.Combat
             foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c, spare: c.Memory.SpareReactive && c.HasReactiveStrike) && !mover.IsHiddenFrom(c) && !(move && mover.Memory.Evaded.Contains(c)) && !IsCoiled(c, mover)).ToList())
             {
                 bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;
-                bool prey = foe.Memory.Prey == mover && foe.Knows("Disrupt Prey") && (move || manipulate);
+                bool prey = foe.Memory.Hunts(mover) && foe.Knows("Disrupt Prey") && (move || manipulate);
                 string name = foe.HasReactiveStrike && (!concentrate || manipulate || disruptive) ? "Reactive Strike"
                     : move && foe.Knows("Stand Still") ? "Stand Still"
                     : prey ? "Disrupt Prey"

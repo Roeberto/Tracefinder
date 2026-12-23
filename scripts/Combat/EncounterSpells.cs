@@ -572,7 +572,10 @@ namespace Tracefinder.Combat
             int armorClass = unit.ArmorClass + CircumstanceArmor(unit, cover) + unit.Bonus("ac.ranged") - (offGuard ? 2 : 0);
             Check.Result roll = RollAttack(caster, bonus, ShadowedDefense(caster, unit, armorClass));
             caster.SpendSingleUse("attack");
-            string text = $"{unit.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
+            string defied = "";
+            if (caster.Side != unit.Side)
+                roll = DefyAttack(unit, SmashSpell(caster, unit, roll, offGuard), ref defied);
+            string text = $"{unit.Name}: {roll.Natural} + {bonus} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}{defied}";
             if (offGuard)
                 text += " (off-guard)";
             if (cover > 0)
@@ -600,6 +603,9 @@ namespace Tracefinder.Combat
             roll = RaiseAegis(unit, TrySaveReaction(unit, roll, spell != null, save), spell);
             roll = UpgradeSave(unit, save, Metabolize(unit, save, roll), spell?.Traits.Contains("fear") == true);
             Embolden(unit, save, roll, spell?.Traits.Contains("fear") == true);
+            if (save == SaveType.Will)
+                roll = BurnRage(unit, roll);
+            roll = DefySave(unit, roll);
             // Serene Mutagen od stopnia Greater
             if (mental && roll.Degree == DegreeOfSuccess.Success && unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains("mental")))
                 roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
@@ -649,12 +655,15 @@ namespace Tracefinder.Combat
 
         private void DealSpellDamage(Cast cast, Combatant unit, double multiplier, bool critical, List<string> texts)
         {
+            ActiveEffect dodge = DodgeBlast(cast, unit, multiplier);
             List<SpellDamage> source = cast.Zone?.Damage != null && cast.Spell.Zone == cast.Zone && _inZone
                 ? cast.Zone.Damage
                 : cast.Spell.DamageAt(cast.Rank, cast.Actions, cast.Spell.Heals ? false : null, cast.Choice);
             DealParts(cast, unit, source.Where(d => d.Healing != 1), multiplier, critical, texts);
             if (cast.Spell.UndeadDamage != null && unit.IsUndead)
                 DealParts(cast, unit, new[] { cast.Spell.UndeadDamage }, multiplier, critical, texts);
+            if (dodge != null)
+                unit.RemoveEffect(dodge);
         }
 
         private void DealParts(Cast cast, Combatant unit, IEnumerable<SpellDamage> damage, double multiplier, bool critical, List<string> texts)

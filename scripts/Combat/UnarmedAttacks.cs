@@ -30,7 +30,13 @@ namespace Tracefinder.Combat
             new("Disruptive Stance", NeedsNoArmor: false),
             new("Disarming Stance", NeedsNoArmor: false),
             new("Mobile Shot Stance", NeedsNoArmor: false),
-            new("Buckler Dance", NeedsNoArmor: false)
+            new("Buckler Dance", NeedsNoArmor: false),
+            new("Dueling Dance (Fighter)", NeedsNoArmor: false),
+            new("Lunging Stance", NeedsNoArmor: false),
+            new("Paragon's Guard", NeedsNoArmor: false),
+            new("Graceful Poise", NeedsNoArmor: false),
+            new("Multishot Stance", NeedsNoArmor: false),
+            new("Twinned Defense (Fighter)", NeedsNoArmor: false)
         ];
 
         // Ataki zwierząt z Animal Instinct. Sieć pająka pominięta, bo nie zadaje obrażeń.
@@ -82,12 +88,12 @@ namespace Tracefinder.Combat
         }
 
         // Kopia broni z inną kością obrażeń, tylko do rzutu na obrażenia
-        public static Equipment.Weapon WithDie(Equipment.Weapon weapon, Dice.DiceSize die)
+        public static Equipment.Weapon WithDie(Equipment.Weapon weapon, Dice.DiceSize die, IReadOnlyList<WeaponTrait> traits = null)
         {
             return new Equipment.Weapon
             {
                 Name = weapon.Name, Category = weapon.Category, Group = weapon.Group, Kind = weapon.Kind, Handedness = weapon.Handedness, DamageDice = die,
-                DiceNumber = weapon.DiceNumber, DamageType = weapon.DamageType, TraitList = weapon.TraitList, RangeIncrement = weapon.RangeIncrement
+                DiceNumber = weapon.DiceNumber, DamageType = weapon.DamageType, TraitList = [.. traits ?? weapon.TraitList], RangeIncrement = weapon.RangeIncrement
             };
         }
 

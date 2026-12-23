@@ -21,7 +21,7 @@ namespace Tracefinder.Combat
 
         private static List<CombatAction> BuildActions()
         {
-            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. MartialFeats(), .. ScholarFeats(), .. CasterFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions(), .. TalismanActions(), .. GearActions()];
+            List<CombatAction> actions = [.. BasicActions(), .. SkillActions(), .. ClassActions(), .. FighterFeats(), .. OtherFeats(), .. MoreClassFeats(), .. SupportClassFeats(), .. MartialFeats(), .. ScholarFeats(), .. CasterFeats(), .. MasterFeats(), .. CompanionActions(), .. FamiliarActions(), .. FinisherActions(), .. TwoWeaponFeats(), .. ItemActions(), .. HazardActions(), .. TalismanActions(), .. GearActions()];
             foreach (Stance stance in UnarmedAttacks.Stances)
             {
                 actions.Add(new CombatAction
@@ -204,9 +204,8 @@ namespace Tracefinder.Combat
                 Refusal = c => c.Target != null && c.Unit.Memory.Prey == c.Target ? "To już jest twoja zdobycz." : null,
                 Run = c =>
                 {
-                    c.Unit.Memory.Prey = c.Target;
-                    c.Unit.Memory.PreyHits = 0;
-                    return c.Encounter.Done($"{c.Unit.Name} wybiera zdobycz: {c.Target.Name}.{c.Encounter.StudyPrey(c.Unit, c.Target)}", stealthy: true);
+                    c.Encounter.SetPrey(c.Unit, c.Target);
+                    return c.Encounter.Done($"{c.Unit.Name} wybiera zdobycz: {PreyNames(c.Unit)}.{c.Encounter.StudyPrey(c.Unit, c.Target)}", stealthy: true);
                 }
             },
             new()
@@ -323,8 +322,7 @@ namespace Tracefinder.Combat
             Feat("Furious Finish", 1, StrikeNeed.Any, c => c.Encounter.FuriousFinish(c), rage: true),
             Feat("Knockback", 1, StrikeNeed.None, c =>
             {
-                Combatant target = c.Unit.Memory.LastStrike.Target;
-                return c.Encounter.Done($"{c.Unit.Name} odrzuca {target.Name}.{c.Encounter.PushText(c.Unit, target, 5)}");
+                return c.Encounter.KnockBack(c.Player, c.Unit.Memory.LastStrike.Target);
             }, rage: true, target: ActionTarget.None, refusal: LastStrikeRefusal),
             Feat("Terrifying Howl", 1, StrikeNeed.None, c => c.Encounter.TerrifyingHowl(c), rage: true, target: ActionTarget.None, refusal: c =>
                 c.Encounter.Watchers(c.Unit).Any(f => BattleGrid.DistanceFeet(c.Unit, f) <= 30 && !c.Unit.Memory.Demoralized.Contains(f)) ? null : "W zasięgu nie ma nikogo, kogo da się jeszcze zastraszyć."),
@@ -357,7 +355,7 @@ namespace Tracefinder.Combat
                 AddModifier(c.Unit, c.Unit, "Mountain Stronghold", EffectEnd.SourceTurnStart, 1, "ac", 2, "circumstance");
                 return c.Encounter.Done($"{c.Unit.Name} trwa jak góra: +2 do AC.");
             }, target: ActionTarget.None, refusal: c => c.Unit.Stance?.Feat == "Mountain Stance" ? null : "Potrzebna jest Mountain Stance."),
-            Feat("One-Inch Punch", 2, StrikeNeed.Unarmed, c => c.Encounter.StrikeAction(c, new StrikeSpec { ExtraDice = 1 + Steps(c.Unit.Level, 10, 18) })),
+            Feat("One-Inch Punch", 2, StrikeNeed.Unarmed, c => c.Encounter.StrikeAction(c, new StrikeSpec { ExtraDice = 1 + Steps(c.Unit.Level, 10, 18) }, r => c.Encounter.PunchAway(c, r))),
             Feat("Tiger Slash", 2, StrikeNeed.Stance, c => c.Encounter.StrikeAction(c, new StrikeSpec { ExtraDice = c.Unit.Level >= 14 ? 3 : 2 }, r =>
             {
                 if (r.Critical && r.Dealt > 0)

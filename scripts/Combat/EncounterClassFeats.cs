@@ -162,7 +162,7 @@ namespace Tracefinder.Combat
                 attacker.Memory.Analyzed = null;
                 extras += " Analyze Weakness.";
             }
-            if (!result.OffGuard && attacker.Knows("Sly Striker"))
+            if (!result.OffGuard && attacker.Knows("Sly Striker") && !attacker.Knows("Impossible Striker"))
                 dice += attacker.SneakAttackDice >= 3 && attacker.Level >= 14 ? 2 : 1;
             if (target.Effects.Any(e => e.Source == attacker && e.Modifiers.Any(m => m.Kind == "precise")))
                 dice += 2;
@@ -608,7 +608,11 @@ namespace Tracefinder.Combat
         private string StudyPrey(Combatant ranger, Combatant prey)
         {
             if (CompanionOf(ranger) is CompanionCombatant pet)
+            {
                 pet.Memory.Prey = prey;
+                pet.Memory.MorePrey.Clear();
+                pet.Memory.MorePrey.AddRange(ranger.Memory.MorePrey);
+            }
             if (!ranger.Knows("Monster Hunter") || !ranger.Memory.UsedThisFight.Add("monster-hunter:" + _order.IndexOf(prey)))
                 return "";
             int bonus = Math.Max(SkillOf(ranger, SkillName.Nature, prey), SkillOf(ranger, SkillName.Society, prey));
@@ -620,12 +624,12 @@ namespace Tracefinder.Combat
             foreach (Combatant ally in _order.Where(a => a.Side == ranger.Side && !a.IsOut))
             {
                 ActiveEffect lesson = new() { Name = "Monster Hunter", Source = ranger, End = EffectEnd.SourceTurnStart, Turns = 10, SingleUse = true };
-                lesson.Modifiers.Add(new EffectModifier("mod", ["attack"], 1, "circumstance"));
+                lesson.Modifiers.Add(new EffectModifier("mod", ["attack"], ranger.Knows("Legendary Monster Hunter") ? 2 : 1, "circumstance"));
                 ally.AddEffect(lesson);
                 if (ranger.Knows("Monster Warden"))
                     ally.AddEffect(new ActiveEffect { Name = WardenName, Source = prey, End = EffectEnd.Never });
             }
-            return " Monster Hunter: drużyna ma +1 do następnego ataku.";
+            return $" Monster Hunter: drużyna ma +{(ranger.Knows("Legendary Monster Hunter") ? 2 : 1)} do następnego ataku.";
         }
 
         private void PrepareClassFeats()
@@ -656,8 +660,8 @@ namespace Tracefinder.Combat
                 .OrderBy(m => BattleGrid.DistanceFeet(m, ranger)).FirstOrDefault();
             if (prey == null)
                 return;
-            ranger.Memory.Prey = prey;
-            Write($"Favored Prey! {ranger.Name} wybiera zdobycz: {prey.Name}.{StudyPrey(ranger, prey)}");
+            SetPrey(ranger, prey);
+            Write($"Favored Prey! {ranger.Name} wybiera zdobycz: {PreyNames(ranger)}.{StudyPrey(ranger, prey)}");
         }
     }
 }

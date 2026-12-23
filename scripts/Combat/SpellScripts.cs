@@ -279,11 +279,11 @@ namespace Tracefinder.Combat
         }
 
         // Zdejmuje z sojusznika najsilniejszy efekt wroga, a z wroga najsilniejszy efekt jego strony
-        private string Dispel(Cast cast, Combatant target)
+        private string Dispel(Cast cast, Combatant target, Check.Result rolled = null)
         {
             bool ally = target.Side == cast.Caster.Side;
             ActiveEffect effect = Dispellable(target, ally);
-            Check.Result roll = Check.Roll(cast.Attack, effect.Dc);
+            Check.Result roll = rolled ?? Check.Roll(cast.Attack, effect.Dc);
             int reach = roll.Degree switch
             {
                 DegreeOfSuccess.CriticalSuccess => cast.Rank + 3,

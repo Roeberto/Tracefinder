@@ -157,7 +157,7 @@ namespace Tracefinder.Combat
                 RefreshAreas();
                 if (CheckVictory())
                     return;
-                combatant.ShieldRaised = combatant.Stance?.Feat == "Buckler Dance" && combatant.HasShield;
+                combatant.ShieldRaised = combatant.Stance?.Feat is "Buckler Dance" or ParagonGuard && combatant.HasShield;
                 combatant.Memory.SpareReactive = combatant.Knows("Tactical Reflexes");
                 combatant.Memory.SpareRiposte = combatant.Knows("Reflexive Riposte");
                 combatant.ExtraBlockReady = combatant.HasQuickShieldBlock;
@@ -402,7 +402,7 @@ namespace Tracefinder.Combat
         {
             bool overWater = unit.HasModifier(WaterWalkKind) || Wields(unit, "swim") || unit.Knows("Water Step") || unit.IsRaging && unit.Knows("Raging Athlete") || unit.HasPanache && unit.Knows("Flamboyant Athlete");
             return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
-                : unit.HasModifier(NimbleKind) ? new MoveTerrain(_ => false, overWater)
+                : unit.HasModifier(NimbleKind) || unit.Knows("Ultimate Skirmisher") ? new MoveTerrain(_ => false, overWater)
                 : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, overWater);
         }
 
@@ -478,6 +478,8 @@ namespace Tracefinder.Combat
         // trample: wróg na drodze nie zatrzymuje, tylko dostaje kopytami
         private string MoveAlong(Combatant unit, IReadOnlyList<GridPos> squares, bool safe, Action<Combatant> trample = null)
         {
+            if (squares.Count > 1 && unit.Stance?.Feat == MultishotStance)
+                RemoveWhere(unit, e => e.Stance != null);
             ReactiveStrikeOutcome leaving = safe ? ReactiveStrikeOutcome.ActionContinues : TriggerReactiveStrikes(unit, move: true);
             if (leaving == ReactiveStrikeOutcome.UnitFell)
                 return $"{unit.Name} pada, zanim zdąży się ruszyć.";
@@ -578,7 +580,7 @@ namespace Tracefinder.Combat
             {
                 // Lunge to osobna akcja we własnej turze, więc nie wydłuża zasięgu reakcji
                 int lunge = attacker.HasLunge && attacker == Current ? 5 : 0;
-                if (distance <= AttackRules.MeleeReachFeet(weapon) + lunge + attacker.ModifierValue("reach"))
+                if (distance <= AttackRules.MeleeReachFeet(weapon) + lunge + ReachBonus(attacker, weapon))
                     return (null, false, null);
                 if (!weapon.HasTrait<ThrownTrait>())
                     return ("Cel jest poza zasięgiem broni wręcz.", false, null);
@@ -706,6 +708,8 @@ namespace Tracefinder.Combat
             Combatant unit = Current;
             if (!unit.IsProne)
                 return new ActionResult(false, "Ta jednostka już stoi.");
+            if (IsPinned(unit))
+                return new ActionResult(false, "Wróg nie daje wstać do następnej tury.");
             if (unit.CannotMove)
                 return HeldInPlace;
 
@@ -716,6 +720,8 @@ namespace Tracefinder.Combat
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{unit.Name} zostaje na ziemi, wstawanie przerwane.");
 
+            if (PinDown(unit))
+                return Done($"{unit.Name} zostaje na ziemi.");
             unit.IsProne = false;
             return Done($"{unit.Name} wstaje.");
         }
@@ -765,6 +771,7 @@ namespace Tracefinder.Combat
                 if (!CanStand(target, next))
                 {
                     HitWall(source, target, next);
+                    Collide(source, target, next, steps - i);
                     break;
                 }
                 target.Position = next;
@@ -1220,7 +1227,7 @@ namespace Tracefinder.Combat
             Combatant attacker = Current;
             ManeuverSetup setup = PrepareManeuver(attacker, ManeuverType.Shove, free && WieldsTwoHanded(attacker));
             int bonus = ManeuverBonus(ManeuverType.Shove, attacker, target, setup) + CharmBonus(attacker);
-            int distance = _charm?.ShoveFeet > 0 ? _charm.ShoveFeet : 5;
+            int distance = (_charm?.ShoveFeet > 0 ? _charm.ShoveFeet : 5) + (attacker.Knows("Improved Knockback") ? 5 : 0);
             if (!free)
                 attacker.Actions.UseMainAction(1);
             RegisterAttack(attacker);

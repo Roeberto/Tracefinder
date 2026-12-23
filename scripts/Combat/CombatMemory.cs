@@ -56,6 +56,13 @@ namespace Tracefinder.Combat
         // Atak liczony z podaną karą zamiast obecnej, gdy kara ma nie rosnąć między ciosami
         public int? AttacksBefore { get; init; }
         public bool CountsForPenalty { get; init; } = true;
+        public bool HitsCritically { get; init; } // każde trafienie jest krytyczne
+        public Dice.DiceSize? DeadlyDie { get; init; } // zastępuje deadly broni, gdy krytyk wypadł na kości
+        public bool RollTwice { get; init; }
+        public bool PiercesResistance { get; init; }
+        public bool HalvesHardness { get; init; }
+        public bool MaxDamage { get; init; }
+        public bool NoPrecise { get; init; } // finiszer bez Precise Strike
     }
 
     // Postawa: własny atak bez broni i premie na czas jej trwania
@@ -89,6 +96,10 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> Evaded { get; } = new(); // wrogowie, których reakcji ten ruch nie wyzwala
         public bool SpareReactive { get; set; } // Tactical Reflexes: druga reakcja, tylko na Reactive Strike
         public bool SpareRiposte { get; set; } // Reflexive Riposte
+        public HashSet<string> SpareReactions { get; } = new(); // nazwy ripost, na które czeka osobna reakcja
+        public HashSet<Combatant> Missed { get; } = new(); // kogo ta jednostka chybiła od początku swojej tury
+        public HashSet<Combatant> ShotPrey { get; } = new();
+        public HashSet<Combatant> FinishedFoes { get; } = new(); // zranieni finiszerem
 
         // ---------- do następnej własnej tury ----------
         public Combatant AidTarget { get; set; }
@@ -105,6 +116,10 @@ namespace Tracefinder.Combat
 
         // ---------- przez całą walkę ----------
         public Combatant Prey { get; set; }
+        public List<Combatant> MorePrey { get; } = new(); // Double Prey i Triple Threat
+        public bool Hunts(Combatant target) => target != null && (Prey == target || MorePrey.Contains(target));
+        public bool HasLivingPrey => Prey is { IsOut: false } || MorePrey.Exists(p => !p.IsOut);
+        public Dictionary<string, int> Cooldowns { get; } = new(); // ile własnych tur do ponownego użycia
         public HashSet<Combatant> Demoralized { get; } = new();
         public HashSet<Combatant> Recalled { get; } = new();
         public HashSet<Combatant> Identified { get; } = new();
@@ -128,6 +143,10 @@ namespace Tracefinder.Combat
         {
             AttackedThisTurn.Clear();
             StruckWith.Clear();
+            SpareReactions.Clear();
+            Missed.Clear();
+            ShotPrey.Clear();
+            FinishedFoes.Clear();
             UsedThisTurn.Clear();
             MissedWith = null;
             UsedFlourish = UsedFinisher = Sought = UsedMaster = false;

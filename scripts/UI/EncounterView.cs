@@ -951,7 +951,7 @@ namespace Tracefinder.UI
             if (unit.HiddenFrom.Count > 0)
                 states.Add($"ukrycie przed: {string.Join(", ", System.Linq.Enumerable.Select(unit.HiddenFrom.Keys, c => c.Name))}");
             if (unit.Memory.Prey is { IsOut: false } prey)
-                states.Add($"zdobycz: {prey.Name}");
+                states.Add($"zdobycz: {string.Join(", ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Prepend(unit.Memory.MorePrey, prey), p => p.Name))}");
             if (unit.Memory.StratagemTarget != null)
                 states.Add($"plan ataku: {unit.Memory.StratagemTarget.Name} ({unit.Memory.StratagemRoll})");
             if (unit.Memory.AidTarget != null)

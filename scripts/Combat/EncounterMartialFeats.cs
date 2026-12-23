@@ -69,7 +69,7 @@ namespace Tracefinder.Combat
                 return c.Encounter.Done($"{c.Unit.Name} odsłania się i zaprasza do bitki.");
             }, rage: true, concentrate: true, target: ActionTarget.None, refusal: c => c.Unit.Effects.Any(e => e.Name == InviteName && e.Source == c.Unit && e.OffGuardTo == null) ? "To już działa." : null),
             Feat("Share Rage", 1, StrikeNeed.None, c => c.Encounter.ShareRage(c), rage: true, target: ActionTarget.Ally, range: 30, refusal: c =>
-                c.Unit.Memory.UsedThisFight.Contains("Share Rage") ? "Raz na szał."
+                c.Unit.Memory.UsedThisFight.Contains("Share Rage") && !c.Unit.Knows("Contagious Rage") ? "Raz na szał."
                 : c.Target != null && (c.Target is not PlayerCombatant { Form: null } || c.Target == c.Unit || c.Target.IsRaging) ? "To musi być członek drużyny, który nie jest w szale." : null),
             new CombatAction
             {
@@ -126,7 +126,7 @@ namespace Tracefinder.Combat
             }, range: 1000, refusal: c =>
                 c.Unit.Memory.Prey == null ? "Najpierw wyznacz zdobycz (Hunt Prey)."
                 : c.Target == null ? null
-                : c.Target != c.Unit.Memory.Prey ? "Celem musi być zdobycz."
+                : !c.Unit.Memory.Hunts(c.Target) ? "Celem musi być zdobycz."
                 : c.Encounter.ScreenOf(c.Unit, c.Target) is not Combatant screen ? "Nikt nie stoi na linii strzału."
                 : c.Encounter.StrikeRefusal(c.Unit, screen, c.Strike)),
             Feat("Watch Your Back", 1, StrikeNeed.None, c => c.Encounter.WatchYourBack(c), concentrate: true, range: 30, refusal: c =>
@@ -274,7 +274,7 @@ namespace Tracefinder.Combat
                 .OrderBy(p => BattleGrid.DistanceFeet(c.Unit.Position, p)).Select(p => (GridPos?)p).FirstOrDefault();
         }
 
-        private ActionResult SuddenLeap(ActionContext c)
+        private ActionResult SuddenLeap(ActionContext c, StrikeSpec spec = null)
         {
             Combatant unit = c.Unit;
             GridPos landing = LeapLanding(c).Value;
@@ -292,8 +292,8 @@ namespace Tracefinder.Combat
                 return Done(stopped);
             if (unit.IsOut || StrikeRefusal(unit, c.Target, c.Strike, true) != null)
                 return Done(text.Trim());
-            StrikeResult result = MakeStrike(unit, c.Target, c.Strike, StrikeSpec.Plain);
-            result.Summary = text + result.Summary;
+            StrikeResult result = MakeStrike(unit, c.Target, c.Strike, spec ?? StrikeSpec.Plain);
+            result.Summary = text + result.Summary + (spec?.IsFinisher == true && !unit.IsOut ? EndFinisher(unit, result) : "");
             return FinishStrike(unit, result);
         }
 
@@ -409,7 +409,7 @@ namespace Tracefinder.Combat
             {
                 if (attacker.IsOut || blocker.IsOut || BattleGrid.DistanceFeet(blocker, attacker) > 5 || attacker.Size > blocker.Size + (blocker.Knows("Powerful Shove") ? 2 : 0))
                     return;
-                int pushed = PushAway(blocker, attacker, 5);
+                int pushed = PushAway(blocker, attacker, blocker.Knows("Flinging Shove") ? 10 : 5);
                 if (pushed == 0)
                     Afflict(attacker, blocker, "Aggressive Block", Condition.OffGuard, 1, EffectEnd.SourceTurnStart, 1);
                 Write($"{blocker.Name} napiera tarczą: {attacker.Name} {(pushed > 0 ? $"cofa się o {pushed} stóp" : "traci równowagę")}.");
@@ -438,7 +438,8 @@ namespace Tracefinder.Combat
         private void Riposte(Combatant unit, Combatant foe)
         {
             bool spare = unit.Memory.SpareRiposte && CanReact(unit, spare: true);
-            StrikeResult result = ReactionStrike(unit, foe, "Opportune Riposte", free: spare);
+            StrikeSpec spec = new() { IsReaction = true, RollTwice = unit.Knows("Felicitous Riposte") };
+            StrikeResult result = ReactionStrike(unit, foe, "Opportune Riposte", spec, free: spare) ?? DistantRiposte(unit, foe, spec, spare);
             if (result == null)
                 return;
             if (spare)

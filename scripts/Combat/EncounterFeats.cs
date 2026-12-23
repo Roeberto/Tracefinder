@@ -28,7 +28,7 @@ namespace Tracefinder.Combat
     {
         private const string CurseName = "Klątwa wyroczni";
         private static readonly string[] EnergyTypes = ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"];
-        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature", InviteName];
+        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature", InviteName, "Dragon's Rage Wings", "Giant's Lunge", "Perfect Clarity", WrathName];
         private static readonly Spell RageBreath = new() { Name = "Dragon's Rage Breath", Area = new SpellArea { Shape = "cone", Feet = 30 } };
 
         // ---------- katalog ----------
@@ -115,13 +115,7 @@ namespace Tracefinder.Combat
                 c.Unit.GainTemporaryHp(amount, c.Unit.Effects.First(e => e.Name == Combatant.RageName));
                 return c.Encounter.Done($"{c.Unit.Name} odzyskuje wigor: tymczasowe HP {c.Unit.TemporaryHp}.");
             }, rage: true, concentrate: true, target: ActionTarget.None),
-            Feat("Thrash", 1, StrikeNeed.Unarmed, c =>
-            {
-                Combatant target = c.Unit.Held;
-                (int rage, _) = c.Encounter.RageDamage(c.Player, c.Strike);
-                int amount = Math.Max(c.Player.Core.ComputeDamageBonus(c.Strike.Weapon) + rage, 1);
-                return c.Encounter.Done($"{c.Unit.Name} szarpie {target.Name}: {c.Encounter.BasicSave(c.Unit, target, SaveType.Fortitude, c.Player.ClassDc, amount, "bludgeoning")}.");
-            }, rage: true, target: ActionTarget.None, refusal: c => c.Unit.Held == null ? "Trzeba kogoś trzymać." : null),
+            Feat("Thrash", 1, StrikeNeed.Unarmed, c => c.Encounter.Thrash(c, false), rage: true, target: ActionTarget.None, refusal: c => c.Unit.Held == null ? "Trzeba kogoś trzymać." : null),
             Feat("Dragon's Rage Breath", 2, StrikeNeed.None, c => c.Encounter.RageBreathAt(c), rage: true, concentrate: true, range: 30, refusal: c =>
                 !c.Unit.Knows("Dragon Instinct") ? "Potrzebny jest Dragon Instinct." : OncePerFight(c, "Dragon's Rage Breath")),
             Feat("Spirits' Interference", 1, StrikeNeed.None, c =>
@@ -134,10 +128,10 @@ namespace Tracefinder.Combat
             Feat("Giant's Stature", 1, StrikeNeed.None, c =>
             {
                 ActiveEffect giant = Timed("Giant's Stature", c.Unit, EffectEnd.SourceTurnStart, Math.Max(c.Encounter.RageRoundsLeft(c.Unit), 1));
-                giant.Modifiers.Add(new EffectModifier("reach", [], 5));
+                giant.Modifiers.Add(new EffectModifier("reach", [], c.Unit.Knows("Titan's Stature") ? 10 : 5));
                 giant.Conditions[Condition.Clumsy] = 1;
                 c.Unit.AddEffect(giant);
-                return c.Encounter.Done($"{c.Unit.Name} rośnie: zasięg większy o 5 stóp.");
+                return c.Encounter.Done($"{c.Unit.Name} rośnie: zasięg większy o {giant.Modifiers[0].Value} stóp.");
             }, rage: true, target: ActionTarget.None, refusal: c => c.Unit.Effects.Any(e => e.Name == "Giant's Stature") ? "Ta postać już urosła." : null),
             Feat("Oversized Throw", 2, StrikeNeed.None, c => c.Encounter.OversizedThrow(c), rage: true, range: 120, refusal: c => HasFreeHand(c.Player) ? null : "Potrzebna jest wolna ręka."),
             Feat("Disarming Assault", 1, StrikeNeed.Melee, c =>

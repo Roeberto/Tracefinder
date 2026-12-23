@@ -51,7 +51,7 @@ namespace Tracefinder.Combat
                     cutting += Math.Max(part.Amount + change, 0);
             }
             if (target is MonsterCombatant { Hardness: > 0 } construct)
-                total -= materials.Contains("adamantine") ? construct.Hardness / 2 : construct.Hardness;
+                total -= HardnessAgainst(construct.Hardness, materials);
             if (total <= 0)
                 return 0;
 
@@ -61,7 +61,7 @@ namespace Tracefinder.Combat
             if (total <= 0)
                 return 0;
             int absorbed = target.AbsorbWithTemporaryHp(total);
-            int lost = EndureBlow(target, total - absorbed);
+            int lost = EndureBlow(target, SurviveBlow(target, total - absorbed, source != null && parts.Any(p => DamageTypes.IsPhysical(p.Type) && p.Type != "bleed")));
             if (lost > 0)
                 target.Health.TakeDamage(lost, critical);
             if (parts.Any(p => p.Type == "fire") && Wields(target, "immolation"))
@@ -258,6 +258,7 @@ namespace Tracefinder.Combat
                 return true;
             StartTurnFeats(unit);
             StartGearTurn(unit);
+            StartMasterTurn(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -278,6 +279,7 @@ namespace Tracefinder.Combat
             // Quickstrike daje akcję tylko na atak; uproszczenie: tak jak Haste także na ruch
             if (unit.Has(Condition.Quickened) || unit is PlayerCombatant armed && (armed.Core.EquippedWeapon?.HasRune("quickstrike") == true || armed.Core.OffHandWeapon?.HasRune("quickstrike") == true))
                 unit.Actions.GrantHaste();
+            GrantQuickness(unit);
             if (unit.IsHelpless)
             {
                 unit.Actions.UseMainAction(ActionTracker.MaxMainAction);
@@ -325,6 +327,7 @@ namespace Tracefinder.Combat
             EndDiversion(unit);
             LosePrayer(unit);
             EncourageAllies(unit);
+            FinishMasterTurn(unit);
             ReportFallen();
         }
 

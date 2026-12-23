@@ -59,7 +59,7 @@ namespace Tracefinder.Combat
                 return encounter.Escape().Success;
 
             // Powalona jednostka najpierw wstaje. Przy jednej akcji wstaje zamiast atakować z karą.
-            if (unit.IsProne && !unit.IsHeld)
+            if (unit.IsProne && !unit.IsHeld && !Encounter.IsPinned(unit))
                 return encounter.Stand().Success;
 
             // Unieruchomiony zaklęciem wyrywa się, gdy nie ma kogo uderzyć

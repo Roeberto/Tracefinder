@@ -109,7 +109,7 @@ namespace Tracefinder.Combat
         private bool Threatens(Hazard hazard, Combatant unit)
         {
             HazardEffect effect = hazard.Data.Effect;
-            return !(effect.UpToMedium > 0 && unit.Width > 1) && !(hazard.SetBy != null && unit.Flies) && !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
+            return !unit.Knows("Ultimate Skirmisher") && !(effect.UpToMedium > 0 && unit.Width > 1) && !(hazard.SetBy != null && unit.Flies) && !(effect.GroundOnly > 0 && unit.Flies) && !(effect.LivingOnly > 0 && unit.IsUndead);
         }
 
         // Pola, na które ta jednostka świadomie nie wejdzie, jeśli ma inną drogę

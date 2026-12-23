@@ -16,6 +16,8 @@ namespace Tracefinder.Tests
         [
             "Agile Grace", "Stand Still", "Disrupt Prey", "Cleave", "No Escape", "You're Next", "Reactive Pursuit", "Flashy Dodge", "Crane Flutter", "Deflect Projectile", "Charmed Life",
             "Divine Grace", "Dueling Riposte", "Stunning Blows", "Triple Shot", "Raging Thrower", "Raging Intimidation", "Terrified Retreat", "Battle Cry", "Nimble Crawl", "Swift Sneak", "Powerful Leap",
+            // Bierne featy z EncounterMasterFeats
+            "Flinging Shove", "Improved Dueling Riposte", "Improved Twin Riposte (Fighter)", "Improved Twin Riposte (Ranger)", "Guiding Riposte", "Opening Stance", "Savage Critical", "Smash from the Air", "Boundless Reprisals", "Weapon Supremacy", "Embrace the Pain", "Titan's Stature", "Awesome Blow", "Vengeful Strike", "Collateral Thrash", "Furious Vengeance", "Shattering Blows", "Brutal Critical", "Contagious Rage", "Unstoppable Juggernaut", "Dodging Roll", "Improved Knockback", "Peerless Form", "Reflexive Stance", "Master of Many Styles", "One-Millimeter Punch", "Diamond Fists", "Swift River", "Enduring Quickness", "Immortal Techniques", "Impossible Technique", "Distracting Shot", "Greater Distracting Shot", "Double Prey", "Triple Threat", "Legendary Monster Hunter", "Legendary Shot", "Ultimate Skirmisher", "Bloody Debilitation", "Critical Debilitation", "Reactive Interference", "Defensive Roll", "Leave an Opening", "Stay Down!", "Cloud Step", "Powerful Sneak", "Hidden Paragon", "Impossible Striker", "Cheat Death", "Impossible Riposte", "Deadly Grace", "Felicitous Riposte", "Incredible Luck (Swashbuckler)", "Parry and Riposte", "Inexhaustible Countermoves", "Panache Paragon",
             // Bierne featy z EncounterClassFeats
             "Overextending Feint", "Distracting Feint", "Brutal Beating", "Unbalancing Blow", "Dread Striker", "The Harder They Fall", "Sly Disarm", "Sly Striker", "Nimble Dodge", "Nimble Strike", "Nimble Roll", "Sidestep",
             "Precise Debilitations", "Vicious Debilitations", "Tactical Debilitations", "Strong Arm", "Far Throw", "Light Step", "Scout's Warning", "Blind-Fight", "Crushing Grab", "Prevailing Position", "Guarded Movement",
@@ -546,14 +548,29 @@ namespace Tracefinder.Tests
                 PlayRandomly(className, level, seed, new HashSet<string>());
         }
 
-        [Fact]
-        public void EveryActionGetsUsedSomewhere()
+        // Części są niezależne: każda szuka co ósmej akcji, więc razem obejmują wszystkie
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        [InlineData(5)]
+        [InlineData(6)]
+        [InlineData(7)]
+        public void EveryActionGetsUsedSomewhere(int part)
         {
-            HashSet<string> used = new();
-            for (int seed = 0; seed < 400 && used.Count < Encounter.AllActions.Count; seed++)
-                PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, 10, seed, used);
             // Te wymagają rzadkich okoliczności albo ekwipunku i mają własne testy
-            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen", "Advantageous Assault", "Bleed Out", "Sympathetic Strike", "Bond Conservation"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
+            HashSet<string> expected = Encounter.AllActions.Select(a => a.Name).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen", "Advantageous Assault", "Bleed Out", "Sympathetic Strike", "Bond Conservation",
+                // Te mają testy w MasterFeatTests
+                "Brutal Finish", "Determination", "Impossible Volley", "Furious Grab", "Whirlwind Toss", "Warden's Reload", "Perfect Shot", "Graceful Poise", "Twinned Defense (Fighter)", "Penetrating Projectile", "Impaling Thrust", "Desperate Wrath", "Follow-Up Assault",
+                // Test w MartialFeatTests
+                "Twirling Throw"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup).Where((_, i) => i % 8 == part).ToHashSet();
+            // Walka wybiera najpierw to, czego jeszcze nie było, więc cudze akcje liczą się jako znane
+            HashSet<string> used = Encounter.AllActions.Select(a => a.Name).Except(expected).ToHashSet();
+            for (int seed = 0; seed < 400 && !expected.IsSubsetOf(used); seed++)
+                PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, seed / ClassList.All.Count % 2 == 0 ? 10 : 20, seed, used);
+            string missing = string.Join(", ", expected.Except(used));
             Assert.True(missing == "", missing);
         }
     }
