@@ -398,7 +398,7 @@ namespace Tracefinder.Combat
 
         private void AfterResolved(Combatant attacker, Combatant target, StrikeOption strike, StrikeSpec spec, bool critical, StrikeResult result, ref string extras)
         {
-            RemoveWhere(target, e => e.EndsWhenStruck && e.OffGuardTo == attacker);
+            RemoveWhere(target, e => e.EndsWhenStruck && (e.OffGuardTo ?? e.Source) == attacker);
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;

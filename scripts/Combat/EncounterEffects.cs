@@ -72,6 +72,7 @@ namespace Tracefinder.Combat
             TryRupture(target, cutting);
             AnswerWound(target);
             TraceDamage(source, target, parts);
+            Spite(source, target);
             if (source != null && source.Side != target.Side)
                 source.Memory.HarmedFoe = true;
 
@@ -188,6 +189,9 @@ namespace Tracefinder.Combat
         {
             if (attacker.HasModifier("truesight") && !attacker.Has(Condition.Blinded) && !target.IsHiddenFrom(attacker))
                 return attacker.Has(Condition.Dazzled) ? ConcealedDc : 0;
+            // Thousand Visions: do 30 stóp nic się nie ukryje, a dalej wszystko się rozmywa
+            if (attacker.HasModifier(VisionsKind))
+                return BattleGrid.DistanceFeet(attacker, target) > 30 ? HiddenDc : SightDc(attacker, target) == HiddenDc ? ConcealedDc : 0;
             // Supernatural Senses: w szale węch pomaga trafić to, czego nie widać
             if (attacker.IsRaging && attacker.Knows("Supernatural Senses") && !target.HasModifier(BeaconKind))
                 return SightDc(attacker, target) switch { ConcealedDc => 3, HiddenDc => 9, int dc => dc };
@@ -304,6 +308,7 @@ namespace Tracefinder.Combat
                 DigestSwallowed(unit);
                 foreach (ActiveZone zone in _zones.Where(z => z.Zone?.When == "end" && z.Contains(this, unit)).ToList())
                     TriggerZone(zone, unit);
+                RainSkyfire(unit);
                 RepeatSaves(unit);
                 TryWake(unit);
                 if (unit.LingeringValue(Condition.Frightened) is int fear && fear > (unit.Effects.Any(e => e.KeepsFear) || InDespair(unit) ? 1 : 0))

@@ -99,6 +99,8 @@ namespace Tracefinder.Combat
         public Combatant GuardedFrom { get; set; } // Defensive Stratagem
         public string Additive { get; set; } // dodatek do następnej bomby
         public (string Action, Combatant Target) FailedTalk { get; set; } // nieudany Feint albo Demoralize
+        public bool SangThisTurn { get; set; } // zwykła kompozycja w tej turze
+        public int FatedSteps { get; set; } // Meddling Futures: ile akcji jeszcze obejmuje
         public bool Reckoning { get; set; } // Shield of Reckoning: reakcja championa po bloku za darmo
 
         // ---------- przez całą walkę ----------
@@ -109,6 +111,10 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> SeenThroughDiversion { get; } = new();
         public HashSet<Combatant> MasterStruck { get; } = new();
         public HashSet<string> UsedThisFight { get; } = new();
+        public string BloodChoice { get; set; } // wybrany skutek magii krwi
+        public Combatant Anointed { get; set; } // sojusznik z runą krwi
+        public Spell Harmonized { get; set; } // kompozycja, której nie kończy następna
+        public Spell Call { get; set; } // kompozycja czekająca na odpowiedź sojusznika
         public int RageCooldown { get; set; }
         public int DragonRoarCooldown { get; set; }
         public int BreathCooldown { get; set; }
@@ -136,7 +142,8 @@ namespace Tracefinder.Combat
             ReadiedStrike = null;
             StratagemTarget = GuardedFrom = null;
             Additive = null;
-            Reckoning = false;
+            Reckoning = SangThisTurn = false;
+            FatedSteps = 0;
             FailedTalk = default;
         }
     }

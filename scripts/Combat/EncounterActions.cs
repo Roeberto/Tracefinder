@@ -633,19 +633,22 @@ namespace Tracefinder.Combat
         // Uproszczenie: nieumarłych rozpoznaje Religia, a pozostałych Natura albo Społeczeństwo, co lepsze
         private ActionResult RecallKnowledge(ActionContext c, int extra = 0) => Done(RecallText(c.Unit, c.Target, extra));
 
-        private string RecallText(Combatant unit, Combatant target, int extra = 0, Action<DegreeOfSuccess> learned = null)
+        private string RecallText(Combatant unit, Combatant target, int extra = 0, Action<DegreeOfSuccess> learned = null, SkillName? instead = null)
         {
             unit.Memory.Recalled.Add(target);
             SkillName skill = target.IsUndead ? SkillName.Religion
                 : SkillOf(unit, SkillName.Nature, target) > SkillOf(unit, SkillName.Society, target) ? SkillName.Nature : SkillName.Society;
+            skill = instead ?? skill;
             int bonus = SkillOf(unit, skill, target) + extra;
-            Check.Result roll = Check.Roll(bonus, LevelDc(target.Level));
+            Check.Result roll = Assure(unit, skill, bonus, LevelDc(target.Level));
             learned?.Invoke(roll.Degree);
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)
                 return text;
 
             unit.Memory.Identified.Add(target);
+            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && unit.Knows("Knowledge is Power (Wizard)"))
+                Outwit(unit, target);
             SaveType weakest = Enum.GetValues<SaveType>().OrderBy(s => target.SaveBonus(s)).First();
             text += $" AC {target.ArmorClass}, HP {target.Health.CurrentHp}, najsłabszy rzut: {weakest}.";
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess)

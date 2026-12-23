@@ -553,7 +553,7 @@ namespace Tracefinder.Tests
             for (int seed = 0; seed < 400 && used.Count < Encounter.AllActions.Count; seed++)
                 PlayRandomly(ClassList.All[seed % ClassList.All.Count].Name, 10, seed, used);
             // Te wymagają rzadkich okoliczności albo ekwipunku i mają własne testy
-            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
+            string missing = string.Join(", ", Encounter.AllActions.Select(a => a.Name).Except(used).Except(["Seek", "Stabilize", "Stop Bleeding", "Healing Vial", "Inner Strength", "Share Rage", "Penetrating Shot", "Buckler Dance", "Twist the Knife", "Revivifying Mutagen", "Regurgitate Mutagen", "Advantageous Assault", "Bleed Out", "Sympathetic Strike", "Bond Conservation"]).Except(Encounter.AllActions.Where(a => a.Available != null || a.OnHazard || a.Need == StrikeNeed.TwoWeapons).Select(a => a.Name)).Except(NeedSetup));
             Assert.True(missing == "", missing);
         }
     }

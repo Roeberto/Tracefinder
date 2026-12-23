@@ -1351,6 +1351,7 @@ namespace Tracefinder.Combat
         {
             if (!stealthy)
                 Current?.HiddenFrom.Clear();
+            FadeFutures();
             RefreshAreas();
             RefreshHiding();
             Write(message);

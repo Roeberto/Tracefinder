@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Tracefinder.Gameplay;
 
@@ -60,6 +61,34 @@ namespace Tracefinder.Character
             "Implosion", "Falling Stars", "Phantasmagoria", "Wails of the Damned", "Massacre", "Cataclysm"
         ];
 
+        private const string RitesFlag = "rites-of-convocation";
+
+        // Rites of Convocation: dane Foundry nie mają wyboru zaklęcia, a tradycja zależy od patrona
+        internal static void AddChoices(IEnumerable<Feat> feats)
+        {
+            foreach (Feat feat in feats.Where(f => f.Name == "Rites of Convocation"))
+            {
+                feat.Choices.Add(new OptionChoice
+                {
+                    Flag = RitesFlag, Prompt = "", Type = "list",
+                    Options = SpellList.All.Where(s => s.Summons != null && !s.IsFocus && s.Rarity == "common" && s.DataRank == 1).Select(s => new OptionValue
+                    {
+                        Value = s.Id, Label = s.Name,
+                        Condition = JsonSerializer.SerializeToElement(new[] { new Dictionary<string, object> { ["or"] = s.Traditions.Select(t => "tradition:" + t).ToArray() } })
+                    }).ToList()
+                });
+            }
+        }
+
+        // Feat, którego dane wprost dają zaklęcie działające w walce
+        internal static string GiftOf(string id)
+        {
+            if (!Sources.Options.TryGetValue(id, out SpellSource source))
+                return null;
+            List<string> names = source.Focus.Select(f => f.SpellId).Concat(source.Learn.Values.SelectMany(l => l)).Select(SpellList.Find).Where(s => s?.WorksInCombat == true).Select(s => s.Name).ToList();
+            return names.Count == 0 ? null : $"Daje zaklęcie: {string.Join(", ", names)}.";
+        }
+
         public static bool IsCaster(ClassStats classStats) => DefaultTradition.ContainsKey(classStats.Name);
 
         // Zaklinacz i wyrocznia mają o jeden slot na rangę więcej
@@ -84,7 +113,76 @@ namespace Tracefinder.Character
 
         private static IEnumerable<SpellSource> SourcesOf(CharacterBuild build)
         {
-            return build.Options.Select(o => o.Id).Distinct().Select(id => Sources.Options.GetValueOrDefault(id)).Where(s => s != null);
+            // Drugi ród z Crossblooded Evolution daje tylko magię krwi
+            string foreign = build.Has("Crossblooded Evolution") ? build.Choices.FirstOrDefault(c => c.Owner.Name == "Crossblooded Evolution")?.Value : null;
+            if (foreign != null && build.Choices.Any(c => c.Owner.Name == "Bloodline" && c.Value == foreign))
+                foreign = null;
+            return build.Options.Select(o => o.Id).Distinct().Where(id => id != foreign).Select(id => SourceFor(build, id)).Where(s => s != null);
+        }
+
+        // Dary, które zależą od żywiołu albo smoka. W danych każdy ród ma tylko ostatni wariant z listy. Źródło: opisy rodów w features.json.
+        private static readonly Dictionary<string, SpellSource> Variants = new[]
+        {
+            ("feature:bloodline-elemental", "air", new[] { "0:gale-blast", "1:tailwind", "3:wall-of-wind", "6:chain-lightning" }),
+            ("feature:bloodline-elemental", "earth", ["0:scatter-scree", "1:pummeling-rubble", "3:earthbind", "6:petrify"]),
+            ("feature:bloodline-elemental", "fire", ["0:ignition", "1:breathe-fire", "3:fireball", "6:tree-of-seasons"]),
+            ("feature:bloodline-elemental", "metal", ["0:electric-arc", "1:thunderstrike", "3:lightning-bolt", "6:chain-lightning"]),
+            ("feature:bloodline-elemental", "water", ["0:frostbite", "1:hydraulic-push", "3:aqueous-orb", "6:scintillating-safeguard"]),
+            ("feature:bloodline-draconic", "arcane", ["2:blazing-bolt", "5:subconscious-suggestion", "8:quandary"]),
+            ("feature:bloodline-draconic", "divine", ["2:augury", "5:divine-immolation", "8:divine-inspiration"]),
+            ("feature:bloodline-draconic", "occult", ["2:blood-vendetta", "5:slither", "8:unrelenting-observation"])
+        }.ToDictionary(v => $"{v.Item1}/{v.Item2}", v =>
+        {
+            SpellSource common = Sources.Options[v.Item1];
+            Dictionary<int, List<string>> learn = new(common.Learn);
+            foreach (string[] gift in v.Item3.Select(g => g.Split(':')))
+                learn[int.Parse(gift[0])] = ["spell:" + gift[1]];
+            return new SpellSource { Learn = learn, Focus = common.Focus };
+        });
+
+        private static SpellSource SourceFor(CharacterBuild build, string id)
+        {
+            string variant = id switch
+            {
+                "feature:bloodline-elemental" => build.Choices.FirstOrDefault(c => c.Definition.Flag == "elementalBloodline")?.Value,
+                "feature:bloodline-draconic" => build.Traditions.FirstOrDefault(),
+                _ => null
+            };
+            return variant != null && Variants.TryGetValue($"{id}/{variant}", out SpellSource own) ? own : Sources.Options.GetValueOrDefault(id);
+        }
+
+        // Dar rodu ze slotu albo zaklęcie rodu za punkt skupienia
+        public static bool IsBloodlineSpell(CharacterCore core, ClassStats classStats, Spell spell)
+        {
+            if (classStats.Name != "Sorcerer" || spell.IsCantrip)
+                return false;
+            return spell.IsFocus ? spell.Traits.Contains("sorcerer") : IsGranted(core, classStats, spell);
+        }
+
+        public static bool IsGranted(CharacterCore core, ClassStats classStats, Spell spell) => SourcesOf(core.Build(classStats)).Any(s => s.Learn.Any(p => p.Value.Contains(spell.Id)));
+
+        // Zaklęcia, które feat pozwala rzucać z jego własnego slotu, także gdy postać ich nie zna
+        public static readonly IReadOnlyDictionary<string, string[]> EvolutionSpells = new Dictionary<string, string[]>
+        {
+            ["Divine Evolution"] = ["Heal", "Harm"],
+            ["Primal Evolution"] = ["Summon Animal", "Summon Plant or Fungus"]
+        };
+
+        // Featy, które pozwalają zamienić przygotowane zaklęcie na przywołanie
+        private static readonly Dictionary<string, string[]> SummonFeats = new()
+        {
+            ["Call of the Wild"] = ["Summon Animal", "Summon Plant or Fungus"],
+            ["Elemental Summons"] = ["Summon Elemental"]
+        };
+
+        private static List<Spell> Evolved(CharacterBuild build)
+        {
+            return EvolutionSpells.Where(p => build.Has(p.Key)).SelectMany(p => p.Value).Select(SpellList.Named).Where(s => s != null).ToList();
+        }
+
+        public static bool IsBorrowed(CharacterCore core, ClassStats classStats, Spell spell)
+        {
+            return Evolved(core.Build(classStats)).Contains(spell) && !Repertoire(core, classStats).Contains(spell);
         }
 
         // Zaklęcia dane przez podklasę, lekcję albo szkołę, bez zajmowania miejsca na własny wybór
@@ -99,6 +197,10 @@ namespace Tracefinder.Character
                 foreach (KeyValuePair<int, List<string>> learned in source.Learn.Where(p => p.Key <= highest))
                     granted.AddRange(learned.Value.Select(SpellList.Find).Where(s => s != null));
             }
+            foreach (string summon in SummonFeats.Where(p => core.Build(classStats).Has(p.Key)).SelectMany(p => p.Value))
+                granted.Add(SpellList.Named(summon));
+            if (core.Build(classStats).Choices.FirstOrDefault(c => c.Definition.Flag == RitesFlag)?.Value is string rite && SpellList.Find(rite) is Spell called)
+                granted.Add(called);
             if (classStats.Name == ClassList.Cleric.Name)
                 granted.Add(core.Build(classStats).HasRoll("divine-font:harm") ? SpellList.Harm : SpellList.Heal);
             return granted.Distinct().ToList();
@@ -150,6 +252,13 @@ namespace Tracefinder.Character
 
         // Sztuczki i zaklęcia ze slotów: dane przez klasę, wybrane i uzupełnione przez grę
         public static List<Spell> Known(CharacterCore core, ClassStats classStats)
+        {
+            List<Spell> known = Repertoire(core, classStats);
+            known.AddRange(Evolved(core.Build(classStats)).Where(s => !known.Contains(s)));
+            return known;
+        }
+
+        private static List<Spell> Repertoire(CharacterCore core, ClassStats classStats)
         {
             List<Spell> known = Granted(core, classStats);
             if (!IsCaster(classStats))
@@ -210,7 +319,10 @@ namespace Tracefinder.Character
             CharacterBuild build = core.Build(classStats);
             int tier = build.Has("Greater Bloodline") || build.Has("Greater Revelation") ? 3
                 : build.Has("Advanced Bloodline") || build.Has("Advanced Revelation") || build.Has("Advanced School Spell") ? 2 : 1;
-            List<string> ids = SourcesOf(build).SelectMany(s => s.Focus).Where(f => f.Tier <= tier).Select(f => f.SpellId).ToList();
+            // Order Explorer nie daje zaklęcia nowego zakonu, robi to dopiero Order Magic
+            HashSet<string> closed = build.Choices.Where(c => c.Owner.Name == "Order Explorer" && c.Value != null).Select(c => c.Value).Skip(build.Options.Count(o => o.Name == "Order Magic")).ToHashSet();
+            HashSet<SpellSource> withheld = closed.Select(id => Sources.Options.GetValueOrDefault(id)).ToHashSet();
+            List<string> ids = SourcesOf(build).Where(s => !withheld.Contains(s)).SelectMany(s => s.Focus).Where(f => f.Tier <= tier).Select(f => f.SpellId).ToList();
             ids.AddRange(build.Choices.Where(c => c.Definition.Flag == "focusSpell").Select(c => c.Value));
 
             List<List<string>> domains = build.Choices.Where(c => c.Definition.Type == "domain" && c.Value != null)

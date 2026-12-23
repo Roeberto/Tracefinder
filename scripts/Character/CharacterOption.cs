@@ -146,6 +146,7 @@ namespace Tracefinder.Character
                 }
             }
             AnimalCompanion.AddChoices(feats);
+            Spellcasting.AddChoices(feats);
             Feats = feats;
             Heritages = heritages;
             Deities = Load<Deity>("deities");

@@ -36,7 +36,14 @@ namespace Tracefinder.Combat
             public Check.Result Struck { get; init; } // zaklęcie z broni: rozstrzygnął je już rzut ataku
             public bool Reflected { get; set; }
             public bool LastSaveCritical { get; set; }
+            public int Potency { get; init; } // Sorcerous Potency albo mędrzec z Meddling Futures
+            public string FusedType { get; set; } // Energy Fusion
+            public int FusedAmount { get; set; }
+            private readonly HashSet<Combatant> _surged = new();
             private readonly Dictionary<string, int> _rolled = new();
+
+            // Każda istota dostaje dodatek tylko raz na zaklęcie
+            public int Surge(Combatant unit) => Potency + FusedAmount > 0 && _surged.Add(unit) ? Potency + FusedAmount : 0;
 
             public int Value(string formula) => DiceFormula.Roll(formula, Rank, Caster.Level);
 
@@ -59,6 +66,8 @@ namespace Tracefinder.Combat
         {
             int cost = actions ?? spell.Actions;
             int range = spell.RangeAt(rank ?? DefaultRank(spell), cost);
+            if (range > 0 && Current?.Memory.LastAction == ReachShape)
+                return range + 30;
             // Reach Spell to dodatkowa akcja, więc działa tylko wtedy, gdy na nią starcza
             bool spare = range > 0 && Current is PlayerCombatant && Current.Actions.CanUseMainAction(cost + 1);
             if (!spare)
@@ -112,7 +121,7 @@ namespace Tracefinder.Combat
             if (side != null)
                 return side;
 
-            if (BattleGrid.DistanceFeet(caster, target) > SpellRange(spell, rank, actions))
+            if (BattleGrid.DistanceFeet(caster, target) > ChargeRange(caster, target, SpellRange(spell, rank, actions)))
                 return "Cel jest poza zasięgiem zaklęcia.";
             if (target != caster && !Grid.HasLineOfSight(caster, target))
                 return "Brak linii widzenia do celu.";
@@ -253,7 +262,7 @@ namespace Tracefinder.Combat
             {
                 cast.InArea = true;
                 HashSet<GridPos> cells = SpellCells(spell, cast.Point, cast.Rank, cast.Actions);
-                return Spared(cast, _order.Where(c => !c.IsOut && !IsAntimagic(c) && c.IsIn(cells) && Includes(spell, cast.Caster, c)).ToList());
+                return Spared(cast, _order.Where(c => !c.IsOut && !IsAntimagic(c) && !(c == cast.Caster && _casting?.Shape == "Safeguard Spell") && c.IsIn(cells) && Includes(spell, cast.Caster, c)).ToList());
             }
             if (target == null)
                 return new List<Combatant> { cast.Caster };
@@ -334,6 +343,8 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, "W szale nie można rzucać zaklęć wymagających skupienia.");
             if (caster.UsedHex && spell.IsHex)
                 return new ActionResult(false, "W jednej turze można rzucić tylko jeden heks.");
+            if (CompositionRefusal(caster, spell) is string sung)
+                return new ActionResult(false, sung);
 
             List<int> ranks = item != null ? [item.Rank] : caster.Core.CastingRanks(spell, caster.ClassStats);
             int rank = chosenRank ?? (ranks.Count > 0 ? ranks[0] : 0);
@@ -367,7 +378,7 @@ namespace Tracefinder.Combat
                 choice = choices[0].Value;
 
             int baseRange = spell.RangeAt(rank, cost);
-            bool reached = needsTarget && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster, point) > baseRange
+            bool reached = caster.Memory.LastAction != ReachShape && needsTarget && !(target != null && ChargeRange(caster, target, baseRange) > baseRange) && spell.TeleportFeet == 0 && baseRange > 0 && BattleGrid.DistanceFeet(caster, point) > baseRange
                 && spell.AreaAt(rank, cost)?.Shape is not ("cone" or "line");
             caster.Actions.UseMainAction(cost - saved + (reached ? 1 : 0));
             if (item == null)
@@ -382,10 +393,10 @@ namespace Tracefinder.Combat
                 caster.UsedHex = true;
 
             string shape = caster.Memory.LastAction;
-            SpellTrace trace = new() { Spell = spell, Rank = rank, Target = target, Shape = shape };
+            SpellTrace trace = new() { Spell = spell, Rank = rank, Target = target, Shape = shape, OwnPower = item == null };
             caster.Memory.LastSpell = trace;
             caster.Memory.LastAction = spell.IsCantrip ? "Cantrip" : "Spell";
-            string interrupted = CastingInterrupted(caster, spell);
+            string interrupted = CastingInterrupted(caster, spell) ?? Counterspell(caster, spell, rank, caster.SpellDc);
             if (interrupted != null)
                 return Done(interrupted);
 
@@ -399,8 +410,12 @@ namespace Tracefinder.Combat
                 Point = point,
                 Attack = caster.SpellAttack,
                 Dc = caster.SpellDc,
-                Zone = spell.Zone
+                Zone = spell.Zone,
+                Potency = PotencyFor(caster, spell, rank, item == null)
             };
+            if (shape == "Energy Fusion" && item == null)
+                Fuse(cast);
+            BeginComposition(caster, spell, shape);
             _casting = trace;
             string summary = Resolve(cast, target);
             _casting = null;
@@ -495,6 +510,7 @@ namespace Tracefinder.Combat
         private string Affect(Cast cast, Combatant unit, int attacksBefore)
         {
             Spell spell = cast.Spell;
+            RiseBlood(cast, unit);
             if (Reflects(cast, unit))
             {
                 cast.Reflected = true;
@@ -536,7 +552,7 @@ namespace Tracefinder.Combat
             };
             DealSpellDamage(cast, unit, multiplier, roll.Degree == DegreeOfSuccess.CriticalSuccess, texts);
             ApplyOutcome(cast, unit, outcome, texts);
-            return texts.Count > 0 ? $"{text}, {string.Join(", ", texts)}" : text;
+            return (texts.Count > 0 ? $"{text}, {string.Join(", ", texts)}" : text) + SplitShot(cast, unit, roll);
         }
 
         // Rzut ataku zaklęciem; Roll jest pusty, gdy celu nie udało się dostrzec
@@ -568,12 +584,7 @@ namespace Tracefinder.Combat
         private static Check.Result RollAttack(Combatant attacker, int bonus, int dc)
         {
             Check.Result roll = Check.Roll(bonus, dc);
-            ActiveEffect fortune = attacker.Effects.FirstOrDefault(e => e.Modifiers.Any(m => m.Kind == "fortune"));
-            if (fortune == null)
-                return roll;
-            attacker.RemoveEffect(fortune);
-            Check.Result second = Check.Roll(bonus, dc);
-            return second.Degree > roll.Degree || second.Degree == roll.Degree && second.Total > roll.Total ? second : roll;
+            return Fated(attacker, roll, bonus, dc);
         }
 
         private Check.Result RollSave(Combatant unit, SaveType save, int dc, Spell spell, int rank, int bonus = 0)
@@ -586,7 +597,7 @@ namespace Tracefinder.Combat
             Talisman medallion = BraceAgainstFear(unit, save, against.Contains("fear"));
             Check.Result roll = Charmed(unit, Steadied(medallion, Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus + CharmBonus(unit), dc)));
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
-            roll = TrySaveReaction(unit, roll, spell != null, save);
+            roll = RaiseAegis(unit, TrySaveReaction(unit, roll, spell != null, save), spell);
             roll = UpgradeSave(unit, save, Metabolize(unit, save, roll), spell?.Traits.Contains("fear") == true);
             Embolden(unit, save, roll, spell?.Traits.Contains("fear") == true);
             // Serene Mutagen od stopnia Greater
@@ -603,7 +614,7 @@ namespace Tracefinder.Combat
         {
             Spell spell = cast.Spell;
             int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
-            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover + Math.Max(SaveInsight(cast.Caster, unit), Rebuke(cast, unit)));
+            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover + Unwarded(cast.Caster, unit, spell.Save) + Math.Max(SaveInsight(cast.Caster, unit), Rebuke(cast, unit)));
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<string> texts = new();
             SpellOutcome outcome = OutcomeFor(spell, roll.Degree);
@@ -651,6 +662,7 @@ namespace Tracefinder.Combat
             if (multiplier <= 0)
                 return;
             List<DamagePart> parts = new();
+            int surge = -1;
             foreach (SpellDamage part in damage)
             {
                 if (part.Persistent > 0)
@@ -659,11 +671,15 @@ namespace Tracefinder.Combat
                         AddPersistent(cast, unit, part, texts);
                     continue;
                 }
-                int rolled = (int)(cast.RollOnce(Empowered(cast, part)) * multiplier);
+                if (surge < 0)
+                    surge = cast.Surge(unit);
+                int rolled = (int)((cast.RollOnce(Empowered(cast, part)) + surge) * multiplier);
+                surge = 0;
                 parts.Add(new DamagePart(rolled > 0 ? rolled + Overwhelm(cast, unit, cast.DamageType(part)) : 0, cast.DamageType(part)));
             }
             if (parts.Count == 0)
                 return;
+            Blend(cast, parts);
             // Klątwa wojownika śmiertelnika: słabość na obrażenia z zaklęć
             if (unit.HasModifier("spellweak"))
                 parts[0] = parts[0] with { Amount = parts[0].Amount + unit.ModifierValue("spellweak") };
@@ -705,7 +721,7 @@ namespace Tracefinder.Combat
             int amount = 0;
             foreach (SpellDamage part in spell.DamageAt(cast.Rank, cast.Actions, true).Where(d => d.Healing > 0))
                 amount += cast.RollOnce(healingHands ? new SpellDamage { Formula = part.Formula.Replace("d8", "d10"), Healing = part.Healing } : Empowered(cast, part));
-            int healed = HealUnit(unit, amount);
+            int healed = HealUnit(unit, amount + cast.Surge(unit));
             if (healed > 0)
                 _casting?.Healed.Add(unit);
             List<string> texts = new();
@@ -944,6 +960,16 @@ namespace Tracefinder.Combat
                 "dull" => $"-{modifier.Value} obrażeń za kość broni",
                 "breath" => $"zionięcie {modifier.Value}k6 ({DamageTypes.DisplayName(modifier.Type)})",
                 "fortune" => "dwa rzuty na następny atak",
+                "misfortune" => "następny atak z gorszym z dwóch rzutów",
+                "omen" => "los rozstrzygnie następny atak",
+                "skyfire" => "ogień z nieba na końcu tury",
+                VisionsKind => "widzi najbliższą przyszłość",
+                "ward" => $"+{modifier.Value} do rzutów przeciw zaklęciom",
+                "sympathy" => $"-{modifier.Value} do rzutów przeciw heksom",
+                "educated" => $"+{modifier.Value} do rzutów przeciw sztuczkom",
+                "aegis" => "+1 do rzutów przeciw magii niebiańskiej obcej",
+                "sage" => "mocniejsze następne zaklęcie",
+                "spite" => "zemsta za pierwszą ranę",
                 "beacon" => "iskry zdradzają cel",
                 "echo" => "wyczuwa ukrytych",
                 "waterwalk" => "chodzi po wodzie",
@@ -1289,7 +1315,7 @@ namespace Tracefinder.Combat
             if (sustained != null)
                 sustained.Summoned = creature;
             CombatantsChanged?.Invoke();
-            return $"zjawia się {creature.Name} (poziom {creature.Level})";
+            return $"zjawia się {creature.Name} (poziom {creature.Level}){ArriveExplosively(cast, creature)}";
         }
 
         public event Action CombatantsChanged;

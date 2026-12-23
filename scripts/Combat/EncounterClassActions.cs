@@ -396,6 +396,8 @@ namespace Tracefinder.Combat
             int rank = core.SpellSlotsUsed.Where(s => s.Value > 0).Max(s => s.Key);
             core.SpellSlotsUsed[rank]--;
             core.BondedItemDrained = true;
+            if (c.Unit.Knows("Linked Focus") && core.FocusSpent > 0)
+                core.FocusSpent--;
             return Done($"{c.Unit.Name} czerpie z przedmiotu więzi: wraca slot rangi {rank}.");
         }
 

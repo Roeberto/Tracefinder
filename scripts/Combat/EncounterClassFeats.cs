@@ -294,7 +294,7 @@ namespace Tracefinder.Combat
         private SpellArea AreaOf(Spell spell, int rank, int actions)
         {
             SpellArea area = spell.AreaAt(rank, actions);
-            bool widened = _casting != null ? _casting.Shape == "Widen Spell" : Current?.Memory.LastAction == "Widen Spell";
+            bool widened = Widens(_casting != null ? _casting.Shape : Current?.Memory.LastAction);
             if (area == null || !widened || spell.Duration != null)
                 return area;
             int more = area.Shape switch
@@ -324,6 +324,8 @@ namespace Tracefinder.Combat
         // Overwhelming Energy: zaklęcie przebija odporność na energię do wysokości poziomu
         private int Overwhelm(Cast cast, Combatant unit, string type)
         {
+            if (_casting?.Shape == "Surging Might" && type is "spirit" or "vitality" or "void")
+                return Math.Min(unit.Resistance(type), cast.Caster.Level);
             return _casting?.Shape == "Overwhelming Energy" && type is "acid" or "cold" or "electricity" or "fire" or "sonic" ? Math.Min(unit.Resistance(type), cast.Caster.Level) : 0;
         }
 
@@ -337,7 +339,7 @@ namespace Tracefinder.Combat
             int bonus = unit.Knows("Well-Versed") && spell.Traits.Any(PerformanceTraits.Contains) ? 1 : 0;
             if (spell.Traits.Contains("fear") && InDespair(unit))
                 bonus--;
-            return bonus;
+            return CasterSaveModifier(unit, spell, Math.Max(bonus, 0)) + Math.Min(bonus, 0);
         }
 
         private void AfterFailedSave(Combatant unit, Spell spell, Check.Result roll)
@@ -393,7 +395,7 @@ namespace Tracefinder.Combat
                 caster.Actions.UseReaction();
                 text += $" Align Qi: +{HealUnit(caster, caster.Level + caster.Core.AbilityModifier(AbilityScore.Wisdom))} HP.";
             }
-            return text + Rush(caster, spell, trace);
+            return text + StirBlood(caster, spell, trace) + CasterShape(caster, trace.Shape, spell, trace) + Rush(caster, spell, trace);
         }
 
         // Dalszy ciąg ApplySpellshape

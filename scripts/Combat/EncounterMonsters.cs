@@ -371,7 +371,7 @@ namespace Tracefinder.Combat
             Combatant target = spell.AreaAt(known.Rank, spell.Actions) == null ? UnitAt(point) : null;
             monster.Actions.UseMainAction(spell.Actions);
             monster.SpendSpell(known);
-            string interrupted = CastingInterrupted(monster, spell);
+            string interrupted = CastingInterrupted(monster, spell) ?? Counterspell(monster, spell, known.Rank, known.Dc);
             if (interrupted == null)
             {
                 Cast cast = new()

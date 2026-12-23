@@ -52,7 +52,10 @@ namespace Tracefinder.Tests
             Assert.Equal(63, BackgroundList.All.Count);
             Assert.Equal(106, OptionData.Heritages.Count);
             Assert.True(FeatList.All.Count > 1800);
-            Assert.Equal(FeatList.Summaries.Count, FeatList.All.Count(f => f.Status == FeatStatus.Works));
+            Assert.Equal(FeatList.Summaries.Count, FeatList.All.Count(f => FeatList.Summaries.ContainsKey(f.Name)));
+            Assert.All(FeatList.All.Where(f => FeatList.Summaries.ContainsKey(f.Name)), f => Assert.Equal(FeatStatus.Works, f.Status));
+            // Feat, który tylko daje zaklęcie, też działa i sam się opisuje
+            Assert.StartsWith("Daje zaklęcie", FeatList.ByName("Dirge of Doom").Summary);
             Assert.All(ClassList.All, c => Assert.All(c.Features, f => Assert.NotNull(f.Feature)));
         }
 

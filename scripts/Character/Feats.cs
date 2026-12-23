@@ -38,10 +38,10 @@ namespace Tracefinder.Character
             _ => FeatCategory.General
         };
 
-        public FeatStatus Status => FeatList.Summaries.ContainsKey(Name) ? FeatStatus.Works : Live > 0 ? FeatStatus.PassiveEffects : FeatStatus.NotInGame;
+        public FeatStatus Status => FeatList.Summaries.ContainsKey(Name) || Spellcasting.GiftOf(Id) != null ? FeatStatus.Works : Live > 0 ? FeatStatus.PassiveEffects : FeatStatus.NotInGame;
 
         // Polski opis działania w grze, a dla pozostałych featów oryginalny tekst
-        public string Summary => FeatList.Summaries.GetValueOrDefault(Name) ?? Text;
+        public string Summary => FeatList.Summaries.GetValueOrDefault(Name) ?? Spellcasting.GiftOf(Id) ?? Text;
 
         public bool IsArchetype => Traits.Contains("archetype");
 
@@ -177,6 +177,56 @@ namespace Tracefinder.Character
             ["Takedown Expert"] = "Devise a Stratagem i Strategic Strike działają też z jednoręczną bronią z grupy club.",
             ["Athletic Strategist"] = "Wynik Devise a Stratagem może zastąpić rzut na Disarm, Grapple, Reposition, Shove albo Trip, z Inteligencją zamiast Siły.",
             ["Certain Stratagem"] = "Zwykłe pudło z Devise a Stratagem zadaje połowę obrażeń ze Strategic Strike.",
+            ["Blood Rising"] = "Reakcja: wrogie zaklęcie twojej tradycji, rzucone na ciebie, budzi twoją magię krwi. Działa samo.",
+            ["Tap into Blood"] = "Gdy działa magia krwi, robisz coś zależnego od tradycji: wiedza Arkanami, krok, dwa kroki albo Demoralize Naturą.",
+            ["Anoint Ally"] = "Runa na sojuszniku obok: to on dostaje skutki twojej magii krwi.",
+            ["Bleed Out"] = "Po zaklęciu, które poruszyło magię krwi: atak zaklęciem do 60 stóp, krwawienie równe randze zaklęcia.",
+            ["Propelling Sorcery"] = "Nowy skutek magii krwi: darmowy krok albo przesunięcie celu o 5 stóp.",
+            ["Explosion of Power"] = "Nowy skutek magii krwi: wybuch wokół ciebie, 1k6 za rangę zaklęcia. Rani też sojuszników.",
+            ["Crossblooded Evolution"] = "Znasz też magię krwi drugiego rodu.",
+            ["Split Shot"] = "Zmiana zaklęcia: atak na jeden cel trafia też drugiego najbliższego wroga za połowę obrażeń.",
+            ["Safeguard Spell"] = "Zmiana zaklęcia: twoje zaklęcie obszarowe cię omija.",
+            ["Energy Fusion"] = "Zmiana zaklęcia: oddajesz drugi slot, a zaklęcie zadaje więcej o jego rangę i połowę w innym typie energii.",
+            ["Divine Evolution"] = "Dodatkowy slot najwyższej rangi na Heal albo Harm, raz na dzień.",
+            ["Primal Evolution"] = "Dodatkowy slot najwyższej rangi na Summon Animal albo Summon Plant or Fungus, raz na dzień.",
+            ["Advanced Bloodline"] = "Dostajesz zaawansowane zaklęcie rodu.",
+            ["Divine Aegis"] = "Reakcja: +1 do rzutów przeciw magii innej niż niebiańska do następnej tury, ale -1 przeciw niebiańskiej. Działa sama, gdy zmieni wynik.",
+            ["Meddling Futures"] = "Klątwa rośnie, a los daje premię do następnej akcji: ciosu, testu, zaklęcia albo ruchu.",
+            ["Knowledge of Shapes"] = "Klątwa rośnie, a znane ci Reach Spell albo Widen Spell nic nie kosztuje.",
+            ["Thousand Visions"] = "Klątwa rośnie, a przez minutę do 30 stóp nic się przed tobą nie ukryje. Dalej wszystko jest niewyraźne.",
+            ["Gifted Power"] = "Dodatkowy slot najwyższej rangi na zaklęcie z twojego misterium, raz na dzień.",
+            ["Advanced Revelation"] = "Dostajesz zaawansowane zaklęcie misterium.",
+            ["Surging Might"] = "Zmiana zaklęcia: omija odporność na ducha, witalność i pustkę do wysokości twojego poziomu.",
+            ["Water Walker"] = "Gdy działa twoja klątwa, chodzisz po wodzie.",
+            ["Roll the Bones of Fate"] = "Klątwa rośnie, a kości dają dwa rzuty na następny atak tobie, najbliższemu wrogowi albo wszystkim. Raz na walkę.",
+            ["Trial by Skyfire"] = "Klątwa rośnie, a przez minutę na końcu twojej tury 2k6 od ognia dostają wszyscy do 10 stóp, ty też. Od klątwy 3: 4k6 do 15 stóp.",
+            ["Harmonize"] = "Zmiana zaklęcia: następna kompozycja nie kończy się przez kolejną, a w tej turze możesz rzucić jeszcze jedną.",
+            ["Call and Response"] = "Zmiana zaklęcia: sojusznik objęty kompozycją może za akcję przedłużyć ją o rundę.",
+            ["Combat Reading"] = "Okultyzm zdradza słabość, odporność albo najsłabszy rzut wroga. Raz na cel w walce.",
+            ["Assured Knowledge"] = "Recall Knowledge ma pewny wynik 10 + biegłość, gdy to wystarcza.",
+            ["Educate Allies"] = "Reakcja: sojusznicy objęci kompozycją dostają +1 z Well-Versed, a ty +2. Działa sama.",
+            ["Snowdrift Spell"] = "Zmiana zaklęcia powietrza, wody albo zimna: śnieg wokół celu jest trudnym terenem.",
+            ["Floral Restoration"] = "Raz na dzień odzyskujesz punkt skupienia i 1k8 HP na dwa poziomy.",
+            ["Raise Menhir"] = "Menhir w promieniu 15 stóp daje wszystkim +2 do rzutów przeciw zaklęciom wybranej tradycji. Można go podtrzymać. Raz na walkę.",
+            ["Grown of Oak"] = "Oaken Resilience na siebie bez slotu, o rangę niższe od najwyższej.",
+            ["Call of the Wild"] = "Możesz rzucać Summon Animal i Summon Plant or Fungus ze swoich slotów.",
+            ["Elemental Summons"] = "Możesz rzucać Summon Elemental ze swoich slotów.",
+            ["Order Magic"] = "Dostajesz zaklęcie zakonu wybranego przy Order Explorer.",
+            ["Witch's Armaments"] = "Masz atak bez broni: pazury 1k6, zęby 1k8 albo włosy 1k4.",
+            ["Sympathetic Strike"] = "Cios z Witch's Armaments. Trafiony ma -1, a po krytyku -2 do rzutów przeciw twoim heksom.",
+            ["Witch's Charge"] = "Zaklęcia dotykowe rzucasz na podopiecznego z 30 stóp. Jest nim pierwszy członek drużyny.",
+            ["Witch's Communion"] = "Podopiecznych masz tylu, ile wynosi modyfikator Inteligencji.",
+            ["Ceremonial Knife"] = "Raz na dzień, z nożem w ręku, rzucasz bez slotu zaklęcie rangi 1, a co dwa poziomy o rangę wyższej.",
+            ["Rites of Convocation"] = "Możesz rzucać wybrane zaklęcie przywołujące ze swoich slotów.",
+            ["Counterspell (Prepared)"] = "Reakcja: gdy wróg rzuca zaklęcie, które znasz, oddajesz slot i próbujesz je przerwać. Działa sama.",
+            ["Spell Protection Array"] = "Krąg o promieniu 5 stóp daje wszystkim +1 do rzutów przeciw magii. Można go podtrzymać.",
+            ["Irresistible Magic"] = "Premia wrogów do rzutów przeciw magii jest dla twoich zaklęć mniejsza o 1.",
+            ["Explosive Arrival"] = "Darmowa zmiana zaklęcia: przywołana istota zjawia się w wybuchu, 1k4 za rangę każdemu do 10 stóp.",
+            ["Linked Focus"] = "Drain Bonded Item oddaje też punkt skupienia.",
+            ["Bond Conservation"] = "Po zaklęciu w turze z Drain Bonded Item odzyskujesz jeszcze slot o dwie rangi niższy.",
+            ["Knowledge is Power (Wizard)"] = "Krytyczny sukces Recall Knowledge: cel ma -1 do AC i rzutów przy najbliższym ataku lub zaklęciu i -1 do ataku na ciebie.",
+            ["Scroll Adept"] = "Dwa dodatkowe rzucenia dziennie: po jednym o dwie i trzy rangi niższym od najwyższej.",
+            ["Advanced School Spell"] = "Dostajesz zaawansowane zaklęcie szkoły.",
             ["Person of Interest"] = "Raz na walkę wskazujesz cel. Przez minutę Devise a Stratagem przeciw niemu jest darmowe.",
             ["Suspect of Opportunity"] = "Reakcja: kto pierwszy cię zaatakuje, staje się celem Person of Interest. Działa samo.",
             ["Shared Stratagem"] = "Trafienie z Devise a Stratagem odsłania cel przed następnym atakiem najbliższego mu sojusznika.",

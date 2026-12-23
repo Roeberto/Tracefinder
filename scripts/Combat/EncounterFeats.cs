@@ -18,6 +18,8 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> Overwhelmed { get; } = new(); // krytyczna porażka rzutu obronnego
         public List<Combatant> Healed { get; } = new();
         public Combatant Target { get; init; }
+        public bool OwnPower { get; init; } // ze slotu albo punktu skupienia, a nie z przedmiotu
+        public bool Blood { get; set; } // poruszyło magię krwi
         public string Shape { get; init; } // akcja tuż przed zaklęciem, która je zmienia
     }
 
@@ -43,11 +45,11 @@ namespace Tracefinder.Combat
         private static bool IsMeleeWeaponWith(StrikeOption strike, Func<Equipment.Weapon, bool> fits) => strike != null && fits(strike.Weapon);
 
         // Akcja z cechą cursebound: po użyciu klątwa rośnie, a przy najwyższej wartości nie da się jej użyć
-        private static CombatAction Cursed(string name, int cost, Func<ActionContext, ActionResult> run, Func<ActionContext, string> refusal = null, ActionTarget target = ActionTarget.None, int range = 0, bool oncePerTurn = false, bool concentrate = false)
+        private static CombatAction Cursed(string name, int cost, Func<ActionContext, ActionResult> run, Func<ActionContext, string> refusal = null, ActionTarget target = ActionTarget.None, int range = 0, bool oncePerTurn = false, bool concentrate = false, string feat = null)
         {
             return new CombatAction
             {
-                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Target = target, RangeFeet = range, OncePerTurn = oncePerTurn, Concentrate = concentrate, Summary = FeatList.Summaries[name],
+                Name = name, Requires = feat ?? name, Group = ActionGroup.Class, Cost = cost, Target = target, RangeFeet = range, OncePerTurn = oncePerTurn, Concentrate = concentrate, Summary = FeatList.Summaries[feat ?? name],
                 Refusal = c => c.Player.Core.Cursebound >= MaxCurse(c.Player) ? "Klątwa jest już na najwyższym poziomie." : refusal?.Invoke(c),
                 Run = c =>
                 {
@@ -59,11 +61,11 @@ namespace Tracefinder.Combat
         }
 
         // Zmiana następnego zaklęcia: sprawdza ją dopiero rzucanie, po nazwie ostatniej akcji
-        private static CombatAction Spellshape(string name)
+        private static CombatAction Spellshape(string name, int cost = 1)
         {
             return new CombatAction
             {
-                Name = name, Requires = name, Group = ActionGroup.Class, Concentrate = true, Summary = FeatList.Summaries[name],
+                Name = name, Requires = name, Group = ActionGroup.Class, Cost = cost, Concentrate = true, Summary = FeatList.Summaries[name],
                 Run = c => c.Encounter.Done($"{c.Unit.Name} przygotowuje zaklęcie: {name}.")
             };
         }
@@ -544,6 +546,8 @@ namespace Tracefinder.Combat
                 if (value >= 2)
                     Modify(value >= 4 ? -2 : -1, "saves.magic");
             }
+            if (unit.Knows("Water Walker"))
+                curse.Modifiers.Add(new EffectModifier(WaterWalkKind, [], 1));
             if (!curse.IsEmpty)
                 unit.AddEffect(curse);
         }
@@ -663,6 +667,7 @@ namespace Tracefinder.Combat
 
         private void StartTurnFeats(Combatant unit)
         {
+            SwallowSpite(unit);
             // Płomienie wyroczni gasną tylko razem z klątwą
             if (Suffers(unit, "Curse of Engulfing Flames"))
                 unit.Persistent["fire"] = new PersistentDamage("fire", ((PlayerCombatant)unit).Core.Cursebound.ToString());
