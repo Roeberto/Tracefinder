@@ -71,6 +71,8 @@ namespace Tracefinder.World
 
         public int Seed { get; }
         public WorldMap Map { get; }
+        // Krainy, rzeki i drogi; wynikają z ziarna, więc nie ma ich w zapisie
+        public Geography Geography { get; }
         // Hero to postać stworzona przez gracza, zawsze pierwsza na liście
         public CharacterCore Hero => _party[0];
         public IReadOnlyList<CharacterCore> Party => _party;
@@ -109,6 +111,7 @@ namespace Tracefinder.World
             _party.Add(hero);
             Map = WorldMap.Generate(seed);
             PlaceSites();
+            Geography = new Geography(Map, _sites);
             X = StartTown.X;
             Y = StartTown.Y;
         }
@@ -282,21 +285,27 @@ namespace Tracefinder.World
                 : Enumerable.Repeat(guardLevel, Math.Min(FightingSize, 3));
         }
 
+        public static MapStyle StyleOf(Site site) => site.Kind switch
+        {
+            SiteKind.Fortress => MapStyle.Keep,
+            SiteKind.Lair => LairData.First(l => l.Name == site.Name).Style,
+            _ => MapStyle.Outdoor
+        };
+
+        // Klimat, droga i rzeka z pola, na którym toczy się walka
+        private Surroundings Around => new(Geography.ClimateOf(X, Y), Geography.RoadsAt(X, Y) != Links.None, Geography.RiversAt(X, Y) != Links.None);
+
         // Zwykłe starcia toczą się na terenie z mapy, a leża i twierdza mają własne wnętrza
         public Location LocationFor(EncounterPlan plan)
         {
             if (plan.Ground != GmGround.Map)
                 return GmLocation(plan.Ground);
-            MapStyle style = MapStyle.Outdoor;
-            if (plan.Site?.Kind == SiteKind.Fortress)
-                style = MapStyle.Keep;
-            else if (plan.Site != null)
-                style = LairData.First(l => l.Name == plan.Site.Name).Style;
+            MapStyle style = plan.Site == null ? MapStyle.Outdoor : StyleOf(plan.Site);
 
             if (style == MapStyle.Outdoor)
             {
                 Biome biome = plan.Site != null ? Biome.Forest : Map[X, Y];
-                return LocationGenerator.Generate(Seed, X, Y, biome);
+                return LocationGenerator.Generate(Seed, X, Y, biome, around: Around);
             }
             return LocationGenerator.GenerateInterior(WorldMap.LocationSeed(Seed, X, Y), Map[X, Y], style);
         }

@@ -14,7 +14,7 @@ namespace Tracefinder.World
     // Mapa świata powstaje wyłącznie z ziarna, więc w zapisie gry wystarczy samo ziarno
     public class WorldMap
     {
-        private const double WaterLevel = 0.36;
+        public const double WaterLevel = 0.36;
         private const double MountainLevel = 0.66;
         private const double ForestMoisture = 0.52;
         private const int SettlementChancePercent = 4;
@@ -34,6 +34,11 @@ namespace Tracefinder.World
         }
 
         public Biome this[int x, int y] => _cells[x, y];
+
+        public bool Inside(int x, int y) => x >= 0 && y >= 0 && x < Width && y < Height;
+        // Wysokość i wilgotność także między polami, bo malarz mapy potrzebuje gładkiej linii brzegu
+        public double Elevation(double x, double y) => Noise(Seed, x, y);
+        public double Moisture(double x, double y) => Noise(Seed ^ 0x5F3759D, x, y);
 
         public static bool IsVisitable(Biome biome)
         {
@@ -74,7 +79,7 @@ namespace Tracefinder.World
             return (int)Mix(worldSeed, x, y);
         }
 
-        private static double Noise(int seed, int x, int y)
+        private static double Noise(int seed, double x, double y)
         {
             double total = 0;
             double weight = 0;

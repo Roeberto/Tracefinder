@@ -16,10 +16,9 @@ namespace Tracefinder.UI
         private Label _message;
         private Vector2 _lastValid;
         private bool _leaving;
-        private Sprite2D _token;
+        private ExplorationMap _map;
         private VBoxContainer _companionRows;
         private HFlowContainer _recruitRow;
-        private const float TokenWorldSize = 96f;
 
         public override void _Ready()
         {
@@ -43,26 +42,13 @@ namespace Tracefinder.UI
             _message.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             _message.AddThemeConstantOverride("outline_size", 6);
             _message.AddThemeColorOverride("font_outline_color", new Color(0.07f, 0.07f, 0.08f));
-            GetNode<ExplorationMap>("MapLayer").Campaign = _campaign;
+            _map = GetNode<ExplorationMap>("MapLayer");
+            _map.Campaign = _campaign;
 
-            // Bohater jako żeton z góry, tak samo jak na mapach walki
             _player.GetNode<CanvasItem>("Sprite2D").Visible = false;
-            _token = new Sprite2D
-            {
-                Texture = MapArt.Token(_campaign.HeroClass.Token),
-                Scale = Vector2.One * TokenWorldSize / 256f
-            };
-            _player.AddChild(_token);
 
             _player.Position = CenterOf(_campaign.X, _campaign.Y);
             _lastValid = _player.Position;
-            Camera2D camera = _player.GetNode<Camera2D>("Camera2D");
-            // Zapas na górze i dole, żeby pasek i panel miejsca nie zasłaniały bohatera na krawędzi świata
-            camera.Zoom = Vector2.One;
-            camera.LimitLeft = 0;
-            camera.LimitTop = -(int)(CellSize * 2);
-            camera.LimitRight = (int)(_campaign.Map.Width * CellSize);
-            camera.LimitBottom = (int)((_campaign.Map.Height + 3f) * CellSize);
 
             WorldMapCanvas mini = GetNode<WorldMapCanvas>("%MiniMap");
             mini.Map = _campaign.Map;
@@ -91,6 +77,7 @@ namespace Tracefinder.UI
             _recruitRow = new HFlowContainer { Name = "RecruitRow" };
             GetNode<VBoxContainer>("Hud/Root/SitePanel/Body/Box").AddChild(_recruitRow);
             BuildQuestControls(info);
+            SetUpCamera();
 
             Refresh();
             ShowNews();
@@ -129,12 +116,10 @@ namespace Tracefinder.UI
             if (_leaving || _campaign == null)
                 return;
 
-            Vector2 moved = _player.Position - _lastValid;
-            if (moved.LengthSquared() > 0.01f)
-                _token.Rotation = moved.Angle() + Mathf.Pi / 2;
-
+            FollowRoute((float)delta);
             _player.Position = KeepOnLand(_player.Position);
             _lastValid = _player.Position;
+            _map.MoveParty(_player.Position, (float)delta);
 
             int x = Mathf.FloorToInt(_player.Position.X / CellSize);
             int y = Mathf.FloorToInt(_player.Position.Y / CellSize);
@@ -148,7 +133,8 @@ namespace Tracefinder.UI
                 StartFight(ambush);
                 return;
             }
-            _message.Text = "";
+            if (_route.Count == 0)
+                _message.Text = "";
             Refresh();
             ShowNews();
         }
@@ -171,7 +157,11 @@ namespace Tracefinder.UI
         {
             CampaignStorage.Save();
             GameSession.PendingPlan = plan;
-            Leave("res://scenes/Encounter.tscn");
+            StopRoute();
+            if (WorldArt.Headless)
+                Leave("res://scenes/Encounter.tscn");
+            else
+                DiveIntoFight();
         }
 
         private void OnCamp()
@@ -285,7 +275,7 @@ namespace Tracefinder.UI
             GetNode<Button>("%CampButton").Disabled = site?.Kind == SiteKind.Town;
             GetNode<Button>("%TreatButton").Disabled = !_campaign.CanTreatWounds;
             GetNode<WorldMapCanvas>("%MiniMap").QueueRedraw();
-            GetNode<ExplorationMap>("MapLayer").QueueRedraw();
+            RefreshFigures();
             RefreshSitePanel(site);
             RefreshCompanions();
             RefreshQuests(site);

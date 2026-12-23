@@ -11,7 +11,7 @@ namespace Tracefinder.Art
         public static TileScene Build(Location location)
         {
             BattleGrid grid = location.Grid;
-            TileScene scene = new(grid.Width, grid.Height, location.Seed) { CliffTop = location.Biome == Biome.Mountains ? Ground.Rock : Ground.Grass };
+            TileScene scene = new(grid.Width, grid.Height, location.Seed) { CliffTop = location.Climate != Climate.Temperate ? Soil(location) : location.Biome == Biome.Mountains ? Ground.Rock : Ground.Grass };
             foreach (GridPos pos in grid.AllCells())
                 scene[pos.X, pos.Y] = GroundFor(location, pos);
             foreach (MapRoom room in location.Rooms ?? [])
@@ -28,11 +28,24 @@ namespace Tracefinder.Art
         private static bool InRoom(Location location, GridPos pos) => location.Rooms != null
             && location.Rooms.Any(r => pos.X >= r.X && pos.Y >= r.Y && pos.X < r.X + r.Width && pos.Y < r.Y + r.Height);
 
+        private static Ground Soil(Location location) => location.Climate switch
+        {
+            Climate.Snow => Ground.Snow,
+            Climate.Desert => Ground.Sand,
+            Climate.Swamp => Ground.Marsh,
+            _ => Ground.Grass
+        };
+
         private static Ground GroundFor(Location location, GridPos pos)
         {
             TerrainType terrain = location.Grid[pos];
             if (terrain == TerrainType.Water)
                 return Ground.Water;
+            // Przez rzekę prowadzi most, gdy jest droga, a inaczej bród
+            if (location.Crossing?.Contains(pos) == true)
+                return location.Road.Count > 0 ? Ground.Bridge : Ground.Sand;
+            if (location.Road?.Contains(pos) == true && terrain == TerrainType.Floor)
+                return Ground.Path;
             if (location.Style != MapStyle.Outdoor)
                 return terrain == TerrainType.Wall ? Ground.Wall : location.Style == MapStyle.Hall ? Ground.Wood : InRoom(location, pos) ? Ground.Stone : Ground.Keep;
             if (terrain == TerrainType.Wall)
@@ -41,7 +54,9 @@ namespace Tracefinder.Art
                 return Ground.Wood;
             double patch = PixelCanvas.Noise(pos.X / 4.0, pos.Y / 4.0, location.Seed & 0xffff);
             if (terrain == TerrainType.Difficult)
-                return location.Biome == Biome.Mountains ? Ground.Path : Ground.Mud;
+                return location.Climate == Climate.Desert ? Ground.Rock : location.Biome == Biome.Mountains ? Ground.Path : Ground.Mud;
+            if (location.Climate != Climate.Temperate && patch < 0.7)
+                return location.Biome == Biome.Mountains && patch < 0.4 ? Ground.Rock : Soil(location);
             return location.Biome switch
             {
                 Biome.Mountains => patch > 0.62 ? Ground.Path : Ground.Rock,
@@ -83,6 +98,10 @@ namespace Tracefinder.Art
                 case TerrainType.Pillar:
                     Add(location.Biome switch
                     {
+                        Biome.Forest or Biome.Plains when location.Climate == Climate.Snow => Pick("snowpine", "snowpine", "pine", "snowpine", "rock"),
+                        Biome.Forest or Biome.Plains when location.Climate == Climate.Desert => Pick("rock", "deadtree", "pine", "rock"),
+                        Biome.Forest or Biome.Plains when location.Climate == Climate.Swamp => Pick("deadtree", "tree", "deadtree", "stump"),
+                        Biome.Mountains when location.Climate == Climate.Snow => Pick("rock", "rock", "snowpine"),
                         Biome.Forest => Pick("tree", "tree", "pine", "tree", "autumn", "pine"),
                         Biome.Mountains => Pick("rock", "rock", "pine"),
                         Biome.Settlement => Pick("barrel", "crate", "well", "barrel", "cart"),
@@ -94,7 +113,7 @@ namespace Tracefinder.Art
                     break;
                 case TerrainType.Difficult:
                     if (roll < 0.75)
-                        Add(location.Biome == Biome.Mountains ? "pebbles" : location.Biome == Biome.Forest ? Pick("fern", "bush", "mushrooms", "stump") : Pick("reeds", "tuft", "bush"), 0.8);
+                        Add(location.Climate is Climate.Snow or Climate.Desert ? Pick("pebbles", "pebbles", "pebbles", "stump", "bones") : location.Biome == Biome.Mountains ? "pebbles" : location.Biome == Biome.Forest ? Pick("fern", "bush", "mushrooms", "stump") : Pick("reeds", "tuft", "bush"), 0.8);
                     break;
                 case TerrainType.Water:
                     if (roll < 0.12)

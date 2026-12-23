@@ -36,6 +36,10 @@ namespace Tracefinder.Art
             "lamp" or "well" or "column" or "statue" => (9, 4),
             "barrel" or "crate" or "stump" or "table" or "bed" or "crystal" => (9, 3),
             "cart" or "tent" => (22, 6),
+            "house" => (24, 6),
+            "tower" => (15, 5),
+            "inn" => (40, 8),
+            "nest" or "ogrekeep" or "darkkeep" => (48, 9),
             "campfire" or "hearth" => (0, 0),
             _ => (0, 0)
         };
@@ -80,6 +84,8 @@ namespace Tracefinder.Art
             "debris" => Debris(v),
             "bones" => Bones(),
             "crystal" => Crystal(v),
+            "house" or "inn" or "tower" or "nest" or "ogrekeep" or "darkkeep" => LandmarkPainter.Paint(kind, v),
+            _ when kind.StartsWith("mark_") => LandmarkPainter.Paint(kind, v),
             _ => Rock(v)
         };
 

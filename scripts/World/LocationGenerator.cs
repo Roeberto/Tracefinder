@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Tracefinder.Combat;
 
 namespace Tracefinder.World
@@ -13,7 +14,10 @@ namespace Tracefinder.World
 
     public readonly record struct MapRoom(int X, int Y, int Width, int Height);
 
-    public record Location(BattleGrid Grid, Biome Biome, int Seed, IReadOnlyList<GridPos> PartySpawns, IReadOnlyList<GridPos> EnemySpawns, MapStyle Style = MapStyle.Outdoor, IReadOnlyList<MapRoom> Rooms = null, IReadOnlyList<GridPos> Hearths = null);
+    // To, co na mapie świata przechodzi przez pole i ma być widać w walce
+    public sealed record Surroundings(Climate Climate = Climate.Temperate, bool Road = false, bool River = false);
+
+    public record Location(BattleGrid Grid, Biome Biome, int Seed, IReadOnlyList<GridPos> PartySpawns, IReadOnlyList<GridPos> EnemySpawns, MapStyle Style = MapStyle.Outdoor, IReadOnlyList<MapRoom> Rooms = null, IReadOnlyList<GridPos> Hearths = null, Climate Climate = Climate.Temperate, IReadOnlySet<GridPos> Road = null, IReadOnlySet<GridPos> Crossing = null);
 
     public static class LocationGenerator
     {
@@ -26,7 +30,7 @@ namespace Tracefinder.World
         private static List<MapRoom> _roomsStorage;
         private static List<MapRoom> _rooms => _roomsStorage ??= new List<MapRoom>();
 
-        public static Location Generate(int worldSeed, int worldX, int worldY, Biome biome, int width = DefaultWidth, int height = DefaultHeight)
+        public static Location Generate(int worldSeed, int worldX, int worldY, Biome biome, int width = DefaultWidth, int height = DefaultHeight, Surroundings around = null)
         {
             int seed = WorldMap.LocationSeed(worldSeed, worldX, worldY);
             Random random = new(seed);
@@ -58,9 +62,55 @@ namespace Tracefinder.World
                     throw new ArgumentException($"Unknown biome: {biome}");
             }
 
+            around ??= new Surroundings();
+            HashSet<GridPos> river = around.River ? DigRiver(grid, random) : new HashSet<GridPos>();
+            HashSet<GridPos> road = around.Road || around.River ? LayRoad(grid, random, river, around.Road) : new HashSet<GridPos>();
             ClearSpawnZones(grid);
             ConnectSpawnZones(grid, random);
-            return new Location(grid, biome, seed, Spawns(grid, 1), Spawns(grid, width - 2), MapStyle.Outdoor, _rooms.ToArray());
+            HashSet<GridPos> crossing = new(river.Where(p => grid[p] != TerrainType.Water));
+            return new Location(grid, biome, seed, Spawns(grid, 1), Spawns(grid, width - 2), MapStyle.Outdoor, _rooms.ToArray(), null, around.Climate, road, crossing);
+        }
+
+        // Rzeka płynie z góry na dół między stronami, szeroka na dwa pola
+        private static HashSet<GridPos> DigRiver(BattleGrid grid, Random random)
+        {
+            HashSet<GridPos> river = new();
+            int x = random.Next(grid.Width / 2 - 3, grid.Width / 2 + 2);
+            for (int y = 0; y < grid.Height; y++)
+            {
+                for (int i = 0; i < 2; i++)
+                    river.Add(new GridPos(x + i, y));
+                // Przy przeprawie koryto jest proste, żeby most miał równe brzegi
+                if (Math.Abs(y - grid.Height / 2) > 4 && random.Next(2) == 0)
+                    x = Math.Clamp(x + random.Next(-1, 2), SpawnZoneColumns + 2, grid.Width - SpawnZoneColumns - 4);
+            }
+            foreach (GridPos pos in river)
+                grid[pos] = TerrainType.Water;
+            return river;
+        }
+
+        // Gościniec w poprzek mapy, szeroki na dwa pola. Bez drogi zostaje samo przejście przez rzekę: bród w trudnym terenie.
+        private static HashSet<GridPos> LayRoad(BattleGrid grid, Random random, HashSet<GridPos> river, bool paved)
+        {
+            HashSet<GridPos> road = new();
+            int y = random.Next(grid.Height / 2 - 3, grid.Height / 2 + 2);
+            for (int x = 0; x < grid.Width; x++)
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    GridPos pos = new(x, y + i);
+                    if (!paved && !river.Contains(pos))
+                        continue;
+                    grid[pos] = paved ? TerrainType.Floor : TerrainType.Difficult;
+                    if (paved)
+                        road.Add(pos);
+                }
+                // Most jest prosty, więc droga skręca tylko z dala od wody
+                bool bank = river.Contains(new GridPos(x, y)) || river.Contains(new GridPos(x + 1, y)) || river.Contains(new GridPos(x + 2, y));
+                if (paved && !bank && random.Next(4) == 0)
+                    y = Math.Clamp(y + random.Next(-1, 2), 2, grid.Height - 4);
+            }
+            return road;
         }
 
         // Wnętrze: wielka sala z rzędami izb u góry i na dole. Strony startowe to wolne pasy po obu krańcach sali.

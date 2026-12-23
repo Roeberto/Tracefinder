@@ -152,7 +152,7 @@ namespace Tracefinder.World
             return ground switch
             {
                 GmGround.Hall or GmGround.Keep => LocationGenerator.GenerateInterior(WorldMap.LocationSeed(Seed, X, Y), Map[X, Y], ground == GmGround.Hall ? MapStyle.Hall : MapStyle.Keep),
-                _ => LocationGenerator.Generate(Seed, X, Y, Enum.Parse<Biome>(ground.ToString()))
+                _ => LocationGenerator.Generate(Seed, X, Y, Enum.Parse<Biome>(ground.ToString()), around: new Surroundings(Geography.ClimateOf(X, Y)))
             };
         }
 
