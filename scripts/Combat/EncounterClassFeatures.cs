@@ -53,10 +53,11 @@ namespace Tracefinder.Combat
         private Check.Result AbilitySave(Combatant source, Combatant target, SaveType save, int dc, bool incapacitation = false, params string[] against)
         {
             Talisman medallion = BraceAgainstFear(target, save, against.Contains("fear"));
-            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0), dc);
+            Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0) + TrapSense(source, target), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = Steadied(medallion, roll);
-            roll = UpgradeSave(target, save, roll, false);
+            roll = UpgradeSave(target, save, roll, against.Contains("fear"));
+            Embolden(target, save, roll, against.Contains("fear"));
             if (incapacitation && target.Level > source.Level)
                 roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
             return roll;
@@ -92,7 +93,7 @@ namespace Tracefinder.Combat
             bool leavesStance = false;
             roll = NudgeFate(unit, roll);
             string name = unit.Knows("Charmed Life") ? "Charmed Life" : againstSpell && unit.Knows("Divine Grace") ? "Divine Grace"
-                : save == SaveType.Reflex && unit.Knows("Nimble Roll") ? "Nimble Roll" : null;
+                : save == SaveType.Reflex && unit.Knows("Nimble Roll") ? "Nimble Roll" : save == SaveType.Reflex && unit.Knows("Flashy Roll") ? "Flashy Roll" : null;
             if (name == null && save == SaveType.Reflex && unit.Stance != null && unit.Knows("Prevailing Position"))
                 (name, leavesStance) = ("Prevailing Position", true);
             if (name == null || !CanReact(unit, evenRestrained: true))
@@ -154,6 +155,11 @@ namespace Tracefinder.Combat
                 foreach (string type in RagingResistances(unit))
                     rage.Modifiers.Add(new EffectModifier("res", [type], resisted));
             }
+            if (unit.Knows("Adrenaline Rush"))
+                rage.Modifiers.Add(new EffectModifier("mod", ["escape"], 1, "status"));
+            if (unit.Knows("Draconic Arrogance"))
+                rage.Modifiers.Add(new EffectModifier("mod", ["saves.emotion"], 2, "status"));
+            unit.Memory.UsedThisFight.Remove("Share Rage");
             unit.AddEffect(rage);
             string healed = "";
             if (unit.Knows("Superstition Instinct") && unit.Memory.UsedThisFight.Add("superstition"))
@@ -231,6 +237,10 @@ namespace Tracefinder.Combat
                 actions.UnionWith(["Feint", "Create a Diversion"]);
             if (unit.Knows("Gymnast"))
                 actions.UnionWith(["Grapple", "Reposition", "Shove", "Trip"]);
+            if (unit.Knows("Disarming Flair"))
+                actions.Add("Disarm");
+            if (unit.Knows("Vexing Tumble"))
+                actions.Add("Vexing Tumble");
             if (unit.Knows("Rascal"))
                 actions.Add("Dirty Trick");
             if (unit.Knows("Wit"))
@@ -297,9 +307,12 @@ namespace Tracefinder.Combat
         }
 
         // Outwit daje zdobyczy łowcy gorsze ataki na niego
-        private static int ArmorAgainst(Combatant attacker, Combatant target)
+        private int ArmorAgainst(Combatant attacker, Combatant target)
         {
             int read = target.Memory.ReadFoe == attacker ? target.Memory.ReadBonus : 0;
+            if (target.Effects.Any(e => e.Name == WardenName && e.Source == attacker))
+                read = Math.Max(read, 2);
+            read = Math.Max(read, TrapSense(attacker, target));
             if (target.Memory.Prey != attacker || !target.Knows("Outwit"))
                 return read;
             return target.Knows("Masterful Hunter (Outwit)") ? Math.Max(read, 2) : Math.Max(read, 1);
@@ -327,6 +340,7 @@ namespace Tracefinder.Combat
             // Twin: druga taka sama broń w tej samej turze bije mocniej
             if (weapon.HasTrait<TwinTrait>() && attacker.Memory.StruckWith.Any(w => w != strike.Carried && w.Template == weapon))
                 bonus += weaponDice;
+            bonus += Math.Max(MartialDamage(attacker, target) - attacker.CircumstanceBonus("damage"), 0);
             typed.AddRange(RuneDamage(attacker, strike, target, result.Ammo));
             bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
@@ -364,7 +378,7 @@ namespace Tracefinder.Combat
                     extras += " Precision.";
                 }
             }
-            if (player.Knows("Precise Strike") && IsPreciseWeapon(weapon, result.Thrown))
+            if (player.Knows("Precise Strike") && (IsPreciseWeapon(weapon, result.Thrown) || FliesTrue(player, target, weapon, result.Thrown)))
                 bonus += PreciseStrikeDamage(player, spec.IsFinisher);
             if (stratagem && player.Knows("Strategic Strike"))
             {
@@ -385,7 +399,9 @@ namespace Tracefinder.Combat
             RemoveWhere(attacker, e => e.EndsAfterOwnStrike && e.Source == target);
             attacker.Memory.AttackedThisTurn.Add(target);
             attacker.Memory.LastStrike = result;
-            extras += PrickAttacker(attacker, target);
+            extras += PrickAttacker(attacker, target) + AnswerInvitation(attacker, target, result);
+            RemoveWhere(target, e => e.Name == WardenName && e.Source == attacker);
+            RemoveWhere(attacker, e => e.Name == AntagonizeName && e.Source == target);
             if (strike.Carried != null)
                 attacker.Memory.StruckWith.Add(strike.Carried);
             extras += WeaponPoisonAfter(attacker, target, strike, result) + AmmoAfterShot(attacker, target, strike, result) + RevealByOil(attacker, target, result);
@@ -402,9 +418,11 @@ namespace Tracefinder.Combat
                 OfferSidestep(attacker, target, strike, spec);
                 if (target.Knows("Extravagant Parry") && target.Effects.Any(e => e.Name == "Extravagant Parry"))
                     GainPanache(target, true);
+                if (result.Degree == DegreeOfSuccess.CriticalFailure && target is PlayerCombatant { HasBuckler: true, ShieldRaised: true } && target.Knows("Elegant Buckler"))
+                    GainPanache(target, true);
                 bool fumbled = result.Degree == DegreeOfSuccess.CriticalFailure && melee;
                 if (fumbled && target.Knows("Opportune Riposte"))
-                    _pending.Enqueue(() => { if (ReactionStrike(target, attacker, "Opportune Riposte") is { Hit: true }) GainPanache(target); });
+                    _pending.Enqueue(() => Riposte(target, attacker));
                 else if (fumbled && target.Knows("Twin Riposte") && target.Effects.Any(e => e.Name == "Twin Parry"))
                     _pending.Enqueue(() => ReactionStrike(target, attacker, "Twin Riposte"));
                 else if (fumbled && target.Knows("Dueling Riposte") && target.Effects.Any(e => e.Name == "Dueling Parry"))
@@ -428,6 +446,8 @@ namespace Tracefinder.Combat
                 attacker.Actions.GrantFreeStep();
                 extras += " Clever Gambit: darmowy krok.";
             }
+            if (critical)
+                OfferTangle(attacker, target);
             if (critical && strike.Weapon.Name == "Tiger Claw")
                 Bleed(target, "1d4");
             if (critical && (HasCriticalSpecialization(attacker, target, strike, result) || strike.RuneSource != null && Trigger(attacker, "claw", strike.RuneSource) != null))
@@ -443,10 +463,11 @@ namespace Tracefinder.Combat
                 return;
             if (attacker.Knows("Cleave") && attacker.IsRaging)
             {
+                bool chained = _cleaving == attacker && attacker.Knows("Great Cleave");
                 Combatant next = _order.FirstOrDefault(c => c.Side != attacker.Side && !c.IsOut && BattleGrid.DistanceFeet(c, fallen) <= 5 && ReadyMeleeStrike(attacker, c) != null);
                 if (next != null)
                 {
-                    _pending.Enqueue(() => ReactionStrike(attacker, next, "Cleave"));
+                    _pending.Enqueue(() => CleaveInto(attacker, next, chained));
                     return;
                 }
             }

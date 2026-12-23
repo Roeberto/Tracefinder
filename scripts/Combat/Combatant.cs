@@ -203,7 +203,10 @@ namespace Tracefinder.Combat
         public int SaveBonus(SaveType save, params string[] against)
         {
             string name = save.ToString().ToLowerInvariant();
-            return BaseSaveBonus(save) + InnateSaveBonus(against) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
+            // Reflexive Shield: podniesiona tarcza pomaga też w rzucie na Reflex
+            int shielded = save == SaveType.Reflex && ShieldRaised && HasShield && Knows("Reflexive Shield")
+                ? Math.Max(ShieldAcBonus - Math.Max(CircumstanceBonus("saves"), CircumstanceBonus("reflex")), 0) : 0;
+            return shielded + BaseSaveBonus(save) + InnateSaveBonus(against) + Bonus(["saves", name, .. against.Select(a => "saves." + a)]);
         }
 
         private static bool IsRangedAttack(StrikeOption strike, bool thrown) => thrown || strike.Weapon.Kind == WeaponKind.Ranged;
@@ -482,7 +485,8 @@ namespace Tracefinder.Combat
         public override bool HasReactiveStrike => _core.Build(_classStats).Has("Reactive Strike");
         public override bool HasShieldBlock => _core.Build(_classStats).Has("Shield Block");
         public override bool HasShield => _core.ShieldUsable && _core.ShieldInHand;
-        public override int ShieldAcBonus => _core.Shield?.AcBonus ?? 0;
+        public override int ShieldAcBonus => (_core.Shield?.AcBonus ?? 0) + (HasBuckler && Knows("Elegant Buckler") ? 1 : 0);
+        public bool HasBuckler => HasShield && _core.Shield?.Name.Contains("Buckler") == true;
         public override int ShieldHardness => _core.ShieldHardness;
         public override bool HasViciousSwing => _core.HasFeat(FeatList.ViciousSwing);
         public override bool HasNimbleDodge => _core.HasFeat(FeatList.NimbleDodge);

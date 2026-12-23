@@ -27,7 +27,10 @@ namespace Tracefinder.Combat
             new("Ironblood Stance", Make("Iron Sweep", Dice.DiceSize.D8, WeaponDamageType.Bludgeoning, Trait.Nonlethal, Trait.Parry, Trait.Sweep, Trait.Unarmed)),
             new("Tangled Forest Stance", Make("Lashing Branch", Dice.DiceSize.D8, WeaponDamageType.Slashing, Trait.Agile, Trait.Finesse, Trait.Nonlethal, Trait.Unarmed)),
             new("Point Blank Stance", NeedsNoArmor: false),
-            new("Disruptive Stance", NeedsNoArmor: false)
+            new("Disruptive Stance", NeedsNoArmor: false),
+            new("Disarming Stance", NeedsNoArmor: false),
+            new("Mobile Shot Stance", NeedsNoArmor: false),
+            new("Buckler Dance", NeedsNoArmor: false)
         ];
 
         // Ataki zwierząt z Animal Instinct. Sieć pająka pominięta, bo nie zadaje obrażeń.

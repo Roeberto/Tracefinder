@@ -606,6 +606,8 @@ namespace Tracefinder.Combat
                 ActiveEffect lesson = new() { Name = "Monster Hunter", Source = ranger, End = EffectEnd.SourceTurnStart, Turns = 10, SingleUse = true };
                 lesson.Modifiers.Add(new EffectModifier("mod", ["attack"], 1, "circumstance"));
                 ally.AddEffect(lesson);
+                if (ranger.Knows("Monster Warden"))
+                    ally.AddEffect(new ActiveEffect { Name = WardenName, Source = prey, End = EffectEnd.Never });
             }
             return " Monster Hunter: drużyna ma +1 do następnego ataku.";
         }

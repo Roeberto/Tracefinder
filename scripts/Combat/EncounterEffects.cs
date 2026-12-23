@@ -188,6 +188,14 @@ namespace Tracefinder.Combat
         {
             if (attacker.HasModifier("truesight") && !attacker.Has(Condition.Blinded) && !target.IsHiddenFrom(attacker))
                 return attacker.Has(Condition.Dazzled) ? ConcealedDc : 0;
+            // Supernatural Senses: w szale węch pomaga trafić to, czego nie widać
+            if (attacker.IsRaging && attacker.Knows("Supernatural Senses") && !target.HasModifier(BeaconKind))
+                return SightDc(attacker, target) switch { ConcealedDc => 3, HiddenDc => 9, int dc => dc };
+            return SightDc(attacker, target);
+        }
+
+        private int SightDc(Combatant attacker, Combatant target)
+        {
             bool seesInvisible = attacker.HasModifier("see");
             // Cat's Eye Elixir: do 30 stóp ukryty jest tylko niewyraźny, a częściowo ukryty zwyczajnie widoczny
             // Blind-Fight działa tak samo, ale na każdą odległość

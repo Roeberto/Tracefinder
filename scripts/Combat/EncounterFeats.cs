@@ -26,7 +26,7 @@ namespace Tracefinder.Combat
     {
         private const string CurseName = "Klątwa wyroczni";
         private static readonly string[] EnergyTypes = ["acid", "cold", "electricity", "fire", "force", "sonic", "vitality", "void"];
-        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature"];
+        private static readonly string[] RageBound = ["Spirits' Interference", "Giant's Stature", InviteName];
         private static readonly Spell RageBreath = new() { Name = "Dragon's Rage Breath", Area = new SpellArea { Shape = "cone", Feet = 30 } };
 
         // ---------- katalog ----------

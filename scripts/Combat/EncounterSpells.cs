@@ -328,7 +328,7 @@ namespace Tracefinder.Combat
                 return new ActionResult(false, $"{spell.Name} nie ma działania w walce.");
             if (cost < spell.MinActions || cost > spell.MaxActions)
                 return new ActionResult(false, "To zaklęcie kosztuje inną liczbę akcji.");
-            if (caster.IsRaging && spell.Traits.Contains("concentrate"))
+            if (caster.IsRaging && !caster.HasModifier(ClarityKind) && spell.Traits.Contains("concentrate"))
                 return new ActionResult(false, "W szale nie można rzucać zaklęć wymagających skupienia.");
             if (caster.UsedHex && spell.IsHex)
                 return new ActionResult(false, "W jednej turze można rzucić tylko jeden heks.");
@@ -576,7 +576,7 @@ namespace Tracefinder.Combat
         private Check.Result RollSave(Combatant unit, SaveType save, int dc, Spell spell, int rank, int bonus = 0)
         {
             bool mental = spell?.Traits.Contains("mental") == true;
-            List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear")];
+            List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear" or "emotion")];
             if (spell?.Basic > 0 && save == SaveType.Reflex)
                 bonus += BulwarkBonus(unit);
             bonus += SpellSaveModifier(unit, spell) + GearSaveBonus(unit, save, spell);
@@ -585,6 +585,7 @@ namespace Tracefinder.Combat
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
             roll = TrySaveReaction(unit, roll, spell != null, save);
             roll = UpgradeSave(unit, save, roll, spell?.Traits.Contains("fear") == true);
+            Embolden(unit, save, roll, spell?.Traits.Contains("fear") == true);
             // Serene Mutagen od stopnia Greater
             if (mental && roll.Degree == DegreeOfSuccess.Success && unit.ModifiersOf("upgrade").Any(m => m.Stats.Contains("mental")))
                 roll = roll with { Degree = DegreeOfSuccess.CriticalSuccess };
@@ -599,7 +600,7 @@ namespace Tracefinder.Combat
         {
             Spell spell = cast.Spell;
             int cover = cast.InArea ? AreaCoverBonus(spell.AreaAt(cast.Rank, cast.Actions)?.Shape is "cone" or "line" ? cast.Caster.Position : cast.Point, unit, spell.Save, cast.Caster) : 0;
-            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover);
+            Check.Result roll = RollSave(unit, spell.Save, cast.Dc, spell, cast.Rank, cover + TrapSense(cast.Caster, unit));
             cast.LastSaveCritical = roll.Degree == DegreeOfSuccess.CriticalSuccess;
             List<string> texts = new();
             SpellOutcome outcome = OutcomeFor(spell, roll.Degree);
@@ -941,6 +942,8 @@ namespace Tracefinder.Combat
                 "nimble" => "nie zważa na trudny teren",
                 "fullsneak" => "skrada się z pełną szybkością",
                 "resdown" => $"odporności mniejsze o {modifier.Value}",
+                ClarityKind => "może się skupić mimo szału",
+                AimKind => "następny rzut bronią omija zasłonę",
                 "leap" => "skacze na 30 stóp",
                 "truesight" => "widzi rzeczy takimi, jakie są",
                 "salve" => $"pierwszy cios fizyczny słabszy o {modifier.Value}",

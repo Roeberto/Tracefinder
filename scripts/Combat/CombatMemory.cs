@@ -27,7 +27,7 @@ namespace Tracefinder.Combat
     }
 
     // Czym ten Strike różni się od zwykłego
-    public sealed class StrikeSpec
+    public sealed record StrikeSpec
     {
         public static readonly StrikeSpec Plain = new();
 
@@ -38,6 +38,7 @@ namespace Tracefinder.Combat
         public bool SeesConcealed { get; init; }
         public bool IgnoresLesserCover { get; init; }
         public bool IgnoresCover { get; init; }
+        public bool IgnoresRange { get; init; } // drugi i trzeci przedział zasięgu bez kary
         public bool IsFinisher { get; init; }
         public bool IsReaction { get; init; }
         // Drugi cios z pary: odporność i słabość liczą się raz dla sumy obrażeń
@@ -84,6 +85,9 @@ namespace Tracefinder.Combat
         public StrikeResult LastStrike { get; set; }
         public int PreyHits { get; set; }
         public HashSet<string> UsedThisTurn { get; } = new();
+        public HashSet<Combatant> Evaded { get; } = new(); // wrogowie, których reakcji ten ruch nie wyzwala
+        public bool SpareReactive { get; set; } // Tactical Reflexes: druga reakcja, tylko na Reactive Strike
+        public bool SpareRiposte { get; set; } // Reflexive Riposte
 
         // ---------- do następnej własnej tury ----------
         public Combatant AidTarget { get; set; }

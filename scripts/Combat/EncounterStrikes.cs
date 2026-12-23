@@ -40,7 +40,7 @@ namespace Tracefinder.Combat
                 attacker.Actions.UseMainAction(cost);
             StrikeSpec spec = new() { ExtraDice = viciousSwing ? ViciousSwingDice(attacker.Level) : 0, UseHeroPoint = useHeroPoint };
             StrikeResult result = MakeStrike(attacker, target, strike, spec, damageType);
-            if (viciousSwing)
+            if (viciousSwing && !(attacker.Knows("Furious Focus") && Fits(StrikeNeed.TwoHanded, attacker, strike)))
                 RegisterAttack(attacker);
             attacker.Memory.LastAction = "Strike";
             return FinishStrike(attacker, result);
@@ -95,18 +95,21 @@ namespace Tracefinder.Combat
                 if (drawn != target && StrikeReach(attacker, drawn, strike).Refusal == null)
                     target = drawn;
             }
+            spec = TakeAim(attacker, target, spec, thrown || ranged && weapon.HasTrait<ThrownTrait>());
             WeaponDamageType type = damageType ?? strike.Carried?.CurrentDamageType ?? weapon.DamageType;
             int distance = BattleGrid.DistanceFeet(attacker, target);
             int before = spec.AttacksBefore ?? attacker.Actions.AttacksThisTurn;
             ChargeWeapon(attacker, target, strike, spec, before);
             if (weapon == ShotSpine)
                 (attacker as PlayerCombatant)?.Core.UseToday(SpinesKey);
-            int bonus = attacker.AttackBonus(strike, thrown) + PenaltyFor(attacker, target, weapon.HasTrait<AgileTrait>(), before);
+            int bonus = attacker.AttackBonus(strike, thrown) + FinisherPenalty(attacker, target, weapon.HasTrait<AgileTrait>(), before, spec);
             if (ranged || thrown)
             {
                 // Hunt Prey: strzał w drugim przedziale zasięgu bez kary
                 int range = AttackRules.RangePenalty(increment, distance);
                 if (attacker.Memory.Prey == target && range == -2)
+                    range = 0;
+                if (spec.IgnoresRange && range >= -4)
                     range = 0;
                 if (thrown && attacker.Knows("Far Throw"))
                     range /= 2;
@@ -117,7 +120,7 @@ namespace Tracefinder.Combat
                 RegisterAttack(attacker);
             StrikeResult result = new() { Target = target, Strike = strike, Thrown = thrown };
             // Strzał w zasięgu wroga prowokuje Reactive Strike, ale krytyk go nie przerywa
-            if ((ranged || thrown) && !spec.IsReaction && TriggerReactiveStrikes(attacker) == ReactiveStrikeOutcome.UnitFell)
+            if ((ranged || thrown) && !spec.IsReaction && attacker.Stance?.Feat != "Mobile Shot Stance" && TriggerReactiveStrikes(attacker) == ReactiveStrikeOutcome.UnitFell)
             {
                 result.Summary = $"{attacker.Name} pada, zanim zdąży zaatakować.";
                 return result;
@@ -144,7 +147,7 @@ namespace Tracefinder.Combat
                 (attacker as MonsterCombatant)?.SpendThrownAmmo();
             }
 
-            string prevented = FailsSanctuary(attacker, target) ?? (spec.SeesConcealed ? null : FailsConcealment(attacker, target));
+            string prevented = FailsSanctuary(attacker, target) ?? (spec.SeesConcealed || !ranged && !thrown && attacker.IsRaging && attacker.Knows("Instinctive Strike") && distance <= ScentFeet ? null : FailsConcealment(attacker, target));
             if (prevented == null && (ranged || thrown) && target.IsRaging && target.HasModifier("interference") && Dice.Roll(Dice.DiceSize.D20, 1) < 5)
                 prevented = $"Duchy odchylają atak {attacker.Name} na {target.Name}.";
             if (prevented != null)
@@ -289,6 +292,7 @@ namespace Tracefinder.Combat
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
                 roll = roll with { Degree = DegreeOfSuccess.Success };
             roll = TryDefensiveReaction(attacker, target, strike, thrown, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
+            roll = DeflectForAlly(attacker, target, roll, circumstance + target.CircumstanceBonus("ac"), ref extras);
             result.Roll = roll;
             result.OffGuard = offGuard;
 
@@ -389,6 +393,7 @@ namespace Tracefinder.Combat
                 ("Flashy Dodge", 2, target.Knows("Flashy Dodge")),
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
+                ("Cut From the Air", 4, ranged && strike.EnergyType == null && target.Knows("Cut From the Air") && CanCut(target) && !IsOffGuardAgainst(attacker, target, strike, thrown)),
                 (BracersName, 2, ranged && roll.Degree == DegreeOfSuccess.Success && BracersReady(target)),
                 ("tarcza", target.ShieldAcBonus, canShield)
             ];
@@ -409,6 +414,8 @@ namespace Tracefinder.Combat
                     return withBonus;
                 }
                 extras += $" {target.Name} unika dzięki {name}.";
+                if (name == "Deflect Projectile" && target.Knows("Projectile Snatching"))
+                    _pending.Enqueue(() => ThrowBack(target, attacker, strike));
                 if (name == BracersName)
                     SpendBracers(target);
                 if (name == "Prevailing Position")
@@ -457,6 +464,7 @@ namespace Tracefinder.Combat
             int reduced = Math.Max(amount - target.ShieldHardness - bonus, 0);
             if (target is PlayerCombatant player)
                 StrikeShield(player, attacker, reduced);
+            OfferAggressiveBlock(target, attacker);
             extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń{(target == struck ? "" : $", osłaniając {struck.Name}")}." + PetrifyAttacker(target, attacker, melee);
             return reduced;
         }
@@ -579,9 +587,9 @@ namespace Tracefinder.Combat
             _runningPending = false;
         }
 
-        private static bool CanReact(Combatant unit, bool evenRestrained = false)
+        private static bool CanReact(Combatant unit, bool evenRestrained = false, bool spare = false)
         {
-            return !unit.IsOut && (evenRestrained || !unit.IsRestrained) && !unit.CannotReact && !unit.IsPacified && !unit.Memory.Delayed && unit.Actions.Reaction > 0;
+            return !unit.IsOut && (evenRestrained || !unit.IsRestrained) && !unit.CannotReact && !unit.IsPacified && !unit.Memory.Delayed && (spare || unit.Actions.Reaction > 0);
         }
 
         // Strike wręcz w ramach reakcji: bez MAP i bez wpływu na nią. free: reakcja jest już zużyta albo niepotrzebna.
@@ -590,9 +598,9 @@ namespace Tracefinder.Combat
             if (foe.IsOut || unit.IsOut || State != EncounterState.InProgress || !free && !CanReact(unit))
                 return null;
             StrikeOption melee = ReadyMeleeStrike(unit, foe);
-            // Snap Shot: strzał w sąsiada zamiast ciosu
-            if (melee == null && unit.Knows("Snap Shot") && BattleGrid.DistanceFeet(unit, foe) <= 5)
-                melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true });
+            // Snap Shot: strzał w sąsiada zamiast ciosu pięścią
+            if (melee?.Carried == null && (unit.Knows("Snap Shot") || name == "Reactive Strike" && unit.Stance?.Feat == "Mobile Shot Stance") && BattleGrid.DistanceFeet(unit, foe) <= 5)
+                melee = unit.Strikes.FirstOrDefault(s => s.Weapon.Kind == WeaponKind.Ranged && s.Carried is { CanFire: true }) ?? melee;
             if (melee == null)
                 return null;
             if (!free)
@@ -615,7 +623,7 @@ namespace Tracefinder.Combat
         {
             if (move && IsEntangled(mover))
                 return ReactiveStrikeOutcome.ActionInterrupted;
-            foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c) && !mover.IsHiddenFrom(c) && !IsCoiled(c, mover)).ToList())
+            foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c, spare: c.Memory.SpareReactive && c.HasReactiveStrike) && !mover.IsHiddenFrom(c) && !(move && mover.Memory.Evaded.Contains(c)) && !IsCoiled(c, mover)).ToList())
             {
                 bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;
                 bool prey = foe.Memory.Prey == mover && foe.Knows("Disrupt Prey") && (move || manipulate);
@@ -624,12 +632,19 @@ namespace Tracefinder.Combat
                     : prey ? "Disrupt Prey"
                     : (!concentrate || manipulate) && foe.Knows("Reflexive Courage") && foe.Effects.Any(e => e.Name == "Courageous Anthem") ? "Reflexive Courage" : null;
                 bool fang = (move || manipulate || !concentrate) && HasViperFang(foe, mover);
+                bool spare = name == "Reactive Strike" && foe.Memory.SpareReactive;
+                if (!spare && foe.Actions.Reaction <= 0)
+                    continue;
                 if (name == null && !fang)
                     continue;
                 StrikeSpec guarded = move && mover.Knows("Guarded Movement") ? new StrikeSpec { IsReaction = true, AttackModifier = -4 } : null;
-                StrikeResult result = fang ? ViperStrike(foe, mover) : ReactionStrike(foe, mover, name, guarded);
+                StrikeResult result = fang ? ViperStrike(foe, mover) : ReactionStrike(foe, mover, name, guarded, free: spare);
                 if (result == null)
                     continue;
+                if (spare && !fang)
+                    foe.Memory.SpareReactive = false;
+                if (name == "Reactive Strike" && result.Hit && foe.Knows("Disorienting Opening"))
+                    Afflict(mover, foe, "Disorienting Opening", Condition.OffGuard, 1, EffectEnd.SourceTurnStart, 1);
                 if (mover.IsOut || State != EncounterState.InProgress)
                     return ReactiveStrikeOutcome.UnitFell;
                 bool stops = manipulate || concentrate && disruptive || move && !fang && name is not ("Reactive Strike" or "Reflexive Courage");

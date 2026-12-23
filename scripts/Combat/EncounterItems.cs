@@ -577,6 +577,7 @@ namespace Tracefinder.Combat
         private ActionResult StrikeWithBoth(ActionContext c, bool sharedPenalty, bool secondOffGuard = false)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
+            _twinHits = false;
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, StrikeSpec.Plain);
             StrikeOption other = OtherHand(c.Unit, c.Strike);
             if (c.Unit.IsOut || other == null || StrikeRefusal(c.Unit, c.Target, other) != null)
@@ -588,6 +589,7 @@ namespace Tracefinder.Combat
                 OffGuard = secondOffGuard,
                 SkipsResistance = !secondOffGuard && first.HitForDamage
             });
+            _twinHits = first.HitForDamage && second.HitForDamage;
             return FinishPair(c, first, second);
         }
 
@@ -847,7 +849,7 @@ namespace Tracefinder.Combat
         [
             Feat("Double Slice", 2, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, true)),
             Feat("Twin Takedown", 1, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, false), flourish: true, prey: true),
-            Feat("Twin Feint", 2, StrikeNeed.TwoWeapons, c => c.Encounter.StrikeWithBoth(c, false, true)),
+            Feat("Twin Feint", 2, StrikeNeed.TwoWeapons, c => c.Encounter.TwinFeint(c)),
             Feat("Twin Parry", 1, StrikeNeed.TwoWeapons, c =>
             {
                 int bonus = HasParryWeapon(c.Unit) ? 2 : 1;

@@ -83,13 +83,13 @@ namespace Tracefinder.Combat
         }
 
         // Jeden rzut porównany z dwoma celami. Uproszczenie: obrażenia losują się dla każdego celu osobno.
-        private ActionResult StrikeBoth(ActionContext c, Combatant second, bool finisher)
+        private ActionResult StrikeBoth(ActionContext c, Combatant second, bool finisher, bool pierces = false)
         {
             int before = c.Unit.Actions.AttacksThisTurn;
             StrikeResult first = MakeStrike(c.Unit, c.Target, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher });
             StrikeResult next = null;
             if (first.Roll != null && !c.Unit.IsOut && second is { IsOut: false })
-                next = MakeStrike(c.Unit, second, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher, Natural = first.Roll.Natural });
+                next = MakeStrike(c.Unit, second, c.Strike, new StrikeSpec { AttacksBefore = before, IsFinisher = finisher, Natural = first.Roll.Natural, IgnoresLesserCover = pierces });
             else
                 RegisterAttack(c.Unit);
             return FinishPair(c, first, next, finisher ? EndFinisher(c.Unit, first) : "");
@@ -197,6 +197,11 @@ namespace Tracefinder.Combat
         {
             RemoveWhere(unit, e => e.Name == Combatant.PanacheName);
             unit.Memory.UsedFinisher = true;
+            if (result.Hit && result.Target.IsOut && unit.Knows("Finishing Follow-Through"))
+            {
+                GainPanache(unit);
+                return $" {unit.Name} zachowuje panache.";
+            }
             if (!result.Hit || result.Target.IsOut || !unit.Knows("Exemplary Finisher"))
                 return "";
             Combatant target = result.Target;
@@ -224,7 +229,7 @@ namespace Tracefinder.Combat
 
         private ActionResult Finisher(ActionContext c, Func<StrikeResult, string> after = null, bool halfOnMiss = false)
         {
-            StrikeSpec spec = new() { IsFinisher = true, DamageModifier = GymnastBonus(c), GlancingDamage = halfOnMiss ? PreciseStrikeDamage(c.Unit, true) / 2 : 0 };
+            StrikeSpec spec = new() { IsFinisher = true, DamageModifier = GymnastBonus(c), GlancingDamage = halfOnMiss ? PreciseStrikeDamage(c.Unit, true) / (c.Unit.Knows("Precise Finisher") ? 1 : 2) : 0 };
             return StrikeAction(c, spec, after, finisher: true);
         }
 
@@ -278,6 +283,8 @@ namespace Tracefinder.Combat
             ActionResult done = FinishStrike(c.Unit, result);
             if (result.HitForDamage && !c.Target.IsOut && !c.Unit.IsOut && State == EncounterState.InProgress)
             {
+                if (c.Unit.Knows("Crashing Slam") && FreeManeuverRefusal(ManeuverType.Trip, c.Target, WieldsTwoHanded(c.Unit)) == null)
+                    return CrashDown(c, done);
                 ActionResult trip = Trip(c.Target, true);
                 if (trip.Success)
                 {
@@ -342,6 +349,9 @@ namespace Tracefinder.Combat
                 case "Mountain Stance":
                     effect.Modifiers.Add(new EffectModifier("mod", ["speed"], -5));
                     break;
+                case "Buckler Dance":
+                    unit.ShieldRaised = true;
+                    break;
                 case "Cobra Stance":
                     effect.Modifiers.Add(new EffectModifier("mod", ["fortitude"], 1, "circumstance"));
                     effect.Modifiers.Add(new EffectModifier("res", ["poison"], Math.Max(unit.Level / 2, 1)));
@@ -364,6 +374,10 @@ namespace Tracefinder.Combat
                 return "Ta postawa wymaga walki bez pancerza.";
             if (stance.Feat == "Point Blank Stance" && c.Unit.Strikes.All(s => s.Weapon.Kind != WeaponKind.Ranged))
                 return "Potrzebna jest broń dystansowa.";
+            if (stance.Feat == "Buckler Dance" && c.Player?.HasBuckler != true)
+                return "Potrzebny jest puklerz (Buckler).";
+            if (stance.Feat == "Disarming Stance" && !c.Unit.Strikes.Any(s => Fits(StrikeNeed.OneHanded, c.Unit, s)))
+                return NeedText(StrikeNeed.OneHanded);
             return null;
         }
 
@@ -405,7 +419,7 @@ namespace Tracefinder.Combat
         {
             int bonus = SkillBonusFor(c.Unit, SkillName.Thievery, "Dirty Trick", c.Target) + PenaltyFor(c.Unit, c.Target, false, c.Unit.Actions.AttacksThisTurn);
             RegisterAttack(c.Unit);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
+            Check.Result roll = BravadoRoll(c.Unit, "Dirty Trick", bonus, 10 + c.Target.SaveBonus(SaveType.Reflex));
             string text = $"{c.Unit.Name} stosuje brudną sztuczkę: {RollText(roll, bonus)}.";
             // Uproszczenie: po krytycznym sukcesie utrudnienie trwa całą walkę, bo potwory nie wydają akcji na jego usunięcie
             if (roll.Degree >= DegreeOfSuccess.Success)
@@ -419,9 +433,9 @@ namespace Tracefinder.Combat
         {
             c.Unit.Memory.UsedThisFight.Add("perform:" + _order.IndexOf(c.Target));
             int bonus = SkillBonusFor(c.Unit, SkillName.Performance, "Perform", c.Target);
-            Check.Result roll = Check.Roll(bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
+            Check.Result roll = BravadoRoll(c.Unit, "Perform", bonus, 10 + c.Target.SaveBonus(SaveType.Will, "mental"));
             string text = $"{c.Unit.Name} popisuje się przed {c.Target.Name}: {RollText(roll, bonus)}.";
-            if (roll.Degree == DegreeOfSuccess.CriticalSuccess && c.Unit.Knows("Fascinating Performance") && c.Target.Level <= c.Unit.Level && !c.Target.IsImmune("mental"))
+            if (roll.Degree >= (c.Unit.Knows("Focused Fascination") ? DegreeOfSuccess.Success : DegreeOfSuccess.CriticalSuccess) && c.Unit.Knows("Fascinating Performance") && c.Target.Level <= c.Unit.Level && !c.Target.IsImmune("mental"))
             {
                 Afflict(c.Target, c.Unit, "Fascinating Performance", Condition.Fascinated, 1, EffectEnd.SourceTurnStart, 1);
                 text += " Cel jest zafascynowany.";
