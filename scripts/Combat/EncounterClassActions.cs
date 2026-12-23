@@ -412,6 +412,9 @@ namespace Tracefinder.Combat
             string known = StudySubject(c.Unit, c.Target);
             c.Unit.Memory.StratagemTarget = c.Target;
             c.Unit.Memory.StratagemRoll = Dice.Roll(Dice.DiceSize.D20, 1);
+            if (c.Unit.Memory.PlansTwice)
+                c.Unit.Memory.StratagemRoll = Math.Max(c.Unit.Memory.StratagemRoll, Dice.Roll(Dice.DiceSize.D20, 1));
+            c.Unit.Memory.PlansTwice = false;
             return Done($"{c.Unit.Name} obmyśla atak na {c.Target.Name}: wynik {c.Unit.Memory.StratagemRoll} zastąpi rzut najbliższego Strike w ten cel.{known}");
         }
 

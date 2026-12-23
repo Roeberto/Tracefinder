@@ -328,7 +328,8 @@ namespace Tracefinder.Combat
         {
             int cost = actions ?? spell.Actions;
             bool hurried = cost > 1 && Current?.Memory.LastAction == "Quickened Casting";
-            ActionResult refused = CheckHands(hurried ? cost - 1 : cost);
+            int discount = item == null ? ChannelDiscount(Current, spell, cost) : 0;
+            ActionResult refused = CheckHands((hurried ? cost - 1 : cost) - discount);
             if (refused != null)
                 return refused;
             if (Current is not PlayerCombatant caster)
@@ -351,7 +352,7 @@ namespace Tracefinder.Combat
             if (!ranks.Contains(rank))
                 return new ActionResult(false, spell.IsFocus ? "Brak punktów skupienia." : $"Brak wolnych slotów na {spell.Name}.");
 
-            int saved = hurried && item == null && IsQuickened(caster, spell, rank) ? 1 : 0;
+            int saved = discount + (hurried && item == null && IsQuickened(caster, spell, rank) ? 1 : 0);
             refused = CheckHands(cost - saved);
             if (refused != null)
                 return refused;
@@ -393,7 +394,7 @@ namespace Tracefinder.Combat
                 caster.UsedHex = true;
 
             string shape = caster.Memory.LastAction;
-            SpellTrace trace = new() { Spell = spell, Rank = rank, Target = target, Shape = shape, OwnPower = item == null };
+            SpellTrace trace = new() { Spell = spell, Rank = rank, Target = target, Actions = cost, Shape = shape, OwnPower = item == null };
             caster.Memory.LastSpell = trace;
             caster.Memory.LastAction = spell.IsCantrip ? "Cantrip" : "Spell";
             string interrupted = CastingInterrupted(caster, spell) ?? Counterspell(caster, spell, rank, caster.SpellDc);
@@ -552,7 +553,8 @@ namespace Tracefinder.Combat
             };
             DealSpellDamage(cast, unit, multiplier, roll.Degree == DegreeOfSuccess.CriticalSuccess, texts);
             ApplyOutcome(cast, unit, outcome, texts);
-            return (texts.Count > 0 ? $"{text}, {string.Join(", ", texts)}" : text) + SplitShot(cast, unit, roll);
+            string answer = roll.Degree >= DegreeOfSuccess.Success ? PunishBlow(cast.Caster, unit) : "";
+            return (texts.Count > 0 ? $"{text}, {string.Join(", ", texts)}" : text) + SplitShot(cast, unit, roll) + answer.TrimEnd('.');
         }
 
         // Rzut ataku zaklęciem; Roll jest pusty, gdy celu nie udało się dostrzec
@@ -593,14 +595,14 @@ namespace Tracefinder.Combat
         private Check.Result RollSave(Combatant unit, SaveType save, int dc, Spell spell, int rank, int bonus = 0)
         {
             bool mental = spell?.Traits.Contains("mental") == true;
-            List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear" or "emotion")];
+            List<string> against = spell == null ? new() : [.. spell.Traits.Any(t => t is "mechanical" or "environmental") ? Array.Empty<string>() : ["magic"], .. spell.Traits.Where(t => t is "mental" or "poison" or "fear" or "emotion" or "morph" or "polymorph" or "void")];
             if (spell?.Basic > 0 && save == SaveType.Reflex)
                 bonus += BulwarkBonus(unit);
             bonus += SpellSaveModifier(unit, spell) + GearSaveBonus(unit, save, spell);
             Talisman medallion = BraceAgainstFear(unit, save, against.Contains("fear"));
             Check.Result roll = Charmed(unit, Steadied(medallion, Check.Roll(unit.SaveBonus(save, against.ToArray()) + bonus + CharmBonus(unit), dc)));
             unit.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
-            roll = RaiseAegis(unit, TrySaveReaction(unit, roll, spell != null, save), spell);
+            roll = RaiseAegis(unit, ForeseeMind(unit, TrySaveReaction(unit, roll, spell != null, save), mental), spell);
             roll = UpgradeSave(unit, save, Metabolize(unit, save, roll), spell?.Traits.Contains("fear") == true);
             Embolden(unit, save, roll, spell?.Traits.Contains("fear") == true);
             if (save == SaveType.Will)
@@ -730,7 +732,10 @@ namespace Tracefinder.Combat
             int amount = 0;
             foreach (SpellDamage part in spell.DamageAt(cast.Rank, cast.Actions, true).Where(d => d.Healing > 0))
                 amount += cast.RollOnce(healingHands ? new SpellDamage { Formula = part.Formula.Replace("d8", "d10"), Healing = part.Healing } : Empowered(cast, part));
+            bool dying = unit.Health.Dying > 0;
             int healed = HealUnit(unit, amount + cast.Surge(unit));
+            if (dying)
+                KeepHealing(cast.Caster, unit);
             if (healed > 0)
                 _casting?.Healed.Add(unit);
             List<string> texts = new();

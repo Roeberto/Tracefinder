@@ -201,6 +201,7 @@ namespace Tracefinder.Combat
 
         private void ReportFallen()
         {
+            NoteDeaths();
             foreach (Combatant unit in _order.Where(c => c.IsOut && !_reportedFallen.Contains(c)).ToList())
             {
                 if (SecondChance(unit))
@@ -209,6 +210,7 @@ namespace Tracefinder.Combat
                 // Nieprzytomny leży, więc po ocuceniu musi najpierw wstać
                 unit.IsProne = true;
                 unit.TakingCover = false;
+                LoseDevotion(unit);
                 unit.HiddenFrom.Clear();
                 unit.Held?.BreakHold();
                 unit.BreakHold();
@@ -293,9 +295,9 @@ namespace Tracefinder.Combat
                 extras += " Hero Point: przerzut.";
             }
 
-            roll = BurnRage(attacker, roll);
+            roll = DenyLuck(target, BurnRage(attacker, roll));
             roll = AdjustCritical(attacker, target, strike, NudgeFate(attacker, roll, true), thrown, ref extras);
-            roll = SoftenCritical(target, roll, ref extras);
+            roll = CallAvatar(attacker, target, SoftenCritical(target, roll, ref extras), ref extras);
             // Odporność na trafienia krytyczne: zwykłe trafienie
             if (roll.Degree == DegreeOfSuccess.CriticalSuccess && target.HasImmunity("critical-hits"))
                 roll = roll with { Degree = DegreeOfSuccess.Success };
@@ -325,6 +327,8 @@ namespace Tracefinder.Combat
             // Brutal Critical: kość dochodzi po podwojeniu, jak przy deadly
             if (critical && !rangedAttack && attacker.Knows("Brutal Critical"))
                 amount += Dice.Roll(TwoHandDie(attacker, strike) ?? sharpened.DamageDice, 1);
+            if (critical && spec.Zealous && attacker.Knows("Instrument of Zeal"))
+                amount += Dice.Roll(TwoHandDie(attacker, strike) ?? sharpened.DamageDice, 1);
             // Slumber Arrow zamiast ranić tylko usypia
             bool harmless = spec.NoDamage || result.Ammo?.Ammo.Rule == "slumber";
             if (harmless)
@@ -339,6 +343,7 @@ namespace Tracefinder.Combat
                 List<DamagePart> parts = StrikeDamage(attacker, target, amount, strike.DamageTypeOr(type), critical);
                 parts.AddRange(typed.Select(p => p with { Amount = p.Amount * (critical ? 2 : 1) }));
                 AddSplash(parts, spec.Splash);
+                parts = DevotedParts(attacker, target, parts, spec, result);
                 parts = DeflectCritical(target, parts, critical, ref extras);
                 if (harmless && !spec.NoDamage)
                     parts.Clear();
@@ -354,6 +359,7 @@ namespace Tracefinder.Combat
             }
             result.Dealt = amount;
             AfterResolved(attacker, target, strike, spec, critical, result, ref extras);
+            extras += AfterDevotedStrike(attacker, target, strike, spec, critical, result);
 
             string sign = bonus >= 0 ? "+" : "-";
             string summary = $"{attacker.Name} atakuje {target.Name} ({strike.Name}): {roll.Natural} {sign} {Math.Abs(bonus)} = {roll.Total} przeciw AC {roll.Dc}, {DegreeName(roll.Degree)}";
@@ -417,6 +423,7 @@ namespace Tracefinder.Combat
                 ("Crane Flutter", 3, target.Knows("Crane Flutter") && target.Stance?.Feat == "Crane Stance"),
                 ("Deflect Projectile", 4, ranged && target.Knows("Deflect Projectile") && !target.IsOffGuard && target is PlayerCombatant monk && HasFreeHand(monk)),
                 ("Cut From the Air", 4, ranged && strike.EnergyType == null && target.Knows("Cut From the Air") && CanCut(target) && !IsOffGuardAgainst(attacker, target, strike, thrown)),
+                ("Foresee Danger", 10 + target.Perception - roll.Dc + circumstance, target.Knows("Foresee Danger") && !attacker.IsHiddenFrom(target)),
                 (BracersName, 2, ranged && roll.Degree == DegreeOfSuccess.Success && BracersReady(target)),
                 ("tarcza", target.ShieldAcBonus, canShield)
             ];
@@ -484,13 +491,14 @@ namespace Tracefinder.Combat
                 target.ExtraBlockReady = false;
             else
                 target.Actions.UseReaction();
+            bonus += ChannelHardness(target, amount, ref extras);
             int reduced = Math.Max(amount - target.ShieldHardness - bonus, 0);
             target.Memory.Reckoning = reduced > 0 && target != struck && target.Knows("Shield of Reckoning");
             if (target is PlayerCombatant player)
                 StrikeShield(player, attacker, reduced);
             OfferAggressiveBlock(target, attacker);
             extras += $" {target.Name} blokuje tarczą {amount - reduced} obrażeń{(target == struck ? "" : $", osłaniając {struck.Name}")}." + PetrifyAttacker(target, attacker, melee);
-            return reduced;
+            return ShareWound(target, struck, reduced, ref extras);
         }
 
         // ---------- off-guard ----------
@@ -654,6 +662,8 @@ namespace Tracefinder.Combat
         {
             if (move && IsEntangled(mover))
                 return ReactiveStrikeOutcome.ActionInterrupted;
+            if (move && IsEscorted(mover))
+                return ReactiveStrikeOutcome.ActionContinues;
             foreach (Combatant foe in _order.Where(c => c.EffectiveSide != mover.Side && c != mover && CanReact(c, spare: c.Memory.SpareReactive && c.HasReactiveStrike) && !mover.IsHiddenFrom(c) && !(move && mover.Memory.Evaded.Contains(c)) && !IsCoiled(c, mover)).ToList())
             {
                 bool disruptive = foe.Stance?.Feat == "Disruptive Stance" && foe.HasReactiveStrike;

@@ -215,8 +215,9 @@ namespace Tracefinder.Combat
             if (attacker is PlayerCombatant cleric && cleric.Knows("Replenishment of War") && IsFavored(cleric, strike.Weapon))
             {
                 ActiveEffect blessing = Timed("Replenishment of War", attacker, EffectEnd.SourceTurnStart);
-                blessing.Modifiers.Add(new EffectModifier("temp", [], critical ? attacker.Level : attacker.Level / 2));
-                attacker.AddEffect(blessing);
+                int vigor = critical ? attacker.Level : attacker.Level / 2;
+                blessing.Modifiers.Add(new EffectModifier("temp", [], vigor));
+                ReplenishTarget(cleric, vigor).AddEffect(blessing);
             }
             if (critical && melee && target is PlayerCombatant druid && druid.Knows("Storm Retribution") && BattleGrid.DistanceFeet(attacker, target) <= 5)
                 _pending.Enqueue(() => StormRetribution(druid, attacker));
@@ -395,7 +396,7 @@ namespace Tracefinder.Combat
                 caster.Actions.UseReaction();
                 text += $" Align Qi: +{HealUnit(caster, caster.Level + caster.Core.AbilityModifier(AbilityScore.Wisdom))} HP.";
             }
-            return text + StirBlood(caster, spell, trace) + CasterShape(caster, trace.Shape, spell, trace) + Rush(caster, spell, trace);
+            return text + AfterDevotedCasting(caster, spell, trace) + StirBlood(caster, spell, trace) + CasterShape(caster, trace.Shape, spell, trace) + Rush(caster, spell, trace);
         }
 
         // Dalszy ciąg ApplySpellshape
@@ -465,7 +466,7 @@ namespace Tracefinder.Combat
                     Afflict(victim, caster, "Greater Cruelty", hindrance, harm, EffectEnd.SourceTurnStart, 10);
                     return $" Greater Cruelty: {victim.Name}, {Conditions.DisplayName(hindrance)} {harm}.";
                 default:
-                    return "";
+                    return DevotedShape(caster, shape, spell, trace);
             }
         }
 
@@ -489,16 +490,19 @@ namespace Tracefinder.Combat
             List<string> kinds = Mercies.Keys.Where(k => champion.Build.HasRoll("mercy:" + k)).ToList();
             Condition? found = kinds.SelectMany(k => Mercies[k].Concat(champion.Knows("Greater Mercy") ? GreaterMercies[k] : [])).Where(trace.Target.Has).Select(c => (Condition?)c).FirstOrDefault();
             bool held = found == null && kinds.Contains("grace") && trace.Target.IsHeld;
-            if (found == null && !held)
+            bool sick = found == null && !held && champion.Knows("Affliction Mercy") && trace.Target.Afflictions.Count > 0;
+            if (found == null && !held && !sick)
                 return "";
             Check.Result roll = Check.Roll(champion.SpellAttack, LevelDc(champion.Level));
             if (roll.Degree < DegreeOfSuccess.Success)
                 return " Mercy: nie udaje się zdjąć stanu.";
             if (held)
                 trace.Target.BreakHold();
+            else if (sick)
+                CurePoison(trace.Target);
             else
                 trace.Target.ClearCondition(found.Value);
-            return $" Mercy: {trace.Target.Name} pozbywa się: {(held ? "pochwycenie" : Conditions.DisplayName(found.Value))}.";
+            return $" Mercy: {trace.Target.Name} pozbywa się: {(held ? "pochwycenie" : sick ? "trucizna" : Conditions.DisplayName(found.Value))}.";
         }
 
         // ---------- bard ----------

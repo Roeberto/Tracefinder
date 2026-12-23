@@ -386,7 +386,7 @@ namespace Tracefinder.Combat
         // Słabość na materiał albo świętość ciosu, a nie na typ obrażeń
         public virtual int TagWeakness(IReadOnlyCollection<string> tags) => ModifiersOf("weak").Where(m => m.Stats.Any(tags.Contains)).Select(m => m.Value).DefaultIfEmpty(0).Max();
         // Odporność, którą niektóre materiały omijają
-        public virtual int Resistance(string type, IReadOnlyCollection<string> tags) => Resistance(type);
+        public virtual int Resistance(string type, IReadOnlyCollection<string> tags) => Math.Max(Resistance(type), ModifiersOf("res").Where(m => m.Stats.Any(tags.Contains)).Select(m => m.Value).DefaultIfEmpty(0).Max());
         protected virtual bool Shrugs(Condition condition) => false;
         protected virtual int InnateSaveBonus(IReadOnlyCollection<string> against) => 0;
 
@@ -641,7 +641,7 @@ namespace Tracefinder.Combat
         public override int Resistance(string type, IReadOnlyCollection<string> tags)
         {
             int own = _statblock.Resistances.Where(r => DamageTypes.Covers(r.Type, type) && !r.Except.Contains(type) && !r.Except.Any(tags.Contains)).Select(r => r.Value).DefaultIfEmpty(0).Max();
-            return Math.Max(own, base.Resistance(type));
+            return Math.Max(own, ModifiersOf("res").Where(m => m.Stats.Any(s => DamageTypes.Covers(s, type) || tags.Contains(s))).Select(m => m.Value).DefaultIfEmpty(0).Max());
         }
 
         public override bool IsImmune(string type) => base.IsImmune(type) || _statblock.Immunities.Contains(type);

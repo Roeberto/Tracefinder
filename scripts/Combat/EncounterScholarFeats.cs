@@ -115,7 +115,7 @@ namespace Tracefinder.Combat
             Feat("Sanctify Armament", 1, StrikeNeed.None, c =>
             {
                 RemoveWhere(c.Unit, e => e.Name == "Sanctify Armament");
-                ActiveEffect blessing = Timed("Sanctify Armament", c.Unit, EffectEnd.SourceTurnStart);
+                ActiveEffect blessing = Timed("Sanctify Armament", c.Unit, c.Unit.Knows("Lasting Armament") ? EffectEnd.Never : EffectEnd.SourceTurnStart);
                 blessing.Modifiers.Add(new EffectModifier("tag", [SanctityOf(c.Player)], 1));
                 blessing.Modifiers.Add(new EffectModifier(SanctifyKind, [], 2));
                 c.Unit.AddEffect(blessing);
@@ -126,9 +126,9 @@ namespace Tracefinder.Combat
         private const string NoMutagen = "Potrzebny jest działający mutagen.";
 
         // Dodatek do następnej bomby zrobionej samemu, najwyżej jeden naraz
-        private static CombatAction Additive(string name, string feat, string summary) => new()
+        private static CombatAction Additive(string name, string feat, string summary, int cost = 0) => new()
         {
-            Name = name, Requires = feat, Group = ActionGroup.Class, Cost = 0, Summary = FeatList.Summaries[summary],
+            Name = name, Requires = feat, Group = ActionGroup.Class, Cost = cost, Manipulate = cost > 0, Summary = FeatList.Summaries[summary],
             Refusal = c => c.Unit.Memory.Additive == name ? "Ten dodatek jest już przygotowany." : null,
             Run = c =>
             {
@@ -166,7 +166,9 @@ namespace Tracefinder.Combat
         private static string ElixirExtras(PlayerCombatant player, Combatant target, Consumable item, bool infused)
         {
             if (item.IsMutagen && player == target && player.Knows("Mutant Physique"))
-                return Mutate(player, item);
+                return Mutate(player, item) + Innervate(player, item);
+            if (item.IsMutagen && player == target)
+                return Innervate(player, item);
             if (!infused || !item.Traits.Contains("elixir") || !item.Traits.Contains("healing"))
                 return "";
             string text = "";
@@ -178,11 +180,11 @@ namespace Tracefinder.Combat
             if (!player.Knows("Invigorating Elixir"))
                 return text;
             // Uproszczenie: Improved Invigorating Elixir daje obie listy, a stan wybiera gra
-            IEnumerable<Condition> cures = Invigorated.Concat(player.Knows("Improved Invigorating Elixir") ? MoreInvigorated : []);
+            IEnumerable<Condition> cures = Invigorated.Concat(player.Knows("Improved Invigorating Elixir") ? MoreInvigorated : []).Concat(player.Knows("Supreme Invigorating Elixir") ? [Condition.Petrified, Condition.Stunned] : []);
             Condition? ailment = cures.Where(target.Has).OrderByDescending(target.ConditionValue).Select(a => (Condition?)a).FirstOrDefault();
             if (ailment == null || !target.Memory.UsedThisFight.Add("invigorated"))
                 return text;
-            if (Check.Roll(player.ClassDc - 10, LevelDc(player.Level)).Degree < DegreeOfSuccess.Success)
+            if (Check.Roll(player.ClassDc - 10 + (player.Knows("Supreme Invigorating Elixir") ? 2 : 0), LevelDc(player.Level)).Degree < DegreeOfSuccess.Success)
                 return text + $", {Conditions.DisplayName(ailment.Value)} zostaje";
             target.ClearCondition(ailment.Value);
             return text + $", {Conditions.DisplayName(ailment.Value)} mija";
@@ -228,20 +230,20 @@ namespace Tracefinder.Combat
                 RefreshAreas();
                 return " Bomba spowija okolicę dymem.";
             }
-            if (additive == null || !hit || target.IsOut)
+            if (additive == null || !additive.StartsWith("Debilitating") || !hit || target.IsOut)
                 return "";
             Check.Result save = AbilitySave(player, target, SaveType.Fortitude, player.ClassDc);
-            if (save.Degree >= DegreeOfSuccess.Success)
+            if (save.Degree >= (player.Knows("Perfect Debilitation") ? DegreeOfSuccess.CriticalSuccess : DegreeOfSuccess.Success))
                 return " Debilitating Bomb: cel się opiera.";
             string kind = additive.Split(": ")[1];
-            if (kind == "szybkość")
-                AddModifier(target, player, "Debilitating Bomb", EffectEnd.SourceTurnStart, 1, "speed", player.Knows("Greater Debilitating Bomb") ? -10 : -5, "status");
+            if (kind.StartsWith("szybkość"))
+                AddModifier(target, player, "Debilitating Bomb", EffectEnd.SourceTurnStart, 1, "speed", kind.EndsWith("15") ? -15 : player.Knows("Greater Debilitating Bomb") ? -10 : -5, "status");
             else
-                Afflict(target, player, "Debilitating Bomb", kind switch
+                Afflict(target, player, "Debilitating Bomb", kind.Replace(" 2", "") switch
                 {
                     "olśnienie" => Condition.Dazzled, "ogłuszenie" => Condition.Deafened, "off-guard" => Condition.OffGuard,
                     "niezdarność" => Condition.Clumsy, "osłabienie" => Condition.Enfeebled, _ => Condition.Stupefied
-                }, 1, EffectEnd.SourceTurnStart, 1);
+                }, kind.EndsWith(" 2") ? 2 : 1, EffectEnd.SourceTurnStart, 1);
             return $" Debilitating Bomb: {kind}.";
         }
 
@@ -401,6 +403,12 @@ namespace Tracefinder.Combat
             {
                 Bleed(target, "1d6");
                 text += " Scalpel's Point: krwawienie.";
+            }
+            if (attacker.Knows(DidacticName))
+            {
+                foreach (Combatant pupil in _order.Where(a => a != attacker && a.Side == attacker.Side && !a.IsOut).Take(10))
+                    target.AddEffect(new ActiveEffect { Name = $"{DidacticName} ({_order.IndexOf(pupil)})", Source = attacker, End = EffectEnd.SourceTurnStart, Turns = 1, OffGuardTo = pupil, EndsWhenStruck = true });
+                return text + " Didactic Strike: drużyna widzi lukę w obronie celu.";
             }
             if (attacker.Knows("Shared Stratagem") && _order.Where(a => a != attacker && a.Side == attacker.Side && !a.IsOut).OrderBy(a => BattleGrid.DistanceFeet(a, target)).FirstOrDefault() is Combatant ally)
             {

@@ -268,7 +268,7 @@ namespace Tracefinder.Combat
         // Darmowe akcje z ograniczeniem: press z Desperate Finisher, popisy z Panache Paragon i postawa na początku tury mnicha
         private static int PriceOf(CombatAction action, Combatant unit)
         {
-            if (action.Cost == 1 && (UsesPress(action, unit) || UsesFlair(action, unit)))
+            if (action.Cost == 1 && (UsesPress(action, unit) || UsesFlair(action, unit) || UsesFacts(action, unit) || ChannelShapes.Contains(action.Name) && unit.Knows("Spellshape Channel")))
                 return 0;
             return action.Group == ActionGroup.Stance && unit.Knows("Master of Many Styles") && unit.Memory.LastAction == null && unit.Memory.UsedThisTurn.Count == 0 && unit.Actions.AttacksThisTurn == 0 ? 0 : action.Cost;
         }
@@ -286,11 +286,20 @@ namespace Tracefinder.Combat
                 unit.Actions.UsePress();
             else if (UsesFlair(action, unit))
                 unit.Actions.UseFlair();
+            else if (UsesFacts(action, unit))
+                unit.Memory.UsedThisTurn.Add(FactsKey);
         }
+
+        // Just the Facts: jedno Recall Knowledge na turę za darmo
+        private static bool UsesFacts(CombatAction action, Combatant unit) => action.Name == "Recall Knowledge" && unit.Knows("Just the Facts") && !unit.Memory.UsedThisTurn.Contains(FactsKey);
 
         // Stałe przyspieszenie nie sumuje się z Haste, bo to ten sam stan
         private static void GrantQuickness(Combatant unit)
         {
+            // Swift Retribution. Uproszczenie: dodatkowa akcja nie musi dotyczyć tego wroga.
+            if (unit.Memory.Retaliates)
+                unit.Actions.GrantHaste();
+            unit.Memory.Retaliates = false;
             if (unit.Actions.HasteActions > 0)
                 return;
             if (unit.Knows("Weapon Supremacy"))
@@ -299,6 +308,8 @@ namespace Tracefinder.Combat
                 unit.Actions.GrantFreeMoves(1);
             else if (unit.Knows("Panache Paragon"))
                 unit.Actions.GrantFlair();
+            else if (unit.Knows("Swift Paragon"))
+                unit.Actions.GrantFreeMoves(1);
         }
 
         // ---------- przebieg tury ----------

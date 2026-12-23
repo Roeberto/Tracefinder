@@ -102,12 +102,12 @@ namespace Tracefinder.Combat
 
         private static StrikeOption BombStrike(PlayerCombatant player, Consumable bomb, string type)
         {
-            int range = Math.Max(bomb.RangeFeet, player.Knows("Far Lobber") ? 30 : 0);
+            int range = Math.Max(bomb.RangeFeet, player.Knows("Uncanny Bombs") ? 60 : player.Knows("Far Lobber") ? 30 : 0);
             CarriedWeapon weapon = bomb.AsWeapon(range);
             return new StrikeOption(bomb.Name, weapon.Template, weapon, null, type ?? bomb.Bomb.Type, FixedDice: true);
         }
 
-        public static int BombCost(Combatant unit) => unit.Knows("Quick Bomber") ? 1 : 2;
+        public static int BombCost(Combatant unit) => unit.Knows("Quick Bomber") && unit.Memory.Additive != MegaBomb ? 1 : 2;
 
         // Fiolkę bomber może zmienić na zimno, elektryczność albo ogień
         public static IReadOnlyList<string> VialTypes(Combatant unit) => unit.Knows("Bomber") ? ["acid", "cold", "electricity", "fire"] : ["acid"];
@@ -125,6 +125,8 @@ namespace Tracefinder.Combat
                 return $"{bomb.Name} działa tylko na nieumarłych.";
             if (target != null && bomb.Bomb.OnlyTrait != null && !target.HasTrait(bomb.Bomb.OnlyTrait))
                 return $"{bomb.Name} rani tylko istoty z cechą {bomb.Bomb.OnlyTrait}.";
+            if (target != null && player.Memory.Additive == MegaBomb && BattleGrid.DistanceFeet(player, target) > MegaBombFeet)
+                return "Mega Bomb sięga najwyżej 60 stóp.";
             return StrikeRefusal(player, target, BombStrike(player, bomb, null));
         }
 
@@ -160,12 +162,20 @@ namespace Tracefinder.Combat
             StrikeOption strike = BombStrike(player, bomb, type);
             string damageType = strike.EnergyType;
             int splash = SplashOf(player, bomb);
+            if (additive == MegaBomb)
+            {
+                string blast = Detonate(player, target, bomb, strike, splash);
+                AfterAttack();
+                return Done($"{player.Name} rzuca {bomb.Name} jako Mega Bomb: {blast}.");
+            }
             bool lit = data.IgnitionDc == 0 || Dice.Roll(Dice.DiceSize.D20, 1) >= data.IgnitionDc;
             StrikeResult result = MakeStrike(player, target, strike, new StrikeSpec
             {
                 DamageModifier = bomb.FlatDamage,
                 NoDamage = data.Formula == null || !lit,
                 Splash = new DamagePart(splash, damageType),
+                SeesConcealed = player.Knows("Uncanny Bombs") && ConcealmentDc(player, target) == ConcealedDc,
+                BypassResistance = additive == ExploitiveBomb ? player.Level : 0,
                 UseHeroPoint = useHeroPoint
             });
             string extra = lit || !result.Hit ? "" : " Oliwa się nie zapala.";
@@ -357,6 +367,14 @@ namespace Tracefinder.Combat
             bool infused = player.Core.SpendItem(poison);
             if (reaction == ReactiveStrikeOutcome.ActionInterrupted)
                 return Done($"{player.Name} rozlewa truciznę; przedmiot przepada.");
+            // Double Poison. Uproszczenie: obie trucizny działają osobno, przy niższym z dwóch DC.
+            if (player.Knows("Double Poison") && weapon.Poison is Consumable first && weapon.SecondPoison == null && Math.Max(first.ItemLevel, poison.ItemLevel) <= player.Level - 2)
+            {
+                weapon.SecondPoison = poison;
+                weapon.PoisonDc = Math.Min(weapon.PoisonDc, infused && player.Knows("Powerful Alchemy") ? Math.Max(poison.Dc, player.ClassDc) : poison.Dc);
+                return Done($"{player.Name} dokłada na {weapon.Name}: {poison.Name} (DC {weapon.PoisonDc}).");
+            }
+            weapon.SecondPoison = null;
             weapon.Poison = poison;
             weapon.PoisonDc = infused && player.Knows("Powerful Alchemy") ? Math.Max(poison.Dc, player.ClassDc) : poison.Dc;
             return Done($"{player.Name} pokrywa {weapon.Name}: {poison.Name} (DC {weapon.PoisonDc}).");
@@ -372,13 +390,17 @@ namespace Tracefinder.Combat
             Consumable poison = weapon.Poison;
             // Sticky Poison: płaski test pozwala truciźnie zostać. Uproszczenie: po trafieniu zostaje bez limitu czasu.
             bool stays = attacker.Knows("Sticky Poison") && Dice.Roll(Dice.DiceSize.D20, 1) >= (result.Hit ? 17 : 5);
+            Consumable second = weapon.SecondPoison;
             if (!stays)
-                weapon.Poison = null;
+                weapon.Poison = weapon.SecondPoison = null;
             string left = stays ? $" {poison.Name} zostaje na broni." : "";
             if (!result.Hit)
                 return stays ? left : $" {poison.Name} spływa z ostrza.";
             int caught = result.OffGuard && attacker.Knows("Pinpoint Poisoner") ? 2 : 0;
-            return target.IsOut ? left : ExposeTo(attacker, target, poison, weapon.PoisonDc, caught, blowgun && result.Critical) + left;
+            string text = target.IsOut ? "" : ExposeTo(attacker, target, poison, weapon.PoisonDc, caught, blowgun && result.Critical);
+            if (second != null && !target.IsOut)
+                text += ExposeTo(attacker, target, second, weapon.PoisonDc, caught, blowgun && result.Critical);
+            return text + left;
         }
 
         private string ExposeTo(Combatant source, Combatant target, Consumable poison, int dc, int caught = 0, bool worse = false)

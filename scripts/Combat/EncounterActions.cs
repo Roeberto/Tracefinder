@@ -641,6 +641,8 @@ namespace Tracefinder.Combat
             skill = instead ?? skill;
             int bonus = SkillOf(unit, skill, target) + extra;
             Check.Result roll = Assure(unit, skill, bonus, LevelDc(target.Level));
+            if (unit.Knows("Just the Facts"))
+                roll = roll with { Degree = Check.Shift(roll.Degree, 1) };
             learned?.Invoke(roll.Degree);
             string text = $"{unit.Name} przypomina sobie wiedzę o {target.Name}: {RollText(roll, bonus)}.";
             if (roll.Degree < DegreeOfSuccess.Success)

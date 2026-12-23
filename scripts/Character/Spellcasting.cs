@@ -230,6 +230,9 @@ namespace Tracefinder.Character
             return Math.Max(slots - (gift ? 1 : 0), 0);
         }
 
+        // Maker of Miracles: drugi slot na 10. randze
+        public static int CapstoneSlots(CharacterCore core, ClassStats classStats, int rank) => rank == SpellSlots.MaxRank && core.Build(classStats).Has("Maker of Miracles") ? 1 : 0;
+
         // Zaklęcia do wyboru na miejsce danej rangi: z listy tradycji, także niższych rang
         public static List<Spell> Options(CharacterCore core, ClassStats classStats, int rank)
         {

@@ -44,7 +44,7 @@ namespace Tracefinder.Combat
                 // Słabość na materiał albo świętość liczy się raz na cios i nie sumuje się ze słabością na typ
                 int weakness = Math.Max(target.Weakness(part.Type), special);
                 special = 0;
-                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), GearResistance(target, part.Type)) - target.ModifierValue("resdown"), 0);
+                int resistance = Math.Max(Math.Max(target.Resistance(part.Type, materials), Math.Max(GearResistance(target, part.Type), SacredResistance(source, target, part.Type))) - target.ModifierValue("resdown"), 0);
                 int change = skipResistance ? 0 : weakness - (part.IgnoresResistance ? 0 : resistance);
                 total += Math.Max(part.Amount + change, 0);
                 if (part.Type is "piercing" or "slashing")
@@ -259,6 +259,7 @@ namespace Tracefinder.Combat
             StartTurnFeats(unit);
             StartGearTurn(unit);
             StartMasterTurn(unit);
+            StartDevotedTurn(unit);
 
             int regeneration = unit.ModifierValue("regen");
             if (regeneration > 0 && HealUnit(unit, regeneration, false) is int healed && healed > 0)
@@ -328,6 +329,7 @@ namespace Tracefinder.Combat
             LosePrayer(unit);
             EncourageAllies(unit);
             FinishMasterTurn(unit);
+            unit.Memory.Provoker = null;
             ReportFallen();
         }
 
@@ -449,6 +451,8 @@ namespace Tracefinder.Combat
         private void RefreshAreas()
         {
             RefreshFormations();
+            foreach (ActiveZone zone in _zones.Where(z => z.FollowsChampion))
+                zone.AuraFeet = ChampionAura(zone.Caster);
             foreach (Combatant unit in _order.ToList())
             {
                 RemoveWhere(unit, e => e.FromArea && !_zones.Any(z => z.Name == e.Name && z.Caster == e.Source && z.Grants(this, unit)));
@@ -505,6 +509,7 @@ namespace Tracefinder.Combat
         public HashSet<GridPos> Cells { get; init; } = new();
         // Aura liczy odległość od rzucającego zamiast stałych pól
         public int AuraFeet { get; set; }
+        public bool FollowsChampion { get; init; } // zasięg taki, jak aura championa
         public Func<Combatant, bool> Filter { get; init; } = _ => true;
         public Func<ActiveEffect> EffectFor { get; init; }
         public List<Condition> Lingering { get; } = new();

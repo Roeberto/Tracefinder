@@ -264,7 +264,7 @@ namespace Tracefinder.Character
 
         public int FreeSlots(int rank)
         {
-            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) + Familiar.ExtraSlots(this, OwnClass, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
+            return Math.Max(SpellSlots.SlotsAt(Level, rank, Spellcasting.SlotsPerRank(OwnClass)) + Familiar.ExtraSlots(this, OwnClass, rank) + Spellcasting.CapstoneSlots(this, OwnClass, rank) - SpellSlotsUsed.GetValueOrDefault(rank), 0);
         }
 
         // Jeden dodatkowy slot na rangę na zaklęcia z programu szkoły maga

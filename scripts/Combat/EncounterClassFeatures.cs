@@ -55,7 +55,7 @@ namespace Tracefinder.Combat
             Talisman medallion = BraceAgainstFear(target, save, against.Contains("fear"));
             Check.Result roll = Check.Roll(target.SaveBonus(save, against) + (target.CircumstanceBonus("saves") <= 0 ? FiendWard(source, target) : 0) + SaveInsight(source, target), dc);
             target.SpendSingleUse("saves", save.ToString().ToLowerInvariant());
-            roll = Steadied(medallion, roll);
+            roll = ForeseeMind(target, Steadied(medallion, roll), against.Contains("mental"));
             roll = UpgradeSave(target, save, Metabolize(target, save, roll), against.Contains("fear"));
             Embolden(target, save, roll, against.Contains("fear"));
             if (save == SaveType.Will)
@@ -134,6 +134,8 @@ namespace Tracefinder.Combat
                 if (unit.Knows("Battle Cry") && NearestVisibleFoe(unit, 60) is Combatant shaken)
                     Write($"Battle Cry! {DemoralizeRoll(unit, shaken, 0)}");
                 PrepareMasterFeats(unit);
+                if (unit is PlayerCombatant devoted)
+                    PrepareDevotedFeats(devoted);
             }
         }
 
@@ -351,6 +353,8 @@ namespace Tracefinder.Combat
                 bonus += weaponDice;
             bonus += Math.Max(MartialDamage(attacker, target) - attacker.CircumstanceBonus("damage"), 0);
             typed.AddRange(ZealDamage(attacker, target));
+            typed.AddRange(GruesomeDamage(attacker, target, spec));
+            bonus += LessonDamage(attacker, target, ref extras);
             typed.AddRange(RuneDamage(attacker, strike, target, result.Ammo));
             bonus += BeakDamage(attacker, target, strike, result) + GearStrikeDamage(attacker, target, strike, weaponDice, ref extras);
             if (attacker is MonsterCombatant monster && strike.Monster != null)
@@ -644,14 +648,17 @@ namespace Tracefinder.Combat
         {
             if (source == null || source.Side == target.Side || source.IsOut)
                 return total;
-            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true, spare: c.Memory.Reckoning)))
+            foreach (Combatant champion in _order.Where(c => c.Side == target.Side && CanReact(c, evenRestrained: true, spare: c.Memory.Reckoning || c.Memory.SpareReactions.Contains(ReflexesName))))
             {
                 if (champion is not PlayerCombatant player || !player.Knows("Champion's Aura") && !player.Knows("Champion's Reaction")
                     || BattleGrid.DistanceFeet(player, source) > ChampionAura(player) || BattleGrid.DistanceFeet(player, target) > ChampionAura(player))
                     continue;
                 int? changed = target == champion ? DefendSelf(player, source, total) : DefendAlly(player, source, target, total);
                 if (changed.HasValue)
+                {
+                    NoteProvocation(champion, source);
                     return changed.Value;
+                }
             }
             return total;
         }
@@ -668,7 +675,7 @@ namespace Tracefinder.Combat
             if (name == null)
                 return null;
             if (!champion.Memory.Reckoning)
-                champion.Actions.UseReaction();
+                SpendChampionReaction(champion);
             champion.Memory.Reckoning = false;
             int left = Math.Max(total - resistance, 0);
             string relentless = champion.Knows("Relentless Reaction") && champion.Core.AbilityModifier(AbilityScore.Charisma) is int charisma && charisma > 0 ? charisma.ToString() : null;
@@ -679,7 +686,7 @@ namespace Tracefinder.Combat
                     _pending.Enqueue(() =>
                     {
                         StepIntoReach(champion, source);
-                        if (ReactionStrike(champion, source, name, free: true) is { Hit: true } && relentless != null)
+                        if (ReactionStrike(champion, source, name, new StrikeSpec { IsReaction = true, Zealous = true }, free: true) is { Hit: true } && relentless != null)
                             Bleed(source, relentless, "spirit");
                     });
                     break;
@@ -726,13 +733,13 @@ namespace Tracefinder.Combat
             int tier = Steps(champion.Level, 9, 16);
             void Grudge(int amount) => source.AddEffect(new ActiveEffect
             {
-                Name = "Gniew championa", Source = champion, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(champion), SourceDamage = (amount, "spirit")
+                Name = GrudgeName, Source = champion, End = EffectEnd.SourceTurnEnd, Turns = UntilNextTurnEnd(champion), SourceDamage = (amount, "spirit")
             });
 
             int dice = ReactionDice(champion.Level);
             if (champion.Knows("Desecration"))
             {
-                champion.Actions.UseReaction();
+                SpendChampionReaction(champion);
                 int charisma = champion.Core.AbilityModifier(AbilityScore.Charisma);
                 int resistance = champion.Level / 2 + (champion.Knows("Relentless Reaction") && charisma >= 3 ? charisma : 2);
                 Grudge(1 + tier);
@@ -743,7 +750,7 @@ namespace Tracefinder.Combat
             }
             if (champion.Knows("Obedience"))
             {
-                champion.Actions.UseReaction();
+                SpendChampionReaction(champion);
                 Grudge(1 + tier);
                 if (source.IsProne || source.Health.CurrentHp > dice * 6 * 3)
                 {
@@ -764,7 +771,7 @@ namespace Tracefinder.Combat
             // Destructive Vengeance zwiększa własne obrażenia, więc tylko gdy champion to przeżyje
             if (!champion.Knows("Iniquity") || champion.Health.CurrentHp <= total + dice * 6)
                 return null;
-            champion.Actions.UseReaction();
+            SpendChampionReaction(champion);
             Grudge(2 + 2 * tier);
             int extra = Dice.Roll(Dice.DiceSize.D6, dice);
             int burned = DealDamage(champion, source, Dice.Roll(Dice.DiceSize.D6, dice) + (champion.Knows("Vicious Vengeance") ? dice : 0), "spirit");

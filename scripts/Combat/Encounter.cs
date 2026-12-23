@@ -157,7 +157,7 @@ namespace Tracefinder.Combat
                 RefreshAreas();
                 if (CheckVictory())
                     return;
-                combatant.ShieldRaised = combatant.Stance?.Feat is "Buckler Dance" or ParagonGuard && combatant.HasShield;
+                combatant.ShieldRaised = combatant.Stance?.Feat is "Buckler Dance" or ParagonGuard && combatant.HasShield || combatant.HasShield && combatant.Knows("Shield Paragon");
                 combatant.Memory.SpareReactive = combatant.Knows("Tactical Reflexes");
                 combatant.Memory.SpareRiposte = combatant.Knows("Reflexive Riposte");
                 combatant.ExtraBlockReady = combatant.HasQuickShieldBlock;
@@ -403,7 +403,7 @@ namespace Tracefinder.Combat
             bool overWater = unit.HasModifier(WaterWalkKind) || Wields(unit, "swim") || unit.Knows("Water Step") || unit.IsRaging && unit.Knows("Raging Athlete") || unit.HasPanache && unit.Knows("Flamboyant Athlete");
             return unit.Flies || unit.HasModifier("fly") ? new MoveTerrain(_ => false, true)
                 : unit.HasModifier(NimbleKind) || unit.Knows("Ultimate Skirmisher") ? new MoveTerrain(_ => false, overWater)
-                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(IsDifficult, overWater);
+                : unit.Knows("Light Step") ? new MoveTerrain(_ => false, false) : new MoveTerrain(RoughGround(unit), overWater);
         }
 
         public List<GridPos> StepTargets()

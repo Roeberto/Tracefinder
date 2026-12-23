@@ -18,6 +18,7 @@ namespace Tracefinder.Combat
         public HashSet<Combatant> Overwhelmed { get; } = new(); // krytyczna porażka rzutu obronnego
         public List<Combatant> Healed { get; } = new();
         public Combatant Target { get; init; }
+        public int Actions { get; init; }
         public bool OwnPower { get; init; } // ze slotu albo punktu skupienia, a nie z przedmiotu
         public bool Blood { get; set; } // poruszyło magię krwi
         public string Shape { get; init; } // akcja tuż przed zaklęciem, która je zmienia
@@ -431,7 +432,9 @@ namespace Tracefinder.Combat
             c.Player.Core.ConsumeSlot(spell, rank, c.Player.ClassStats);
             return StrikeAction(c, StrikeSpec.Plain, r =>
             {
-                if (!r.Hit || c.Target.IsOut)
+                if (!r.Hit)
+                    return Rebound(c.Player, c.Target, spell, rank);
+                if (c.Target.IsOut)
                     return "";
                 int dealt = DealDamage(c.Unit, c.Target, Dice.Roll(Dice.DiceSize.D8, rank) * (r.Critical ? 2 : 1), c.Target.IsUndead ? "vitality" : "void", r.Critical);
                 return $" {spell.Name} rangi {rank} przepływa przez cios: {dealt} obrażeń.";

@@ -803,7 +803,7 @@ namespace Tracefinder.UI
             if (_mode == Mode.Spell)
             {
                 Spell spell = SelectedSpell();
-                if (spell == null || !unit.Actions.CanUseMainAction(SelectedActions()) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
+                if (spell == null || !unit.Actions.CanUseMainAction(_encounter.SpellCost(spell, SelectedActions())) || GetNode<OptionButton>("%RankOption").ItemCount == 0)
                     _mode = Mode.None;
             }
             // Powalona postać nie może iść ani zrobić kroku, dopóki nie wstanie.
@@ -913,7 +913,7 @@ namespace Tracefinder.UI
             GetNode<Label>("%SpellInfo").Text = spell == null || player == null
                 ? ""
                 : $"DC {player.SpellDc}, atak {UiText.Signed(player.SpellAttack)}, {SpellText.Summary(spell, SelectedRank(), SelectedActions(), SelectedChoice())}";
-            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(SelectedActions()) && ranks.ItemCount > 0, _mode == Mode.Spell);
+            SetButton("%SpellButton", spell != null && !transformed && playerTurn && unit.Actions.CanUseMainAction(_encounter.SpellCost(spell, SelectedActions())) && ranks.ItemCount > 0, _mode == Mode.Spell);
         }
 
         private void SetButton(string path, bool enabled, bool pressedLook)

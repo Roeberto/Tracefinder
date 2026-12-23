@@ -62,6 +62,9 @@ namespace Tracefinder.Combat
         public bool PiercesResistance { get; init; }
         public bool HalvesHardness { get; init; }
         public bool MaxDamage { get; init; }
+        public bool Zealous { get; init; } // cios, który wzmacnia Instrument of Zeal
+        public bool DoublesGrudge { get; init; } // Gruesome Strike
+        public int BypassResistance { get; init; }
         public bool NoPrecise { get; init; } // finiszer bez Precise Strike
     }
 
@@ -112,6 +115,10 @@ namespace Tracefinder.Combat
         public (string Action, Combatant Target) FailedTalk { get; set; } // nieudany Feint albo Demoralize
         public bool SangThisTurn { get; set; } // zwykła kompozycja w tej turze
         public int FatedSteps { get; set; } // Meddling Futures: ile akcji jeszcze obejmuje
+        public Combatant Provoker { get; set; } // kto ostatnio wywołał reakcję championa
+        public bool Retaliates { get; set; } // Swift Retribution: przyspieszenie w następnej turze
+        public bool PlansTwice { get; set; } // Just as Planned
+        public bool ChannelsBlock { get; set; } // Channeling Block
         public bool Reckoning { get; set; } // Shield of Reckoning: reakcja championa po bloku za darmo
 
         // ---------- przez całą walkę ----------
@@ -136,6 +143,7 @@ namespace Tracefinder.Combat
         public bool Delayed { get; set; }
         public bool HasCastSpells { get; set; }
         public bool HarmedFoe { get; set; } // zranił już kogoś z przeciwnej strony (Balisse Feather)
+        public int DiedRound { get; set; } // zero, gdy jednostka żyje
         public int MartyrRound { get; set; } // runda ostatniego bloku Martyr's Shield
         public CarriedWeapon Animated { get; set; } // broń z runą Animated, która walczy sama
 
@@ -161,7 +169,7 @@ namespace Tracefinder.Combat
             ReadiedStrike = null;
             StratagemTarget = GuardedFrom = null;
             Additive = null;
-            Reckoning = SangThisTurn = false;
+            Reckoning = SangThisTurn = PlansTwice = ChannelsBlock = false;
             FatedSteps = 0;
             FailedTalk = default;
         }
